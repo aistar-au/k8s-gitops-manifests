@@ -17,11 +17,13 @@ jobs:
     timeout-minutes: 20
     env:
       CI_NETWORK: homelab-ci-frr
-      CI_EVIDENCE: ${{ runner.temp }}/frr-evidence
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Configure runner temp paths
+        run: |
+          printf 'CI_EVIDENCE=%s/frr-evidence\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Build FRR fixture from signed Debian snapshot metadata
         run: |
           set -euo pipefail

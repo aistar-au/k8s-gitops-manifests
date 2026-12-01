@@ -17,14 +17,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      KUBECONFIG: ${{ runner.temp }}/ci-kind-kubeconfig
       CI_CLUSTER: homelab-ci
-      CI_EVIDENCE: ${{ runner.temp }}/kubernetes-evidence
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Configure runner temp paths
+        run: |
+          printf 'KUBECONFIG=%s/ci-kind-kubeconfig\nCI_EVIDENCE=%s/kubernetes-evidence\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Install exact kind, kubectl and yq binaries
         run: |
           set -euo pipefail
