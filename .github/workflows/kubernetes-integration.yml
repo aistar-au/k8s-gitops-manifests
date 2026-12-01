@@ -1,5 +1,12 @@
 name: Disposable Kubernetes integration
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/kubernetes-integration.yml'
+      - 'tests/fixtures/ci-flux/**'
+      - 'k8s-yaml-manifest-init/manifests/upstream/**'
+      - 'kvm/*.lock.json'
   pull_request:
     paths:
       - '.github/workflows/kubernetes-integration.yml'
@@ -19,7 +26,7 @@ jobs:
     env:
       CI_CLUSTER: homelab-ci
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
@@ -64,6 +71,11 @@ jobs:
             kubectl apply --server-side --field-manager=ci-crd -f "$target"
             kubectl wait --for=condition=Established --timeout=180s -f "$target"
           done
+          calico_path=$(jq -er '.calico | to_entries | if length == 1 then .[0].value.calico.repo_path else error("ambiguous Calico pin") end' kvm/releases.lock.json)
+          gzip -dc -- "$calico_path" | yq eval-all 'select(.kind == "CustomResourceDefinition")' - > "$RUNNER_TEMP/calico-crds.yaml"
+          test -s "$RUNNER_TEMP/calico-crds.yaml"
+          kubectl apply --server-side --field-manager=ci-crd -f "$RUNNER_TEMP/calico-crds.yaml"
+          kubectl wait --for=condition=Established --timeout=180s -f "$RUNNER_TEMP/calico-crds.yaml"
           kubectl get crd -o name | sort > "$CI_EVIDENCE/established-crds.txt"
       - name: Run the two vendored Flux controllers with strict substitutions
         run: |
@@ -77,18 +89,14 @@ jobs:
           test "$(wc -l < "$CI_EVIDENCE/flux-deployments.txt")" -eq 2
       - name: Reconcile the exact commit and five isolated fixture stages
         env:
-          CI_GIT_TOKEN: ${{ github.token }}
           CI_GIT_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           CI_GIT_BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
           set -euo pipefail
           sha=$(git rev-parse HEAD)
-          # This token is the read-only Actions token, not a site credential.
-          # It is never written to the evidence bundle or printed.
-          kubectl -n flux-system create secret generic ci-git-auth \
-            --from-literal=username=x-access-token --from-literal=password="$CI_GIT_TOKEN"
+          # Public repository: clone anonymously without passing any GitHub token into kind.
           jq -n --arg url "https://github.com/$CI_GIT_REPO.git" --arg branch "$CI_GIT_BRANCH" --arg sha "$sha" \
-            '{apiVersion:"source.toolkit.fluxcd.io/v1",kind:"GitRepository",metadata:{name:"ci-source",namespace:"flux-system"},spec:{interval:"1m",url:$url,ref:{branch:$branch,commit:$sha},secretRef:{name:"ci-git-auth"}}}' |
+            '{apiVersion:"source.toolkit.fluxcd.io/v1",kind:"GitRepository",metadata:{name:"ci-source",namespace:"flux-system"},spec:{interval:"1m",url:$url,ref:{branch:$branch,commit:$sha}}}' |
             kubectl apply -f -
           kubectl -n flux-system wait --for=condition=Ready --timeout=240s gitrepository/ci-source
           rev=$(kubectl -n flux-system get gitrepository ci-source -o jsonpath='{.status.artifact.revision}')

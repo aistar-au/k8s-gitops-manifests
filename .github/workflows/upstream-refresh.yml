@@ -1,5 +1,11 @@
 name: Upstream release review
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/upstream-refresh.yml'
+      - 'kvm/*.lock.json'
+      - 'k8s-yaml-manifest-init/manifests/upstream/**'
   pull_request:
     paths:
       - '.github/workflows/upstream-refresh.yml'
@@ -18,7 +24,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Verify checked-in vendor payloads
