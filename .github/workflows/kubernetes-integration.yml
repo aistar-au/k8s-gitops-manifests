@@ -1,0 +1,172 @@
+name: Disposable Kubernetes integration
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/kubernetes-integration.yml'
+      - 'tests/fixtures/ci-flux/**'
+      - 'k8s-yaml-manifest-init/manifests/upstream/**'
+      - 'kvm/*.lock.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: kubernetes-integration-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  crd-and-flux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KUBECONFIG: ${{ runner.temp }}/ci-kind-kubeconfig
+      CI_CLUSTER: homelab-ci
+      CI_EVIDENCE: ${{ runner.temp }}/kubernetes-evidence
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install exact kind, kubectl and yq binaries
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ci-bin" "$CI_EVIDENCE"
+          bin="$RUNNER_TEMP/ci-bin"
+          fetch() {
+            local url="$1" digest="$2" name="$3"
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+            curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 --max-time 180 "$url" -o "$bin/$name"
+            printf '%s  %s\n' "$digest" "$bin/$name" | sha256sum --strict -c -
+            chmod 0700 "$bin/$name"
+          }
+          fetch https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d kind
+          kubectl_pin=$(jq -ce '.kubernetes["v1.37.2"].amd64.kubectl' kvm/releases.lock.json)
+          fetch "$(jq -er '.url' <<< "$kubectl_pin")" "$(jq -er '.sha256' <<< "$kubectl_pin")" kubectl
+          yq_pin=$(jq -ce '.yq' kvm/toolchain.lock.json)
+          fetch "https://github.com/mikefarah/yq/releases/download/$(jq -er '.version' <<< "$yq_pin")/yq_linux_amd64" "$(jq -er '.linux_amd64' <<< "$yq_pin")" yq
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: Create isolated kind cluster using the upstream digest pin
+        run: |
+          set -euo pipefail
+          kind create cluster --name "$CI_CLUSTER" --kubeconfig "$KUBECONFIG" \
+            --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5 --wait 180s
+          kubectl version -o json > "$CI_EVIDENCE/kubernetes-version.json"
+          git rev-parse HEAD > "$CI_EVIDENCE/revision"
+          kind version > "$CI_EVIDENCE/kind-version"
+      - name: Validate vendored CRD definitions against the real API server
+        run: |
+          set -euo pipefail
+          upstream=k8s-yaml-manifest-init/manifests/upstream
+          (cd "$upstream"; sha256sum --strict -c CHECKSUMS)
+          for path in flux/install.yaml envoy-gateway/install.yaml cert-manager/cert-manager.yaml nginx-ingress/crds.yaml; do
+            target="$RUNNER_TEMP/$(basename "$(dirname "$path")")-crds.yaml"
+            yq eval-all 'select(.kind == "CustomResourceDefinition")' "$upstream/$path" > "$target"
+            test -s "$target"
+            kubectl apply --server-side --field-manager=ci-crd -f "$target"
+            kubectl wait --for=condition=Established --timeout=180s -f "$target"
+          done
+          kubectl get crd -o name | sort > "$CI_EVIDENCE/established-crds.txt"
+      - name: Run the two vendored Flux controllers with strict substitutions
+        run: |
+          set -euo pipefail
+          kubectl apply --server-side --field-manager=ci-crd -f k8s-yaml-manifest-init/manifests/upstream/flux/install.yaml
+          kubectl -n flux-system patch deployment kustomize-controller --type=json \
+            -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--feature-gates=StrictPostBuildSubstitutions=true"}]'
+          kubectl -n flux-system rollout status deployment/source-controller --timeout=240s
+          kubectl -n flux-system rollout status deployment/kustomize-controller --timeout=240s
+          kubectl -n flux-system get deployments -o name | sort > "$CI_EVIDENCE/flux-deployments.txt"
+          test "$(wc -l < "$CI_EVIDENCE/flux-deployments.txt")" -eq 2
+      - name: Reconcile the exact commit and five isolated fixture stages
+        env:
+          CI_GIT_TOKEN: ${{ github.token }}
+          CI_GIT_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          CI_GIT_BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          # This token is the read-only Actions token, not a site credential.
+          # It is never written to the evidence bundle or printed.
+          kubectl -n flux-system create secret generic ci-git-auth \
+            --from-literal=username=x-access-token --from-literal=password="$CI_GIT_TOKEN"
+          jq -n --arg url "https://github.com/$CI_GIT_REPO.git" --arg branch "$CI_GIT_BRANCH" --arg sha "$sha" \
+            '{apiVersion:"source.toolkit.fluxcd.io/v1",kind:"GitRepository",metadata:{name:"ci-source",namespace:"flux-system"},spec:{interval:"1m",url:$url,ref:{branch:$branch,commit:$sha},secretRef:{name:"ci-git-auth"}}}' |
+            kubectl apply -f -
+          kubectl -n flux-system wait --for=condition=Ready --timeout=240s gitrepository/ci-source
+          kubectl -n flux-system get gitrepository ci-source -o json |
+            jq -e --arg sha "$sha" '.status.artifact.revision | endswith(":sha1:" + $sha)'
+          kubectl create namespace ci-fixture
+          kubectl -n flux-system create configmap ci-vars --from-literal=CI_VALUE=fixture-value
+          kubectl apply -f tests/fixtures/ci-flux/stages.yaml
+          for stage in controllers config domains ingress apps; do
+            kubectl -n flux-system wait --for=condition=Ready --timeout=240s "kustomization/ci-$stage"
+            kubectl -n ci-fixture get configmap "ci-$stage" -o name
+          done
+          test "$(kubectl -n ci-fixture get configmap ci-config -o jsonpath='{.data.value}')" = fixture-value
+          printf '%s\n' PASS > "$CI_EVIDENCE/five-stage-fixture"
+      - name: Exercise drift correction, pruning and strict missing-variable refusal
+        run: |
+          set -euo pipefail
+          k=(kubectl -n flux-system)
+          f=(kubectl -n ci-fixture)
+          # Bounded polling verifies observed generation and condition, not an old Ready status.
+          wait_state() {
+            local resource="$1" state="$2" generation="$3"
+            for _ in $(seq 1 60); do
+              if "${k[@]}" get kustomization "$resource" -o json |
+                jq -e --arg state "$state" --argjson generation "$generation" \
+                  'any(.status.conditions[]?; .type == "Ready" and .status == $state and .observedGeneration == $generation)' >/dev/null; then
+                return 0
+              fi
+              sleep 3
+            done
+            "${k[@]}" get kustomization "$resource" -o json | jq '.status'
+            return 1
+          }
+          "${f[@]}" patch configmap ci-config --type=merge -p '{"data":{"value":"drifted"}}'
+          request=$(date +%s%N)
+          "${k[@]}" annotate kustomization ci-config reconcile.fluxcd.io/requestedAt="$request" --overwrite
+          for _ in $(seq 1 60); do
+            if [[ "$("${f[@]}" get configmap ci-config -o jsonpath='{.data.value}')" == fixture-value ]] &&
+               [[ "$("${k[@]}" get kustomization ci-config -o jsonpath='{.status.lastHandledReconcileAt}')" == "$request" ]]; then
+              break
+            fi
+            sleep 3
+          done
+          test "$("${f[@]}" get configmap ci-config -o jsonpath='{.data.value}')" = fixture-value
+          test "$("${k[@]}" get kustomization ci-config -o jsonpath='{.status.lastHandledReconcileAt}')" = "$request"
+          printf '%s\n' PASS > "$CI_EVIDENCE/drift-correction"
+          "${f[@]}" get configmap ci-prune-me
+          "${k[@]}" patch kustomization ci-apps --type=merge -p '{"spec":{"path":"./tests/fixtures/ci-flux/apps-pruned"}}'
+          generation=$("${k[@]}" get kustomization ci-apps -o jsonpath='{.metadata.generation}')
+          wait_state ci-apps True "$generation"
+          "${f[@]}" wait --for=delete configmap/ci-prune-me --timeout=120s
+          "${f[@]}" get configmap ci-apps
+          printf '%s\n' PASS > "$CI_EVIDENCE/pruning"
+          "${k[@]}" patch kustomization ci-config --type=merge -p '{"spec":{"path":"./tests/fixtures/ci-flux/config-missing"}}'
+          generation=$("${k[@]}" get kustomization ci-config -o jsonpath='{.metadata.generation}')
+          wait_state ci-config False "$generation"
+          "${k[@]}" get kustomization ci-config -o json |
+            jq -e 'any(.status.conditions[]?; .type == "Ready" and (.message | contains("CI_MISSING")))'
+          test -z "$("${f[@]}" get configmap ci-unexpected --ignore-not-found -o name)"
+          printf '%s\n' PASS > "$CI_EVIDENCE/missing-variable-refusal"
+          "${k[@]}" patch kustomization ci-config --type=merge -p '{"spec":{"path":"./tests/fixtures/ci-flux/config"}}'
+          generation=$("${k[@]}" get kustomization ci-config -o jsonpath='{.metadata.generation}')
+          wait_state ci-config True "$generation"
+          test "$("${f[@]}" get configmap ci-config -o jsonpath='{.data.value}')" = fixture-value
+          "${k[@]}" get kustomizations -o json | jq '[.items[] | {name:.metadata.name,generation:.metadata.generation,status:.status.conditions,revision:.status.lastAppliedRevision}]' > "$CI_EVIDENCE/reconciliation.json"
+      - name: Preserve scoped evidence and remove the disposable cluster
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p "$CI_EVIDENCE"
+          if command -v kind >/dev/null && kind get clusters | grep -Fxq "$CI_CLUSTER"; then
+            kind delete cluster --name "$CI_CLUSTER"
+          fi
+          rm -f -- "$KUBECONFIG"
+          printf '%s\n' 'kind Kubernetes v1.37.0; fixture GitRepository and five fixture stages only; no live estate, BGP, NFS or production graph admission' > "$CI_EVIDENCE/scope.txt"
+          (cd "$CI_EVIDENCE"; find . -maxdepth 1 -type f ! -name CHECKSUMS -print0 | sort -z | xargs -0 sha256sum > CHECKSUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kubernetes-integration-${{ github.sha }}
+          path: ${{ env.CI_EVIDENCE }}
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,75 @@
+name: Upstream release review
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/upstream-refresh.yml'
+      - 'kvm/*.lock.json'
+      - 'k8s-yaml-manifest-init/manifests/upstream/**'
+  schedule:
+    - cron: '37 3 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: upstream-review-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  review:
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify checked-in vendor payloads
+        working-directory: k8s-yaml-manifest-init/manifests/upstream
+        run: sha256sum --strict -c CHECKSUMS
+      - name: Check the pinned Calico payload
+        run: |
+          set -euo pipefail
+          pin=$(jq -ce '.calico | to_entries | if length == 1 then .[0].value.calico else error("ambiguous Calico pin") end' kvm/releases.lock.json)
+          path=$(jq -er '.repo_path' <<< "$pin")
+          expected=$(jq -er '.sha256 | select(test("^[0-9a-f]{64}$"))' <<< "$pin")
+          actual=$(gzip -dc -- "$path" | sha256sum | cut -d ' ' -f1)
+          test "$actual" = "$expected"
+      - name: Report upstream release candidates without changing locks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/upstream-evidence"
+          mkdir -p "$out"
+          pins=k8s-yaml-manifest-init/manifests/upstream/PINNED_VERSIONS
+          printf '%s\n' "$(git rev-parse HEAD)" > "$out/revision"
+          printf 'component\tpinned\tupstream_latest\tstatus\n' > "$out/candidates.tsv"
+          failed=0
+          while read -r key upstream; do
+            current=$(awk -F= -v key="$key" '$1 == key {print $2}' "$pins")
+            test -n "$current"
+            if release=$(gh api --method GET "repos/$upstream/releases/latest" 2>/dev/null) &&
+               tag=$(jq -er '.tag_name | select(type == "string" and test("^v?[0-9][0-9A-Za-z.+-]*$"))' <<< "$release"); then
+              if [[ "${current#v}" == "${tag#v}" ]]; then status=current; else status=review; fi
+              printf '%s\t%s\t%s\t%s\n' "$key" "$current" "$tag" "$status" >> "$out/candidates.tsv"
+            else
+              printf '%s\t%s\t%s\t%s\n' "$key" "$current" unknown lookup_failed >> "$out/candidates.tsv"
+              failed=1
+            fi
+          done <<'REPOS'
+          CALICO_VERSION projectcalico/calico
+          CERT_MANAGER_VERSION cert-manager/cert-manager
+          METRICS_SERVER_VERSION kubernetes-sigs/metrics-server
+          NIC_VERSION nginx/kubernetes-ingress
+          FLUX_VERSION fluxcd/flux2
+          ENVOY_GATEWAY_VERSION envoyproxy/gateway
+          REPOS
+          cat "$out/candidates.tsv"
+          sha256sum kvm/releases.lock.json kvm/toolchain.lock.json "$pins" > "$out/source-locks.sha256"
+          (cd "$out"; sha256sum revision candidates.tsv source-locks.sha256 > CHECKSUMS)
+          exit "$failed"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: upstream-review-${{ github.sha }}
+          path: ${{ runner.temp }}/upstream-evidence
+          if-no-files-found: warn
+          retention-days: 14

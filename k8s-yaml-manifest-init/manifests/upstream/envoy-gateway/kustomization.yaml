@@ -1,0 +1,6 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# The single owner of Envoy Gateway and its bundled Gateway API CRDs.
+# Vendor the byte-exact upstream release installation before rendering.
+resources:
+  - install.yaml

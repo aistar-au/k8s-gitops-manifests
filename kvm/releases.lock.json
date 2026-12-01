@@ -1,0 +1,189 @@
+{
+  "schema_version": 1,
+  "kubernetes": {
+    "v1.37.2": {
+      "amd64": {
+        "kubeadm": {
+          "url": "https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubeadm",
+          "sha256": "e621beed70d51a71d283d67c6a5fd6db93e641dfe2213883128200d9e52a937b"
+        },
+        "kubelet": {
+          "url": "https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubelet",
+          "sha256": "a0e0c4baca9d7e1e0a674359f1615b562a1091dc414c6f7a6094ec23aa2cbe59"
+        },
+        "kubectl": {
+          "url": "https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubectl",
+          "sha256": "c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4"
+        }
+      },
+      "arm64": {
+        "kubeadm": {
+          "url": "https://dl.k8s.io/release/v1.37.2/bin/linux/arm64/kubeadm",
+          "sha256": "9607a9010951383304662012e4ca1d6f6a86afa298bcdb82cad855c5b87a67c8"
+        },
+        "kubelet": {
+          "url": "https://dl.k8s.io/release/v1.37.2/bin/linux/arm64/kubelet",
+          "sha256": "de19336829ed3d3e0dea00bd22663f82e0f6709ded074879854a709e914cdaf6"
+        },
+        "kubectl": {
+          "url": "https://dl.k8s.io/release/v1.37.2/bin/linux/arm64/kubectl",
+          "sha256": "fcc16f63186659d9722014b7e02d5fdd2d4e669cb8c0ab66365d7d3b8ba03509"
+        }
+      }
+    }
+  },
+  "containerd": {
+    "2.4.2": {
+      "amd64": {
+        "containerd": {
+          "url": "https://github.com/containerd/containerd/releases/download/v2.4.2/containerd-2.4.2-linux-amd64.tar.gz",
+          "sha256": "35880c1dd4627e8ce56526bfabb39c144e83458ffdb197ce6f05d17d94d7d91e"
+        }
+      },
+      "arm64": {
+        "containerd": {
+          "url": "https://github.com/containerd/containerd/releases/download/v2.4.2/containerd-2.4.2-linux-arm64.tar.gz",
+          "sha256": "fdfab81a86192ddb8165d72f116ec985485c9e12505e323c4f4579c48020f276"
+        }
+      }
+    }
+  },
+  "runc": {
+    "v1.5.3": {
+      "amd64": {
+        "runc": {
+          "url": "https://github.com/opencontainers/runc/releases/download/v1.5.3/runc.amd64",
+          "sha256": "50dcc0b257d724fe07f3852c2dda52340223f038227c7572644eec870741223e"
+        }
+      },
+      "arm64": {
+        "runc": {
+          "url": "https://github.com/opencontainers/runc/releases/download/v1.5.3/runc.arm64",
+          "sha256": "07b52aee923cc432c38fe4fb6809a08fc6471994efed650af3635350588a20be"
+        }
+      }
+    }
+  },
+  "cni": {
+    "v1.10.0": {
+      "amd64": {
+        "cni": {
+          "url": "https://github.com/containernetworking/plugins/releases/download/v1.10.0/cni-plugins-linux-amd64-v1.10.0.tgz",
+          "sha256": "ce8603d6a1bd448efba5bd6dc44f38dce349f821aa57e1bb354b52628ebf1853"
+        }
+      },
+      "arm64": {
+        "cni": {
+          "url": "https://github.com/containernetworking/plugins/releases/download/v1.10.0/cni-plugins-linux-arm64-v1.10.0.tgz",
+          "sha256": "4f25d7f136be368746185fba6557d799cf3e1890f7556d450744ea20d300d68c"
+        }
+      }
+    }
+  },
+  "crictl": {
+    "v1.37.0": {
+      "amd64": {
+        "crictl": {
+          "url": "https://github.com/kubernetes-sigs/cri-tools/releases/download/v1.37.0/crictl-v1.37.0-linux-amd64.tar.gz",
+          "sha256": "67c983ee8a6bbce73d39a186e633c5fe4f8a70e62171ac3bd92a9c1b2c601670"
+        }
+      },
+      "arm64": {
+        "crictl": {
+          "url": "https://github.com/kubernetes-sigs/cri-tools/releases/download/v1.37.0/crictl-v1.37.0-linux-arm64.tar.gz",
+          "sha256": "c9dfdf9ebc353a0027c88622206a5e90ee6f0e78cfabf1a9ef4dc575298fd555"
+        }
+      }
+    }
+  },
+  "calico": {
+    "v3.33.0": {
+      "calico": {
+        "url": "https://raw.githubusercontent.com/projectcalico/calico/v3.33.0/manifests/calico.yaml",
+        "repo_path": "k8s-yaml-manifest-init/manifests/upstream/calico/calico.yaml.gz",
+        "sha256": "2de8f47595fb9c41b3f47d7b767a1f8e72ecf84057af834738ff12689a234da5"
+      }
+    }
+  },
+  "verification_image": "docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec",
+  "controller_clients": {
+    "v1.37.2": {
+      "darwin_arm64": {
+        "url": "https://dl.k8s.io/release/v1.37.2/bin/darwin/arm64/kubectl",
+        "sha256": "55701af0d51815ee335f240e48acf0959c3c23017ed3fa816e880c4a92bae581"
+      }
+    }
+  },
+  "image": {
+    "amd64": {
+      "url": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2",
+      "sha512": "37cb32b320820417eb04b335afcf489bfb4cecce4a957190d09cb2bffbe02b56a1cadd62d78c6ead92aa7839d5ea65e4260f994bbb4b54490df59fdf11ee1d97"
+    },
+    "arm64": {
+      "url": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-arm64.qcow2",
+      "sha512": "ecbb14df864d2f8842539733c10d7251c58294f86b85a487b23b2c959a9b75f003df6b289deb20e1aee03ef65de2b1429818689e1fbc4b727d579c61b247fee9"
+    }
+  },
+  "greenfield_images": {
+    "debian": {
+      "amd64": {
+        "distro": "debian",
+        "filename": "debian-13-genericcloud-amd64-20261123-2671.qcow2",
+        "url": "https://cloud.debian.org/images/cloud/trixie/20261123-2671/debian-13-genericcloud-amd64-20261123-2671.qcow2",
+        "sha512": "76488ba3bea2349cc595fedad7748b8ba98d6b36da398eaf2bbbae3db896ba1017d4ff41cd277926784cef2c1c11145a0d600f9b4afde9b8f174d698db0cda03"
+      },
+      "arm64": {
+        "distro": "debian",
+        "filename": "debian-13-genericcloud-arm64.qcow2",
+        "url": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-arm64.qcow2",
+        "sha512": "ecbb14df864d2f8842539733c10d7251c58294f86b85a487b23b2c959a9b75f003df6b289deb20e1aee03ef65de2b1429818689e1fbc4b727d579c61b247fee9"
+      }
+    },
+    "ubuntu": {
+      "signer_fingerprint": "D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81",
+      "keyring": "keys/ubuntu-cloudimg-keyring.gpg",
+      "keyring_sha256": "80347fcd3a3de83cff782b9de657b48394b49ad83887268445a54d5beee69b4e",
+      "sha256sums": {
+        "url": "https://cloud-images.ubuntu.com/minimal/releases/resolute/release-20261124/SHA256SUMS",
+        "sha256": "c1ff7143266e2e896f5a992785d77e42c472996498e88172016dc1eed9862026"
+      },
+      "sha256sums_gpg": {
+        "url": "https://cloud-images.ubuntu.com/minimal/releases/resolute/release-20261124/SHA256SUMS.gpg",
+        "sha256": "0d2f84cbff0bed30f777cb042f585b1bfefc602197a4c6a96abbe7c1d5e83e5c"
+      },
+      "amd64": {
+        "distro": "ubuntu",
+        "isa": "x86-64-v3",
+        "filename": "ubuntu-26.04-minimal-cloudimg-amd64v3.img",
+        "url": "https://cloud-images.ubuntu.com/minimal/releases/resolute/release-20261124/ubuntu-26.04-minimal-cloudimg-amd64v3.img",
+        "sha256": "f606650ca7275bb88f6cac8fd5eb3e6d711064197f667250552325e076450e7c"
+      },
+      "arm64": {
+        "distro": "ubuntu",
+        "filename": "ubuntu-26.04-minimal-cloudimg-arm64.img",
+        "url": "https://cloud-images.ubuntu.com/minimal/releases/resolute/release-20261124/ubuntu-26.04-minimal-cloudimg-arm64.img",
+        "sha256": "217351298adcec596c81ad78b829afdd0c7322e1efc820226c17cc254b99cab1"
+      }
+    }
+  },
+  "deployment_images": {
+    "registry.k8s.io/kube-apiserver:v1.37.2": "registry.k8s.io/kube-apiserver@sha256:3e563afb5cb5b72a10bac7012698dd09f5a42bde7d22de8d7d3c12e654df86b4",
+    "registry.k8s.io/kube-controller-manager:v1.37.2": "registry.k8s.io/kube-controller-manager@sha256:28e62daf706ed815a8bd1dd27b03294ba09421b2e1674e9a83bbac38e24ceb0c",
+    "registry.k8s.io/kube-scheduler:v1.37.2": "registry.k8s.io/kube-scheduler@sha256:028c847fc321b8a7f9787f7b1c0840f832d6b68439be2e5c09279ffb14203d6b",
+    "registry.k8s.io/kube-proxy:v1.37.2": "registry.k8s.io/kube-proxy@sha256:b2e075697d7ab4f0878775dff9e5dccf818b67644437175210ce72fc1ec70551",
+    "registry.k8s.io/etcd:3.7.0-0": "registry.k8s.io/etcd@sha256:6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5",
+    "registry.k8s.io/coredns/coredns:v1.14.6": "registry.k8s.io/coredns/coredns@sha256:900f9c109f7a33545d3c811516e8376df9019147b750f5ce3e254468769176ea",
+    "registry.k8s.io/pause:3.10.2": "registry.k8s.io/pause@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4",
+    "quay.io/calico/calico:v3.33.0": "quay.io/calico/calico@sha256:4ebc20730127bc9e8bf1db5f5a2d8b58cf37fe0e891b3c7b5471992221d213e5",
+    "quay.io/calico/node:v3.33.0": "quay.io/calico/node@sha256:565d8db3200e443955557f8f28ff44ab8a4a456754bc74a19c4f2f3444af9b1c",
+    "quay.io/calico/third-party-cni-plugins:v3.33.0": "quay.io/calico/third-party-cni-plugins@sha256:0f32f48279484c0d6f0e0d0e767b2d0e1a6c6ca34cb3421a61b989d992f3df41",
+    "docker.io/nginx/nginx-ingress:5.7.1": "docker.io/nginx/nginx-ingress@sha256:b6a970b8fccb0409030d8689087adc071e3344b6a88046fb31ede5a80bb6b480",
+    "docker.io/library/nginx:1.30.1-alpine": "docker.io/library/nginx@sha256:c819f83c54b0361f5557601bf5eb4943d09360e7a7fdf426afc466570f45874d",
+    "docker.io/curlimages/curl:8.20.0": "docker.io/curlimages/curl@sha256:b3f1fb2a51d923260350d21b8654bbc607164a987e2f7c84a0ac199a67df812a"
+  },
+  "keepalived": {
+    "version": "2.4.3",
+    "image": "docker.io/osixia/keepalived@sha256:4bf02d569ed240e6da272242b368ce5a25cf0f7d92114536367ee2c963c318a2",
+    "source": "https://github.com/osixia/container-keepalived/tree/60a49ffbe3c4e0dfa29da6313eb102a5e4d42cb8"
+  }
+}

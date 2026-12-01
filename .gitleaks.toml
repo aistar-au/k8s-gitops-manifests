@@ -1,0 +1,10 @@
+title = "homelab-controller-kit"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "SHA-256 digest pinning libvirt's public GPG signing key (not a secret)"
+targetRules = ["generic-api-key"]
+paths = ['''kvm/toolchain\.lock\.json''']
+regexes = ['''"signing_key_sha256": "[0-9a-f]{64}"''']

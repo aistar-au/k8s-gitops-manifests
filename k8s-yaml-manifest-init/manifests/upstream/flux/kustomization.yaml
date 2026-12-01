@@ -1,0 +1,6 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Vendor the byte-exact two-controller export documented in GITOPS_UPSTREAM_PINS.md.
+# Flux v2.10.1 / kustomize-controller v1.10.2 defaults strict substitution on.
+resources:
+  - install.yaml

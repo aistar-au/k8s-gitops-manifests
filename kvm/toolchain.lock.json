@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "yq": {
+    "version": "v4.54.3",
+    "linux_amd64": "129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973",
+    "linux_arm64": "89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67",
+    "darwin_arm64": "a2aebb93b5bdcb61bb76f630e42a0ef6a3ee10842a6516cd7b9e4080786ec593"
+  },
+  "packages": {
+    "jq": "1.7.1-6+deb13u4",
+    "curl": "8.14.1-2+deb13u7",
+    "ca-certificates": "20250419+deb13u1",
+    "qemu-system-x86": "1:10.0.13+ds-0+deb13u1",
+    "qemu-system-common": "1:10.0.13+ds-0+deb13u1",
+    "qemu-utils": "1:10.0.13+ds-0+deb13u1",
+    "ovmf": "2025.02-8+deb13u1",
+    "xmlstarlet": "1.6.1-4",
+    "genisoimage": "9:1.1.11-4",
+    "haproxy": "3.0.11-1+deb13u5",
+    "bridge-utils": "1.7.1-4+b1",
+    "iputils-arping": "3:20240905-3",
+    "ipcalc-ng": "1.0.3-2",
+    "systemd-timesyncd": "257.13-1~deb13u1",
+    "dnsmasq-base": "2.91-1+deb13u2",
+    "iptables": "1.8.11-2",
+    "nfs-kernel-server": "1:2.8.3-1",
+    "age": "1.2.1-1+b5",
+    "openssl": "3.5.7-1~deb13u3",
+    "nftables": "1.1.3-1",
+    "keepalived": "1:2.3.3-1"
+  },
+  "libvirt": {
+    "version": "12.9.0",
+    "url": "https://download.libvirt.org/libvirt-12.9.0.tar.xz",
+    "sha256": "dcf579d8a949f4cbf56820529d48f200382a48ea12855ffded7c16a189353cd7",
+    "signing_key_url": "https://download.libvirt.org/gpg_key.asc",
+    "signing_key_sha256": "99f516b5ada6e446a3b6ee1447dbe0b5c00e73907ced6bba444c3cda49f1e22b",
+    "signature_sha256": "adde8530932707db33d08c47d578aee427ba30c4c9c94ac86a4bc175427ce8db",
+    "daemons": [
+      "virtqemud",
+      "virtnetworkd",
+      "virtstoraged",
+      "virtsecretd",
+      "virtnodedevd",
+      "virtnwfilterd",
+      "virtproxyd",
+      "virtlogd",
+      "virtlockd"
+    ]
+  },
+  "build_packages": {
+    "build-essential": "12.12",
+    "meson": "1.7.0-1",
+    "ninja-build": "1.12.1-1",
+    "pkg-config": "1.8.1-4",
+    "libxml2-dev": "2.12.7+dfsg+really2.9.14-2.1+deb13u3",
+    "libgnutls28-dev": "3.8.9-3+deb13u4",
+    "libapparmor-dev": "4.1.0-1",
+    "libnl-3-dev": "3.7.0-2",
+    "libnl-route-3-dev": "3.7.0-2",
+    "libpciaccess-dev": "0.17-3+b3",
+    "libudev-dev": "257.13-1~deb13u1",
+    "libnuma-dev": "2.0.19-1",
+    "libglib2.0-dev": "2.84.4-3~deb13u5",
+    "libcap-ng-dev": "0.8.5-4+b1",
+    "libtirpc-dev": "1.3.6+ds-1",
+    "libselinux1-dev": "3.8.1-1",
+    "libsepol-dev": "3.8.1-1",
+    "uuid-dev": "2.41.5-0+deb13u1",
+    "python3-docutils": "0.21.2+dfsg-2",
+    "python3-jinja2": "3.1.6-1",
+    "rpcsvc-proto": "1.4.3-1",
+    "xsltproc": "1.1.35-1.2+deb13u3",
+    "libxml2-utils": "2.12.7+dfsg+really2.9.14-2.1+deb13u3",
+    "gettext": "0.23.1-2",
+    "libjson-c-dev": "0.18+ds-1",
+    "libpcre2-dev": "10.46-1~deb13u3",
+    "libbsd-dev": "0.12.2-2",
+    "libacl1-dev": "2.3.2-2+b1",
+    "gnupg": "2.4.7-21+deb13u1"
+  },
+  "ansible_core": {
+    "version": "2.22.0",
+    "controller_python": "3.13-3.15",
+    "requirements_sha256": "57a87f2f2222ae46f5c8035be8e0193f7e1c9aa9abdcf7789b428439640307e2",
+    "index": "https://pypi.org/simple",
+    "target_python": "3.9-3.15",
+    "source": {
+      "filename": "ansible_core-2.22.0.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/9d/9c/320090b2f1542122259cd759d5148678fd98945913837ee05718920f73ea/ansible_core-2.22.0.tar.gz",
+      "sha256": "bf50b4a0cfa985e30585c7ba301897ea7050d224ca49d2816cab10e33a160e1c"
+    },
+    "wheel": {
+      "filename": "ansible_core-2.22.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/87/98/3dc2d37181dc6a4b39d7badffaa0ef6e95be638d618372a11c316a2f8983/ansible_core-2.22.0-py3-none-any.whl",
+      "sha256": "8285d4cc81c3e3eb2d954e75531724fe0ae154d228475638123451f034a74657"
+    }
+  },
+  "debian_kvm": {
+    "snapshot": "https://snapshot.debian.org/archive/debian/20261124T000000Z",
+    "libvirt_version": "11.3.0",
+    "host": {
+      "libvirt-clients": "11.3.0-3+deb13u3",
+      "libvirt-daemon-common": "11.3.0-3+deb13u3",
+      "libvirt-daemon-driver-qemu": "11.3.0-3+deb13u3",
+      "libvirt-daemon-driver-network": "11.3.0-3+deb13u3",
+      "libvirt-daemon-driver-storage": "11.3.0-3+deb13u3",
+      "libvirt-daemon-lock": "11.3.0-3+deb13u3",
+      "libvirt-daemon-log": "11.3.0-3+deb13u3",
+      "qemu-system-x86": "1:10.0.13+ds-0+deb13u1",
+      "qemu-utils": "1:10.0.13+ds-0+deb13u1",
+      "ovmf": "2025.02-8+deb13u1",
+      "genisoimage": "9:1.1.11-4",
+      "systemd": "257.13-1~deb13u1",
+      "ifupdown2": "3.0.0-1.3"
+    },
+    "guest": {
+      "gpgv": "2.4.7-21+deb13u1+b5",
+      "conntrack": "1:1.4.8-2",
+      "ethtool": "1:6.14.2-1",
+      "iptables": "1.8.11-2",
+      "nfs-common": "1:2.8.3-1",
+      "socat": "1.8.0.3-1+deb13u1"
+    }
+  },
+  "ubuntu_guest": {
+    "snapshot": "https://snapshot.ubuntu.com/ubuntu/20261124T000000Z",
+    "suite": "resolute",
+    "pockets": [
+      "resolute",
+      "resolute-updates",
+      "resolute-security"
+    ],
+    "keyring": "keys/ubuntu-archive-keyring.gpg",
+    "keyring_sha256": "aff7b0bd431039349cfd2b8e97e722f360f61dd02f1c2087f911d80c5bd57614",
+    "signer_fingerprint": "F6ECB3762474EDA9D21B7022871920D1991BC93C",
+    "guest": {
+      "gpgv": "2.4.8-4ubuntu3.1",
+      "conntrack": "1:1.4.9-1",
+      "ethtool": "1:6.19-1",
+      "iptables": "1.8.11-2ubuntu3",
+      "nfs-common": "1:2.8.5-1ubuntu1",
+      "socat": "1.8.1.1-1ubuntu0.1"
+    }
+  }
+}

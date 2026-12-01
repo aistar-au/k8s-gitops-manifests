@@ -1,0 +1,96 @@
+name: Disposable FRR routing integration
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/bgp-integration.yml'
+      - 'tests/fixtures/ci-frr/**'
+      - 'kvm/toolchain.lock.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: frr-integration-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  frr-control-plane:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI_NETWORK: homelab-ci-frr
+      CI_EVIDENCE: ${{ runner.temp }}/frr-evidence
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build FRR fixture from signed Debian snapshot metadata
+        run: |
+          set -euo pipefail
+          mkdir -p "$CI_EVIDENCE"
+          snapshot=$(jq -er '.debian_kvm.snapshot | select(test("^https://snapshot.debian.org/archive/debian/[0-9]{8}T[0-9]{6}Z$"))' kvm/toolchain.lock.json)
+          docker build --build-arg SNAPSHOT="${snapshot##*/}" -t homelab-ci-frr:fixture tests/fixtures/ci-frr
+      - name: Start three isolated FRR peers without host networking
+        run: |
+          set -euo pipefail
+          docker network create --internal --subnet 198.18.0.0/24 "$CI_NETWORK"
+          for row in 'router 198.18.0.10' 'peer-a 198.18.0.11' 'peer-b 198.18.0.12'; do
+            read -r name address <<< "$row"
+            docker run -d --name "ci-$name" --network "$CI_NETWORK" --ip "$address" \
+              --cap-add NET_ADMIN --cap-add SYS_ADMIN --cap-add SYS_NICE homelab-ci-frr:fixture sleep infinity
+            docker cp "tests/fixtures/ci-frr/$name.conf" "ci-$name:/etc/frr/frr.conf"
+            docker exec "ci-$name" chown frr:frr /etc/frr/frr.conf
+            if [[ "$name" != router ]]; then docker exec "ci-$name" ip route add blackhole 198.51.100.10/32; fi
+            docker exec "ci-$name" /usr/lib/frr/frrinit.sh start
+          done
+          git rev-parse HEAD > "$CI_EVIDENCE/revision"
+          docker exec ci-router vtysh -c 'show version' > "$CI_EVIDENCE/frr-version.txt"
+      - name: Prove /32 advertisement, Linux ECMP and withdrawal
+        run: |
+          set -euo pipefail
+          route() { docker exec ci-router ip -j route show 198.51.100.10/32; }
+          wait_paths() {
+            local count="$1"
+            for _ in $(seq 1 90); do
+              if route | jq -e --argjson n "$count" \
+                'if $n == 0 then length == 0 elif $n == 1 then length == 1 and (.[0].gateway != null or (.[0].nexthops | length) == 1) else length == 1 and (.[0].nexthops | length) == $n end' >/dev/null; then
+                return 0
+              fi
+              sleep 2
+            done
+            route
+            docker exec ci-router vtysh -c 'show bgp ipv4 unicast'
+            return 1
+          }
+          wait_paths 2
+          route > "$CI_EVIDENCE/ecmp.json"
+          docker exec ci-router vtysh -c 'show bgp ipv4 unicast 198.51.100.10/32 json' > "$CI_EVIDENCE/advertised.json"
+          for peer in peer-a peer-b; do
+            docker exec "ci-$peer" vtysh -c 'configure terminal' -c 'router bgp 64496' \
+              -c 'address-family ipv4 unicast' -c 'no network 198.51.100.10/32'
+            if [[ "$peer" == peer-a ]]; then wait_paths 1; else wait_paths 0; fi
+            route > "$CI_EVIDENCE/withdraw-$peer.json"
+          done
+          for peer in peer-a peer-b; do
+            docker exec "ci-$peer" vtysh -c 'configure terminal' -c 'router bgp 64496' \
+              -c 'address-family ipv4 unicast' -c 'network 198.51.100.10/32'
+          done
+          wait_paths 2
+          route > "$CI_EVIDENCE/readvertised.json"
+          printf '%s\n' PASS > "$CI_EVIDENCE/result"
+      - name: Remove fixture containers and network and hash scoped evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p "$CI_EVIDENCE"
+          for name in ci-router ci-peer-a ci-peer-b; do
+            if docker inspect "$name" >/dev/null 2>&1; then docker rm -f "$name"; fi
+          done
+          if docker network inspect "$CI_NETWORK" >/dev/null 2>&1; then docker network rm "$CI_NETWORK"; fi
+          printf '%s\n' 'FRR peers and Linux FIB only. Calico/Envoy integration, data-plane traffic, R4 WED/PPE and physical throughput NOT_TESTED.' > "$CI_EVIDENCE/scope.txt"
+          (cd "$CI_EVIDENCE"; find . -maxdepth 1 -type f ! -name CHECKSUMS -print0 | sort -z | xargs -0 sha256sum > CHECKSUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: frr-integration-${{ github.sha }}
+          path: ${{ env.CI_EVIDENCE }}
+          if-no-files-found: error
+          retention-days: 14
