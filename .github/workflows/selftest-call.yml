@@ -1,0 +1,21 @@
+name: Reusable workflow self-test
+# Manual: exercises the workflow_call path (cross-repo checkout, Flux source) the
+# same way a downstream repository calls it, using this commit as the pinned kit.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kubernetes:
+    uses: ./.github/workflows/kubernetes-integration.yml
+    with:
+      kit-sha: ${{ github.sha }}
+      kit-branch: ${{ github.ref_name }}
+  bgp:
+    uses: ./.github/workflows/bgp-integration.yml
+    with:
+      kit-sha: ${{ github.sha }}
+  upstream:
+    uses: ./.github/workflows/upstream-refresh.yml
+    with:
+      kit-sha: ${{ github.sha }}

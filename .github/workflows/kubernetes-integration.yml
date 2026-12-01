@@ -14,6 +14,17 @@ on:
       - 'k8s-yaml-manifest-init/manifests/upstream/**'
       - 'kvm/*.lock.json'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      kit-sha:
+        description: Full commit SHA of this kit that the caller pinned in its uses line
+        required: true
+        type: string
+      kit-branch:
+        description: Branch of this kit that contains kit-sha (used only for the Flux GitRepository)
+        required: false
+        type: string
+        default: main
 permissions:
   contents: read
 concurrency:
@@ -28,7 +39,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          repository: ${{ inputs.kit-sha && 'aistar-au/gitops-manifests-kit' || github.repository }}
+          ref: ${{ inputs.kit-sha || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Configure runner temp paths
         run: |
@@ -89,8 +101,8 @@ jobs:
           test "$(wc -l < "$CI_EVIDENCE/flux-deployments.txt")" -eq 2
       - name: Reconcile the exact commit and five isolated fixture stages
         env:
-          CI_GIT_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
-          CI_GIT_BRANCH: ${{ github.head_ref || github.ref_name }}
+          CI_GIT_REPO: ${{ inputs.kit-sha && 'aistar-au/gitops-manifests-kit' || github.event.pull_request.head.repo.full_name || github.repository }}
+          CI_GIT_BRANCH: ${{ inputs.kit-sha && inputs.kit-branch || github.head_ref || github.ref_name }}
         run: |
           set -euo pipefail
           sha=$(git rev-parse HEAD)

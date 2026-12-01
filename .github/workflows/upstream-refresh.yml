@@ -14,6 +14,17 @@ on:
   schedule:
     - cron: '37 3 * * 1'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      kit-sha:
+        description: Full commit SHA of this kit that the caller pinned in its uses line
+        required: true
+        type: string
+      kit-branch:
+        description: Branch of this kit that contains kit-sha (used only for the Flux GitRepository)
+        required: false
+        type: string
+        default: main
 permissions:
   contents: read
 concurrency:
@@ -26,6 +37,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          repository: ${{ inputs.kit-sha && 'aistar-au/gitops-manifests-kit' || github.repository }}
+          ref: ${{ inputs.kit-sha || github.sha }}
           persist-credentials: false
       - name: Verify checked-in vendor payloads
         working-directory: k8s-yaml-manifest-init/manifests/upstream

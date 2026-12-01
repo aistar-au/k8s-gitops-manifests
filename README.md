@@ -24,3 +24,20 @@ running together, data-plane traffic, or any live estate.
 Edit `k8s-yaml-manifest-init/manifests/upstream/PINNED_VERSIONS`, regenerate the
 payload as documented in `GITOPS_UPSTREAM_PINS.md`, refresh `CHECKSUMS`, and let
 CI confirm.
+
+## Calling the workflows from another repository
+
+The three workflows are reusable. Pin the kit by full commit SHA and pass the
+same SHA as `kit-sha`; the SHA must be reachable from `kit-branch` (default
+`main`). The called jobs check out and test the kit itself, so the caller needs
+no copy of these files.
+
+```yaml
+permissions:
+  contents: read
+jobs:
+  kubernetes:
+    uses: aistar-au/gitops-manifests-kit/.github/workflows/kubernetes-integration.yml@<full-sha>
+    with:
+      kit-sha: <full-sha>
+```
