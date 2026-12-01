@@ -91,8 +91,11 @@ jobs:
             '{apiVersion:"source.toolkit.fluxcd.io/v1",kind:"GitRepository",metadata:{name:"ci-source",namespace:"flux-system"},spec:{interval:"1m",url:$url,ref:{branch:$branch,commit:$sha},secretRef:{name:"ci-git-auth"}}}' |
             kubectl apply -f -
           kubectl -n flux-system wait --for=condition=Ready --timeout=240s gitrepository/ci-source
-          kubectl -n flux-system get gitrepository ci-source -o json |
-            jq -e --arg sha "$sha" '.status.artifact.revision | endswith(":sha1:" + $sha)'
+          rev=$(kubectl -n flux-system get gitrepository ci-source -o jsonpath='{.status.artifact.revision}')
+          printf 'artifact.revision=%s\nexpected.sha=%s\n' "$rev" "$sha"
+          # Flux may format revision as main@sha1:<sha>, :sha1:<sha>, or other
+          # branch-qualified forms; require the pinned full commit SHA is present.
+          jq -ne --arg sha "$sha" --arg rev "$rev" '$sha != "" and ($rev | contains($sha))'
           kubectl create namespace ci-fixture
           kubectl -n flux-system create configmap ci-vars --from-literal=CI_VALUE=fixture-value
           kubectl apply -f tests/fixtures/ci-flux/stages.yaml
