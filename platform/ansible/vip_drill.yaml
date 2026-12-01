@@ -1,0 +1,48 @@
+---
+- name: Refuse retired VRRP and F5 gateway effects in the public export
+  ansible.builtin.fail:
+    msg: >-
+      RETIRED_GATEWAY: this retained source is syntax and regression coverage only.
+      The current gateway contract uses Calico BGP, FRR/ECMP and Envoy Gateway.
+- name: Check the recorded VRRP drill state
+  homelab_record_drill: {cluster: "{{ cluster }}", phase: "{{ phase }}"}
+  register: drill
+  no_log: true
+
+- name: Require the preferred owner before opening a fresh failover drill
+  ansible.builtin.include_tasks: vip_owner.yaml
+  vars:
+    expected_owner: "{{ vip.preferred }}"
+  when: not drill.data.started
+
+- name: Verify a bounded health hold and restore original eligibility
+  when: not drill.data.restored
+  block:
+    - name: Hold the exact ingress pod under the reviewed drill receipt
+      ansible.builtin.include_tasks: apply_stage.yaml
+      vars:
+        job: {role: vrrp_eligibility, name: "vrrp-drill-hold-{{ cluster }}", targets: "{{ {controls[cluster]: guests[controls[cluster]]} }}",
+              args: {node: "{{ cluster }}-w1{{ node_suffix }}", enabled: false}, phase: "{{ phase }}", timeout: 40}
+    - name: Observe independent ownership and HTTPS during the hold
+      ansible.builtin.include_tasks: vip_owner.yaml
+      vars:
+        expected_owner: "{{ backup_clusters | first if cluster == vip.preferred else vip.preferred }}"
+    - name: Record verified ownership transition
+      homelab_record_drill: {cluster: "{{ cluster }}", phase: "{{ phase }}", evidence: "{{ https_proof }}"}
+      register: recorded_drill
+      no_log: true
+    - ansible.builtin.include_tasks: publish_checkpoint.yaml
+      vars: {checkpoint: "{{ recorded_drill }}"}
+      when: recorded_drill.documents | length > 0
+  always:
+    - name: Restore the admitted ingress eligibility
+      ansible.builtin.include_tasks: apply_stage.yaml
+      vars:
+        job: {role: vrrp_eligibility, name: "vrrp-drill-restore-{{ cluster }}", targets: "{{ {controls[cluster]: guests[controls[cluster]]} }}",
+              args: {node: "{{ cluster }}-w1{{ node_suffix }}", enabled: true}, phase: "{{ phase }}", timeout: 40}
+
+- name: Verify preferred ownership after restoration
+  ansible.builtin.include_tasks: vip_owner.yaml
+  vars:
+    expected_owner: "{{ vip.preferred }}"
+  when: not drill.data.restored

@@ -1,0 +1,221 @@
+---
+- name: Prefetch pinned ARM64 K3s inputs for the R4 single-node test
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files: [fixtures/r4-k3s-assets.yml]
+  vars:
+    asset_root: "{{ r4_k3s_cache }}"
+  tags: [prefetch]
+  tasks:
+    - name: Require an absolute private cache path
+      ansible.builtin.assert:
+        that:
+          - r4_k3s_cache is match('^/(?:[a-zA-Z0-9_.-]+/)*[a-zA-Z0-9_.-]+$')
+          - "'..' not in r4_k3s_cache.split('/')"
+          - "'.' not in r4_k3s_cache.split('/')"
+    - name: Read the cache owner's UID
+      ansible.builtin.command: {argv: [/usr/bin/id, -u]}
+      changed_when: false
+      register: r4_k3s_uid
+    - name: Create a private temporary directory for incoming downloads
+      ansible.builtin.tempfile: {state: directory, prefix: homelab-r4-k3s-download.}
+      register: r4_k3s_download
+    - block:
+        - name: Prepare the incoming directory
+          ansible.builtin.file:
+            path: "{{ work }}/.incoming"
+            state: directory
+            mode: '0700'
+        - ansible.builtin.include_tasks: ../ansible/assets.yaml
+      always:
+        - name: Remove the temporary download workspace
+          ansible.builtin.file: {path: "{{ work }}", state: absent}
+      vars:
+        work: "{{ r4_k3s_download.path }}"
+        context: {uid: "{{ r4_k3s_uid.stdout | int }}"}
+
+- name: Verify and test one bare-metal K3s node on the R4
+  hosts: r4_single_node
+  gather_facts: false
+  any_errors_fatal: true
+  vars_files: [fixtures/r4-k3s-assets.yml]
+  vars:
+    r4_nvme: /srv/bpi-nvme
+    r4_storage_source: /dev/nvme0n1p2
+    r4_test_root: "{{ r4_nvme }}/homelab-r4-k3s-test"
+    r4_test_unit: homelab-r4-k3s-test.service
+    r4_cache_name: ".homelab-r4-k3s-{{ r4_k3s_version | replace('+', '-') }}"
+  tags: [never, readback, single_node]
+  tasks:
+    - name: Require one reviewed SSH target named by FQDN
+      ansible.builtin.assert:
+        that:
+          - groups.r4_single_node | length == 1
+          - inventory_hostname == r4_reviewed_fqdn
+          - inventory_hostname is match('^[a-z0-9-]+(?:\.[a-z0-9-]+)+$')
+          - ansible_connection == 'ssh'
+
+    - name: Verify the R4 boot, NVMe mount, and staged artifact digests
+      ansible.builtin.raw: |
+        set -eu
+        test "$(uname -m)" = aarch64
+        test "$(findmnt -rn --mountpoint {{ r4_nvme | quote }} -o SOURCE,FSTYPE)" = {{ (r4_storage_source + ' ext4') | quote }}
+        cache="$HOME/{{ r4_cache_name }}"
+        test -d "$cache" && test ! -L "$cache"
+        test "$(stat -c %u:%a "$cache")" = "$(id -u):700"
+        test "$(stat -c %d "$cache")" = "$(stat -c %d {{ r4_nvme | quote }})"
+        test "$(stat -f -c '%T' /sys/fs/cgroup)" = cgroup2fs
+        cd "$cache"
+        {% for name, pin in asset_pins.items() %}
+        test -f {{ name | quote }} && test ! -L {{ name | quote }}
+        printf '%s  %s\n' {{ pin.sha256 | quote }} {{ name | quote }} | sha256sum -c -
+        {% endfor %}
+        printf 'R4_BOOT=%s\nR4_CACHE=%s\n' "$(cat /proc/sys/kernel/random/boot_id)" "$cache"
+      register: r4_readback
+      changed_when: false
+      check_mode: false
+
+    - name: Read back the verified artifact and boot evidence
+      ansible.builtin.debug: {var: r4_readback.stdout_lines}
+
+    - name: Run the disposable single-node test
+      when: "'single_node' in ansible_run_tags and not ansible_check_mode"
+      become: true
+      vars:
+        r4_boot: "{{ r4_readback.stdout_lines | select('match', '^R4_BOOT=') | first | regex_replace('^R4_BOOT=', '') }}"
+        r4_source: "{{ r4_readback.stdout_lines | select('match', '^R4_CACHE=') | first | regex_replace('^R4_CACHE=', '') }}"
+        r4_client: >-
+          /usr/bin/nsenter --target {{ r4_running.stdout | trim | quote }} --net --mount --
+          /usr/bin/env HOME={{ r4_test_root | quote }} K3S_DATA_DIR={{ (r4_test_root + '/data') | quote }}
+          {{ (r4_test_root + '/k3s') | quote }}
+        r4_kubectl: >-
+          {{ r4_client }} kubectl --kubeconfig {{ (r4_test_root + '/kubeconfig.yaml') | quote }}
+          --server=https://198.18.0.1:6443
+      block:
+        - name: Verify elevated identity before writing or launching K3s
+          ansible.builtin.raw: |
+            set -eu
+            test "$(id -u)" = 0
+            test "$(cat /proc/sys/kernel/random/boot_id)" = {{ r4_boot | quote }}
+            test "$(findmnt -rn --mountpoint {{ r4_nvme | quote }} -o SOURCE,FSTYPE)" = {{ (r4_storage_source + ' ext4') | quote }}
+            test "$(systemctl show -p LoadState --value {{ r4_test_unit | quote }})" = not-found
+          changed_when: false
+
+        - name: Claim a new private test directory and seal its NVMe artifacts
+          ansible.builtin.raw: |
+            set -eu
+            umask 077
+            root={{ r4_test_root | quote }}
+            source={{ r4_source | quote }}
+            mkdir -m 0700 -- "$root"
+            mkdir -p "$root/data/agent/images" "$root/var-lib/kubelet" "$root/log" "$root/etc/rancher"
+            for file in os-release passwd group nsswitch.conf resolv.conf; do
+              install -m 0644 "/etc/$file" "$root/etc/$file"
+            done
+            printf '127.0.0.1 localhost\n198.18.0.1 %s\n' {{ inventory_hostname | quote }} > "$root/etc/hosts"
+            install -m 0700 "$source/k3s-arm64" "$root/k3s"
+            images="$root/data/agent/images/k3s-airgap-images-arm64.tar.zst"
+            install -m 0600 "$source/k3s-airgap-images-arm64.tar.zst" "$images"
+            printf '%s  %s\n' {{ asset_pins['k3s-arm64'].sha256 | quote }} "$root/k3s" \
+              {{ asset_pins['k3s-airgap-images-arm64.tar.zst'].sha256 | quote }} "$images" | sha256sum -c -
+            : > "$root/config.yaml"
+            sync -f "$root"
+
+        - name: Start K3s in a bounded systemd service with private networking
+          ansible.builtin.raw: |
+            set -eu
+            root={{ r4_test_root | quote }}
+            test "$(cat /proc/sys/kernel/random/boot_id)" = {{ r4_boot | quote }}
+            exec /usr/bin/systemd-run --quiet --collect --expand-environment=no --unit={{ r4_test_unit | quote }} \
+              --property=Type=exec --property=PrivateNetwork=yes --property=ProtectSystem=strict \
+              --property="ReadWritePaths=$root" --property=TemporaryFileSystem=/run \
+              --property="BindPaths=$root/etc:/etc $root/log:/var/log $root/var-lib:/var/lib" \
+              --property=Delegate=yes --property=KillMode=control-group --property=MemoryMax=2400M \
+              --property=RuntimeMaxSec=240s --property=TimeoutStopSec=20s \
+              --property="StandardOutput=append:$root/k3s.log" --property=StandardError=inherit \
+              /usr/bin/unshare --cgroup --mount --propagation private /bin/sh -euc '
+                test "$(stat -Lc %i /proc/self/ns/net)" != "$(stat -Lc %i /proc/1/ns/net)"
+                test "$(cat /proc/self/cgroup)" = 0::/
+                mount -t cgroup2 none /sys/fs/cgroup
+                mkdir /sys/fs/cgroup/supervisor
+                printf "%s\n" "$$" > /sys/fs/cgroup/supervisor/cgroup.procs
+                ip link add test0 type veth peer name test1
+                ip address add 198.18.0.1/24 dev test0
+                ip link set test0 up
+                ip link set test1 up
+                export HOME="$1" TMPDIR="$1" K3S_CONFIG_FILE="$1/config.yaml"
+                unset INVOCATION_ID
+                exec "$1/k3s" server --data-dir "$1/data" --write-kubeconfig "$1/kubeconfig.yaml" \
+                  --node-name "$2" --node-ip 198.18.0.1 --bind-address 198.18.0.1 --tls-san 198.18.0.1 \
+                  --flannel-backend host-gw --flannel-iface test0 --prefer-bundled-bin \
+                  --disable=traefik,servicelb,metrics-server,local-storage,gateway-api-crd,coredns \
+                  --disable-helm-controller --disable-network-policy \
+                  --kubelet-arg=cgroup-root=/ --kubelet-arg=cgroup-driver=cgroupfs \
+                  --pause-image "$3" --snapshotter=overlayfs
+              ' sh "$root" {{ inventory_hostname | quote }} {{ r4_k3s_test_image | quote }}
+          register: r4_test_start
+
+        - name: Read back the isolated K3s service PID
+          ansible.builtin.raw: >-
+            /usr/bin/systemctl show --property=MainPID --value {{ r4_test_unit | quote }}
+          register: r4_running
+          changed_when: false
+          until: r4_running.stdout | trim is match('^[1-9][0-9]*$')
+          retries: 5
+          delay: 1
+
+        - name: Verify the API inside the service network namespace
+          ansible.builtin.raw: |
+            test "$(systemctl show -p MainPID --value {{ r4_test_unit | quote }})" = {{ r4_running.stdout | trim | quote }} || exit 125
+            exec {{ r4_kubectl }} --request-timeout=5s get --raw=/readyz
+          register: r4_api
+          changed_when: false
+          until: r4_api.rc == 125 or (r4_api.rc == 0 and r4_api.stdout | trim == 'ok')
+          failed_when: r4_api.rc != 0 or r4_api.stdout | trim != 'ok'
+          retries: 30
+          delay: 3
+
+        - name: Verify that the air-gap import provided the test and sandbox image
+          ansible.builtin.raw: >-
+            {{ r4_client }} ctr --address /run/k3s/containerd/containerd.sock --namespace k8s.io images ls -q |
+            grep -Fx {{ r4_k3s_test_image | quote }}
+          register: r4_local_image
+          changed_when: false
+          until: r4_local_image.rc == 0
+          retries: 20
+          delay: 3
+
+        - name: Verify the FQDN node and one offline pod
+          ansible.builtin.raw: |
+            set -eu
+            {{ r4_kubectl }} wait node/{{ inventory_hostname }} --for=create --timeout=45s
+            {{ r4_kubectl }} wait node/{{ inventory_hostname }} --for=condition=Ready --timeout=45s
+            {{ r4_kubectl }} create -f - <<'POD'
+            apiVersion: v1
+            kind: Pod
+            metadata: {name: single-node-test}
+            spec:
+              containers:
+                - name: pause
+                  image: {{ r4_k3s_test_image }}
+                  imagePullPolicy: Never
+            POD
+            {{ r4_kubectl }} wait pod/single-node-test --for=condition=Ready --timeout=60s
+          register: r4_nodes
+          changed_when: "'pod/single-node-test created' in r4_nodes.stdout_lines"
+
+        - name: Report the single-node observations
+          ansible.builtin.debug: {var: r4_nodes.stdout_lines}
+      always:
+        - name: Stop this test's unit and verify its cgroup has drained
+          ansible.builtin.raw: |
+            set -eu
+            if [ "$(systemctl show -p LoadState --value {{ r4_test_unit | quote }})" != not-found ]; then
+              /usr/bin/systemctl stop {{ r4_test_unit | quote }}
+              printf 'stopped\n'
+            fi
+            test ! -e /sys/fs/cgroup/system.slice/{{ r4_test_unit }}
+          register: r4_test_stop
+          changed_when: r4_test_stop.stdout | trim == 'stopped'
+          when: r4_test_start.rc | default(1) == 0

@@ -1,0 +1,13 @@
+[Match]
+Name={{ stage.lan.uplink }}
+PermanentMACAddress={{ stage.lan.physical_mac | default(stage.lan.mac) }}
+
+[Link]
+MACAddress={{ stage.lan.mac }}
+RequiredForOnline=no
+
+[Network]
+Bridge=br-lan
+DHCP=no
+LinkLocalAddressing=no
+IPv6AcceptRA=no

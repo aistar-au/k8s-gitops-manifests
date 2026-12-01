@@ -1,0 +1,15 @@
+---
+- name: Require a non-empty supported production domain selection without duplicates
+  ansible.builtin.assert:
+    that:
+      - requested_domains | length > 0
+      - requested_domains | difference(all_prod_domains | map(attribute='name') | list) | length == 0
+      - requested_domains | unique | length == requested_domains | length
+    fail_msg: >-
+      PROD_CERT_DOMAINS must select one or more supported domains without empty entries or duplicates.
+      Supported domains: {{ all_prod_domains | map(attribute='name') | join(',') }}.
+    quiet: true
+
+- name: Limit shared bootstrap to an explicit selection of the complete domain set
+  ansible.builtin.set_fact:
+    prod_certs_bootstrap_shared: "{{ requested_domains | sort == all_prod_domains | map(attribute='name') | sort }}"

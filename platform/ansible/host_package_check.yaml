@@ -1,0 +1,28 @@
+---
+# dpkg Status-Abbrev is three characters. With the following literal
+# separator, a healthy installed row is "ii  package version".
+- name: Require a clean supported Debian package database
+  ansible.builtin.assert:
+    that:
+      - package_audit.architecture == 'amd64'
+      - not package_audit.dpkg_audit
+      - package_cursor == 'done' or package_audit.processes | length == 0
+    fail_msg: "Package prerequisites refused: architecture, dpkg audit or active hypervisor processes require review."
+
+- name: Check each exact signed Debian package pin
+  ansible.builtin.assert:
+    that:
+      - package_rows == ['ii  ' + package_pin.key + ' ' + package_pin.value.version]
+        or ((package_cursor != 'done' or package_allow_repair | default(false)) and (package_rows | reject('match', '^rc  ') | list | length == 0))
+    quiet: true
+    fail_msg: >-
+      {{ 'UNRESOLVED_TRANSACTION: completed package checkpoint differs from the live host; recover or review a separate greenfield installation.'
+         if package_cursor == 'done' else 'CONFLICT: installed package differs from the reviewed closure.' }}
+      Package {{ package_pin.key }} expected {{ package_pin.value.version }};
+      observed {{ package_rows | to_json }}.
+  vars:
+    package_rows: "{{ package_audit.packages | select('match', '^.{3} ' + (package_pin.key | regex_escape) + ' ') | list }}"
+  loop: "{{ package_pins | dict2items | rejectattr('key', 'equalto', 'ifupdown2') | list }}"
+  loop_control:
+    loop_var: package_pin
+    label: "{{ package_pin.key }}"

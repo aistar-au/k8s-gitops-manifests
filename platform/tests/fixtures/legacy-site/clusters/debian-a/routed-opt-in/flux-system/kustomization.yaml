@@ -1,0 +1,56 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Alternative rendering of the existing five Flux stage objects, NOT a second
+# GitRepository or a new inventory. The active bootstrap never references it.
+# Before admission: vendor both pinned installs, render/validate all roots,
+# populate cluster-vars with approved site values, and promote the existing
+# GitRepository to an approved commit containing these paths out of band.
+# Apply only via the existing admitted Flux bootstrap/promotion field manager.
+# This deliberately excludes GitRepository and cluster-vars: no pin or
+# site-value replacement can happen merely by rendering this overlay.
+# Render repository-relative resources with LoadRestrictionsNone (as Flux does).
+resources:
+  - ../../flux-system/kustomizations.yaml
+patches:
+  - target:
+      group: kustomize.toolkit.fluxcd.io
+      version: v1
+      kind: Kustomization
+      name: infrastructure-controllers
+    patch: |-
+      - op: replace
+        path: /spec/path
+        value: ./clusters/debian-a/routed-opt-in/controllers
+  - target:
+      group: kustomize.toolkit.fluxcd.io
+      version: v1
+      kind: Kustomization
+      name: infrastructure-config
+    patch: |-
+      - op: replace
+        path: /spec/path
+        value: ./clusters/debian-a/routed-opt-in/config
+      - op: add
+        path: /spec/postBuild
+        value:
+          substituteFrom:
+            - kind: ConfigMap
+              name: cluster-vars
+  - target:
+      group: kustomize.toolkit.fluxcd.io
+      version: v1
+      kind: Kustomization
+      name: infrastructure-ingress
+    patch: |-
+      - op: replace
+        path: /spec/path
+        value: ./clusters/debian-a/routed-opt-in/ingress
+  - target:
+      group: kustomize.toolkit.fluxcd.io
+      version: v1
+      kind: Kustomization
+      name: apps
+    patch: |-
+      - op: replace
+        path: /spec/path
+        value: ./clusters/debian-a/routed-opt-in/apps

@@ -1,0 +1,35 @@
+---
+- name: Inspect the controller key pair
+  ansible.builtin.stat: {path: "{{ item }}", follow: false, get_checksum: false}
+  loop: ["{{ launch.data.controller_identity }}", "{{ launch.data.controller_identity }}.pub"]
+  register: controller_keys
+  no_log: true
+
+- name: Protect the existing controller key pair
+  ansible.builtin.assert:
+    that:
+      - controller_keys.results[0].stat.exists == controller_keys.results[1].stat.exists
+      - not controller_keys.results[0].stat.exists or
+        (controller_keys.results[0].stat.isreg and controller_keys.results[0].stat.mode == '0600'
+         and controller_keys.results[0].stat.uid == workspace_account.stdout | int)
+      - not controller_keys.results[1].stat.exists or
+        (controller_keys.results[1].stat.isreg and controller_keys.results[1].stat.uid == workspace_account.stdout | int
+         and not (controller_keys.results[1].stat.wgrp or controller_keys.results[1].stat.woth))
+
+- name: Generate the unattended controller key pair
+  ansible.builtin.command:
+    argv: [/usr/bin/ssh-keygen, -q, -t, ed25519, -N, '', -C, homelab-controller, -f, "{{ launch.data.controller_identity }}"]
+    creates: "{{ launch.data.controller_identity }}"
+
+- name: Verify the retained controller public key
+  ansible.builtin.command:
+    argv: [/usr/bin/ssh-keygen, -y, -P, '', -f, "{{ launch.data.controller_identity }}"]
+  register: controller_public_key
+  changed_when: false
+  failed_when: controller_public_key.rc != 0 or
+    controller_public_key.stdout | homelab_key_line != lookup('file', launch.data.controller_identity + '.pub') | homelab_key_line
+  no_log: true
+
+- name: Show the public key for physical-host trust enrollment
+  ansible.builtin.debug:
+    msg: "{{ lookup('file', launch.data.controller_identity + '.pub') }}"

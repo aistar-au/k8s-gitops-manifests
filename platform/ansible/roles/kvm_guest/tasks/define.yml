@@ -1,0 +1,284 @@
+---
+- name: Observe the private installation staging parent
+  ansible.builtin.stat:
+    path: "{{ staging | dirname }}"
+    follow: false
+  register: staging_parent
+
+- name: Require an existing staging parent to be a private root directory
+  ansible.builtin.assert:
+    that: not staging_parent.stat.exists or (staging_parent.stat.isdir and staging_parent.stat.uid == 0
+      and staging_parent.stat.mode == '0700')
+
+- name: Initialize a new private installation staging parent
+  ansible.builtin.file:
+    path: "{{ staging | dirname }}"
+    owner: root
+    group: root
+    state: directory
+    mode: '0700'
+  when: not staging_parent.stat.exists
+
+- name: Read any pre-existing path before creating or opening guest artifacts
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop: ["{{ dir }}", "{{ staging }}"]
+  register: guest_paths
+
+- name: Require root-owned exact guest directory and recorded owner for retry
+  ansible.builtin.slurp:
+    src: "{{ item.item }}/.homelab-owner"
+  register: guest_owners
+  when: item.stat.exists
+  loop: "{{ guest_paths.results }}"
+  no_log: true
+
+- name: Reject an unowned or non-directory guest path
+  ansible.builtin.assert:
+    that:
+      - item.item.stat.isdir | default(false)
+      - item.item.stat.uid == 0
+      - "(item.content | b64decode | trim) == stage.owner_sha256"
+  loop: "{{ guest_owners.results | rejectattr('skipped', 'defined') | list }}"
+  no_log: true
+
+- name: Claim only a new guest directory on each admitted filesystem
+  ansible.builtin.command:
+    argv: [/usr/bin/mkdir, "--mode={{ '0711' if item.item == dir else '0700' }}", --, "{{ item.item }}"]
+  loop: "{{ guest_paths.results }}"
+  when: not item.stat.exists
+  no_log: true
+
+- name: Write immutable guest owner markers
+  ansible.builtin.copy:
+    content: "{{ stage.owner_sha256 }}\n"
+    dest: "{{ item }}/.homelab-owner"
+    mode: '0600'
+    force: false
+  loop: ["{{ dir }}", "{{ staging }}"]
+
+- name: Require x86-64-v3 host CPU support before admitting an amd64v3 guest image
+  ansible.builtin.command:
+    argv: [/lib64/ld-linux-x86-64.so.2, --help]
+  register: host_cpu_isa
+  changed_when: false
+  failed_when: host_cpu_isa.rc != 0 or host_cpu_isa.stdout is not search('(?m)^\\s*x86-64-v3\\s+\\(supported,')
+  when: stage.image.isa | default('') == 'x86-64-v3'
+
+- name: Check for the verified guest base image in the libvirt pool
+  ansible.builtin.stat:
+    path: "{{ base_image_file }}"
+    checksum_algorithm: "{{ image_algo }}"
+    follow: false
+  vars:
+    image_distro: "{{ stage.image.distro | default('debian') }}"
+    image_algo: "{{ 'sha256' if stage.image.sha256 is defined else 'sha512' }}"
+    image_digest: "{{ stage.image.sha256 | default(stage.image.sha512) }}"
+    base_image_file: "{{ stage.pool_path }}/{{ image_distro }}-{{ image_digest[:16] }}.qcow2"
+  register: base_image
+  failed_when: base_image.stat.exists and
+    (not base_image.stat.isreg or
+     (base_image.stat.uid != 0 and base_image.stat.pw_name != 'libvirt-qemu') or
+     base_image.stat.mode != '0444' or
+     base_image.stat.checksum != image_digest)
+
+- name: Verify detached GPG signature and published SHA256SUMS before Ubuntu pool download
+  when: not base_image.stat.exists and stage.image.sha256sums_gpg is defined
+  block:
+    - ansible.builtin.tempfile:
+        state: directory
+        prefix: homelab-img-gpg.
+      register: img_gpg_dir
+      changed_when: false
+
+    - ansible.builtin.copy:
+        src: "{{ stage.image.keyring_src if stage.image.keyring_src is defined else (role_path + '/../../../' + stage.image.keyring) }}"
+        dest: "{{ img_gpg_dir.path }}/keyring.gpg"
+        mode: '0600'
+      changed_when: false
+
+    - ansible.builtin.stat:
+        path: "{{ img_gpg_dir.path }}/keyring.gpg"
+        checksum_algorithm: sha256
+        follow: false
+      register: img_keyring_stat
+
+    - ansible.builtin.assert:
+        that:
+          - img_keyring_stat.stat.isreg
+          - img_keyring_stat.stat.checksum == stage.image.keyring_sha256
+        fail_msg: Cloud image signing keyring does not match its locked SHA-256 digest
+
+    - ansible.builtin.get_url:
+        url: "{{ item.url }}"
+        dest: "{{ img_gpg_dir.path }}/{{ item.name }}"
+        checksum: "sha256:{{ item.sha256 }}"
+        mode: '0600'
+        use_proxy: false
+        use_netrc: false
+        timeout: 60
+      loop:
+        - {name: SHA256SUMS, url: "{{ stage.image.sha256sums.url }}", sha256: "{{ stage.image.sha256sums.sha256 }}"}
+        - {name: SHA256SUMS.gpg, url: "{{ stage.image.sha256sums_gpg.url }}", sha256: "{{ stage.image.sha256sums_gpg.sha256 }}"}
+      changed_when: false
+
+    - ansible.builtin.command:
+        argv:
+          - /usr/bin/gpgv
+          - --status-fd
+          - '1'
+          - --keyring
+          - "{{ img_gpg_dir.path }}/keyring.gpg"
+          - "{{ img_gpg_dir.path }}/SHA256SUMS.gpg"
+          - "{{ img_gpg_dir.path }}/SHA256SUMS"
+      register: gpgv_verify
+      changed_when: false
+      failed_when: false
+
+    - ansible.builtin.slurp:
+        src: "{{ img_gpg_dir.path }}/SHA256SUMS"
+      register: sha256sums_raw
+
+    - ansible.builtin.assert:
+        that:
+          - gpgv_verify.rc == 0
+          - (gpgv_verify.stdout_lines | select('match', '^\[GNUPG:\] VALIDSIG ') | list | length) == 1
+          - (gpgv_verify.stdout_lines | select('match', '^\[GNUPG:\] VALIDSIG ' + (stage.image.signer_fingerprint | regex_escape) + ' ') | list | length) == 1
+          - stage.image.url | basename == stage.image.filename
+          - ((sha256sums_raw.content | b64decode).splitlines()
+             | select('match', '^' + (stage.image.sha256 | regex_escape) + ' [ *]' + (stage.image.filename | regex_escape) + '$')
+             | list | length) == 1
+        fail_msg: Cloud image SHA256SUMS failed GPG signature or filename/digest verification
+  always:
+    - ansible.builtin.file:
+        path: "{{ img_gpg_dir.path }}"
+        state: absent
+      when: img_gpg_dir.path is defined
+      changed_when: false
+
+- name: Download the pinned guest base image directly on the KVM host
+  ansible.builtin.get_url:
+    url: "{{ stage.image.url }}"
+    dest: "{{ base_image_file }}"
+    checksum: "{{ image_algo }}:{{ image_digest }}"
+    tmp_dest: "{{ staging | default(omit) }}"
+    mode: '0444'
+    owner: root
+    group: root
+    use_proxy: false
+    use_netrc: false
+    timeout: 300
+  vars:
+    image_distro: "{{ stage.image.distro | default('debian') }}"
+    image_algo: "{{ 'sha256' if stage.image.sha256 is defined else 'sha512' }}"
+    image_digest: "{{ stage.image.sha256 | default(stage.image.sha512) }}"
+    base_image_file: "{{ stage.pool_path }}/{{ image_distro }}-{{ image_digest[:16] }}.qcow2"
+  when: not base_image.stat.exists
+
+- name: Create fresh guest disk against immutable checked base
+  ansible.builtin.command:
+    argv: [/usr/bin/qemu-img, create, -f, qcow2, -F, qcow2,
+           -b, "{{ base_image_file }}",
+           "{{ dir }}/disk.qcow2", "{{ stage.node.disk_gib }}G"]
+    creates: "{{ dir }}/disk.qcow2"
+  vars:
+    image_distro: "{{ stage.image.distro | default('debian') }}"
+    image_digest: "{{ stage.image.sha256 | default(stage.image.sha512) }}"
+    base_image_file: "{{ stage.pool_path }}/{{ image_distro }}-{{ image_digest[:16] }}.qcow2"
+
+- name: Verify virtual size and immutable backing path
+  ansible.builtin.command:
+    argv: [/usr/bin/qemu-img, info, --output=json, "{{ dir }}/disk.qcow2"]
+  changed_when: false
+  register: disk_info
+  vars:
+    image_distro: "{{ stage.image.distro | default('debian') }}"
+    image_digest: "{{ stage.image.sha256 | default(stage.image.sha512) }}"
+    base_image_file: "{{ stage.pool_path }}/{{ image_distro }}-{{ image_digest[:16] }}.qcow2"
+  failed_when: >
+    disk_info.rc != 0 or (disk_info.stdout | from_json)['virtual-size'] != (stage.node.disk_gib | int * 1073741824)
+    or (disk_info.stdout | from_json)['full-backing-filename'] != base_image_file
+
+- name: Generate a distinct guest server key on Debian
+  ansible.builtin.command:
+    argv: [/usr/bin/ssh-keygen, -q, -t, ed25519, -N, '', -C, "{{ stage.node.uuid }}",
+           -f, "{{ staging }}/host_ed25519"]
+    creates: "{{ staging }}/host_ed25519"
+  no_log: true
+
+- name: Render scoped SSH enrollment and bridged upstream DHCP seed inputs
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ staging }}/{{ item.dest }}"
+    mode: '0600'
+  loop:
+    - {src: user-data.j2, dest: user-data.base}
+    - {src: network-config.j2, dest: network-config}
+  no_log: true
+
+- name: Render repository cloud-init metadata
+  ansible.builtin.copy:
+    content: "{{ lookup('ansible.builtin.file', role_path + '/../../../k8s-cluster-prep/templates/meta-data.template')
+      | replace('${INSTANCE_ID}', stage.node.uuid) | replace('${NODE_HOSTNAME}', stage.node.name) }}\n"
+    dest: "{{ staging }}/meta-data"
+    mode: '0600'
+
+- name: Assemble server key data within Debian's private staging path
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      umask 077
+      read -r kind key comment < host_ed25519.pub
+      test "$kind" = ssh-ed25519 && test "$comment" = {{ stage.node.uuid | quote }} || exit 1
+      case "$key" in ''|*[!A-Za-z0-9+/=]*) exit 1;; esac
+      next=$(mktemp user-data.XXXXXXXX)
+      trap 'rm -f -- "$next"' EXIT
+      { cat user-data.base; printf '\nssh_keys:\n  ed25519_private: |\n'
+        sed 's/^/    /' host_ed25519
+        printf '  ed25519_public: "%s %s %s"\n' "$kind" "$key" "$comment"
+      } > "$next"
+      sync -d "$next"
+      mv -T -- "$next" user-data
+    chdir: "{{ staging }}"
+    creates: "{{ staging }}/user-data"
+  no_log: true
+
+- name: Build native NoCloud seed ISO
+  ansible.builtin.command:
+    argv: [/usr/bin/genisoimage, -quiet, -output, "{{ dir }}/seed.iso", -volid, cidata,
+           -joliet, -rock, user-data, meta-data, network-config]
+    chdir: "{{ staging }}"
+    creates: "{{ dir }}/seed.iso"
+  no_log: true
+
+- name: Restrict seed readability to the libvirt emulator
+  ansible.builtin.file:
+    path: "{{ dir }}/seed.iso"
+    owner: libvirt-qemu
+    group: libvirt-qemu
+    mode: '0400'
+  no_log: true
+
+- name: Read ISO volume header before domain definition
+  ansible.builtin.command:
+    argv: [/usr/bin/isoinfo, -d, -i, "{{ dir }}/seed.iso"]
+  changed_when: false
+  register: seed_volume
+  failed_when: >
+    seed_volume.rc != 0 or 'volume id: cidata' not in (seed_volume.stdout | lower)
+
+- name: Render versioned native domain XML from the admitted allocation
+  ansible.builtin.template:
+    src: "{{ role_path }}/../../../kvm/templates/domain-amd64.xml.j2"
+    dest: "{{ staging }}/domain.xml"
+    mode: '0600'
+  vars:
+    node: "{{ stage.node }}"
+    directory: "{{ dir }}"
+    owner: "{{ stage.owner_sha256 }}"
+    memory_kib: "{{ stage.node.memory_mib * 1024 }}"
+
+- name: Define the new domain using libvirt schema validation
+  ansible.builtin.command:
+    argv: "{{ cli + ['define', '--validate', staging + '/domain.xml'] }}"

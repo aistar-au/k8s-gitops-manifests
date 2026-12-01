@@ -1,0 +1,42 @@
+---
+- name: Add the reviewed public key as the guest operator
+  ansible.builtin.command:
+    argv: [/usr/sbin/runuser, -u, "{{ enrollment_user | default('operator') }}", --, /bin/sh, -s, --, "{{ enrollment_key }}",
+           "{{ enrollment_read_only | default(false) | ternary('check', 'apply') }}"]
+    stdin: |
+      set -eu
+      umask 077
+      uid=$(id -u)
+      owned() {
+          test ! -L "$1" && test "$(stat -c '%u' -- "$1")" = "$uid" &&
+          test -z "$(find "$1" -maxdepth 0 \( -perm -020 -o -perm -002 \) -print)"
+      }
+      present() {
+          awk -v key="$1" '$1 " " $2 == key {found=1} END {exit !found}' "$keys"
+      }
+      test -d "$HOME" && owned "$HOME" || exit 1
+      cd -- "$HOME"
+      ssh="$HOME/.ssh"
+      keys="$ssh/authorized_keys"
+      if [ ! -e "$ssh" ] && [ ! -L "$ssh" ]; then
+          test "$2" = apply && mkdir -m 0700 -- "$ssh"
+      fi
+      test -d "$ssh" && owned "$ssh" || exit 1
+      if [ -e "$keys" ] || [ -L "$keys" ]; then
+          test -f "$keys" && owned "$keys" || exit 1
+          if present "$1"; then exit 0; fi
+      fi
+      test "$2" = apply
+      exec 9>>"$keys"
+      flock -x 9
+      if present "$1"; then exit 0; fi
+      if [ -s "$keys" ] && [ -n "$(tail -c 1 -- "$keys")" ]; then printf '\n' >&9; fi
+      printf '%s\n' "$1" >&9
+      printf 'added\n'
+  become: true
+  register: owner_key
+  changed_when: owner_key.stdout == 'added'
+  no_log: true
+
+- ansible.builtin.set_fact:
+    operator_key_changed: "{{ operator_key_changed | default(false) or owner_key.changed }}"

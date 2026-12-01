@@ -1,0 +1,133 @@
+---
+- ansible.builtin.command: {argv: [/usr/bin/id, -u]}
+  register: fixture_controller_uid
+  changed_when: false
+- ansible.builtin.set_fact:
+    fixture_target: libvirt-fixture.internal
+    context:
+      locks: {toolchain: "{{ lookup('file', '../kvm/toolchain.lock.json') | from_json }}"}
+      uid: "{{ fixture_controller_uid.stdout | int }}"
+      debian_facts: {cpu_count: 4}
+    asset_root: "{{ fixture_cache }}/artifacts"
+    work: "{{ fixture_work.path }}"
+- ansible.builtin.file: {path: "{{ work }}/.incoming", state: directory, mode: '0700'}
+- ansible.builtin.command: {argv: [/usr/bin/cat, /etc/machine-id]}
+  delegate_to: "{{ fixture_target }}"
+  register: fixture_machine
+  changed_when: false
+- name: Repair DNS through the native admitted resolver role before any package acquisition
+  ansible.builtin.include_tasks: networkd-fixture-stage.yaml
+  vars:
+    fixture_role: debian_resolver
+    fixture_effect: prerequisites
+    fixture_inputs:
+      machine_id: "{{ fixture_machine.stdout }}"
+      file: /etc/resolv.conf
+      state: /var/lib/homelab/resolver
+      servers: ["{{ fixture_provider.resolver }}"]
+      names: [deb.debian.org, download.libvirt.org]
+      desired: "{{ [fixture_provider.resolver] | homelab_resolver_configuration }}"
+- ansible.builtin.set_fact:
+    fixture_package_roots: "{{ context.locks.toolchain | homelab_host_package_roots }}"
+- name: Resolve the source-build dependency closure from the authenticated snapshot
+  ansible.builtin.include_role:
+    name: package_plan
+    apply: {delegate_to: "{{ fixture_target }}", become: false}
+  vars:
+    stage:
+      snapshot: "{{ context.locks.toolchain.debian_kvm.snapshot }}"
+      roots: "{{ fixture_package_roots }}"
+      extract_only: [ifupdown2]
+- ansible.builtin.set_fact:
+    fixture_packages: "{{ homelab_result | homelab_package_plan(context.locks.toolchain.debian_kvm.snapshot, fixture_package_roots, 'amd64') }}"
+    fixture_assets: {}
+- ansible.builtin.set_fact:
+    fixture_assets: "{{ fixture_assets | combine({item.key: {'url': fixture_packages.snapshot + '/' + item.value.path, 'sha256': item.value.sha256}}) }}"
+  loop: "{{ fixture_packages.packages | dict2items }}"
+  no_log: true
+- ansible.builtin.include_tasks: ../ansible/assets.yaml
+  vars: {asset_pins: "{{ fixture_assets }}"}
+- ansible.builtin.include_tasks: ../ansible/package_archive.yaml
+  vars: {package_closure: "{{ fixture_packages }}", package_files: "{{ asset_files }}"}
+- name: Install the exact source-build dependency tarball through the admitted target adapter
+  ansible.builtin.include_tasks: networkd-fixture-stage.yaml
+  vars:
+    fixture_role: host_packages
+    fixture_effect: prerequisites
+    fixture_timeout: 1800
+    fixture_inputs:
+      package_lock: "{{ fixture_packages }}"
+      package_bundle: "{{ package_tarball }}"
+      extract_only: [ifupdown2]
+      package_dir: /var/lib/homelab/fixture-packages
+      transaction: "{{ fixture_id | hash('md5') }}"
+      protected_paths: []
+      reconcile: false
+      prevent_sleep: false
+- name: Observe source libvirt independently of installation journals
+  ansible.builtin.include_role:
+    name: libvirt_observe
+    apply: {delegate_to: "{{ fixture_target }}"}
+  vars:
+    stage: {contract: "{{ context.locks.toolchain | homelab_libvirt_source_contract }}"}
+- ansible.builtin.set_fact: {fixture_libvirt_before: "{{ homelab_result }}"}
+- name: Build, activate and reboot source libvirt through the production target adapter
+  ansible.builtin.include_tasks: networkd-fixture-stage.yaml
+  vars: &source_libvirt_fixture
+    fixture_role: libvirt_services
+    fixture_effect: prerequisites
+    fixture_timeout: 7200
+    fixture_observation: {state: "{{ fixture_libvirt_before }}"}
+    fixture_inputs:
+      source_contract: "{{ context.locks.toolchain | homelab_libvirt_source_contract }}"
+      snapshot: "{{ context.locks.toolchain.debian_kvm.snapshot }}"
+      transaction: "{{ fixture_id | hash('md5') }}"
+      previous_cli: /usr/bin/virsh
+      owned_guests: []
+      allow_quiesce: true
+      dns_names: [deb.debian.org, download.libvirt.org]
+- name: Verify hardware KVM and the installed source version after reboot
+  ansible.builtin.assert:
+    that:
+      - homelab_result.backend == 'source'
+      - "'Running against daemon: 12.9.0' in homelab_result.version"
+- ansible.builtin.include_role:
+    name: libvirt_observe
+    apply: {delegate_to: "{{ fixture_target }}"}
+  vars:
+    stage: {contract: "{{ context.locks.toolchain | homelab_libvirt_source_contract }}"}
+- ansible.builtin.assert: {that: homelab_result.converged}
+- ansible.builtin.stat: {path: /etc/udev/rules.d/99-homelab-kvm.rules, checksum_algorithm: sha256}
+  delegate_to: "{{ fixture_target }}"
+  become: true
+  register: fixture_kvm_rule_before
+- name: Inject only a disposable VM hardware-device access fault
+  ansible.builtin.file: {path: /dev/kvm, mode: '0600'}
+  delegate_to: "{{ fixture_target }}"
+  become: true
+- name: Detect KVM access drift while the persistent rule bytes remain correct
+  ansible.builtin.include_role:
+    name: libvirt_observe
+    apply: {delegate_to: "{{ fixture_target }}"}
+  vars:
+    stage: {contract: "{{ context.locks.toolchain | homelab_libvirt_source_contract }}"}
+- ansible.builtin.assert:
+    that: not homelab_result.converged and homelab_result.drift | length == 0
+- ansible.builtin.set_fact: {fixture_libvirt_before: "{{ homelab_result }}"}
+- name: Repair the hardware device using the registered effective-credential access probe
+  ansible.builtin.include_tasks: networkd-fixture-stage.yaml
+  vars: *source_libvirt_fixture
+- ansible.builtin.include_role:
+    name: libvirt_observe
+    apply: {delegate_to: "{{ fixture_target }}"}
+  vars:
+    stage: {contract: "{{ context.locks.toolchain | homelab_libvirt_source_contract }}"}
+- ansible.builtin.assert: {that: homelab_result.converged}
+- ansible.builtin.stat: {path: /etc/udev/rules.d/99-homelab-kvm.rules, checksum_algorithm: sha256}
+  delegate_to: "{{ fixture_target }}"
+  become: true
+  register: fixture_kvm_rule_after
+- ansible.builtin.assert:
+    that:
+      - fixture_kvm_rule_before.stat.checksum == fixture_kvm_rule_after.stat.checksum
+      - fixture_kvm_rule_before.stat.mtime == fixture_kvm_rule_after.stat.mtime

@@ -1,0 +1,31 @@
+---
+- name: Recheck enrolled resolver authority inside the registered target effect
+  homelab_stage: {expected_roles: [debian_resolver]}
+  no_log: true
+  tags: [always]
+- ansible.builtin.set_fact:
+    resolver_file: "{{ stage.file }}"
+    resolver_state: "{{ stage.state }}"
+    resolver_machine: "{{ stage.machine_id }}"
+    resolver_servers: "{{ stage.servers }}"
+    resolver_names: "{{ stage.names }}"
+    resolver_desired: "{{ stage.desired }}"
+- ansible.builtin.assert:
+    that:
+      - resolver_file == '/etc/resolv.conf'
+      - resolver_state == '/var/lib/homelab/resolver'
+      - resolver_machine == target_admission.job.machine_id
+      - resolver_desired == (resolver_servers | homelab_resolver_configuration(stage.search | default([])))
+- ansible.builtin.include_tasks: observe.yml
+- ansible.builtin.include_tasks: configure.yml
+  when: resolver_needs_repair
+- name: Verify normal lookups after authorized resolver reconciliation
+  ansible.builtin.command:
+    argv: [/usr/bin/timeout, '8', /usr/bin/getent, ahostsv4, "{{ item }}"]
+  loop: "{{ resolver_names }}"
+  changed_when: false
+- ansible.builtin.set_fact:
+    homelab_result:
+      owner: debian_resolver
+      generation: "{{ resolver_desired | hash('sha256') }}"
+      repaired: "{{ resolver_needs_repair }}"

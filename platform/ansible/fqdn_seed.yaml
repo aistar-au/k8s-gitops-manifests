@@ -1,0 +1,120 @@
+---
+- name: Validate the enrolled physical FQDN list
+  ansible.builtin.set_fact:
+    seed_names: "{{ homelab_host_fqdns | homelab_fqdn_names }}"
+
+- name: Read controller interface addresses
+  ansible.builtin.setup:
+    gather_subset: ['!all', '!min', network]
+  register: seed_local
+  no_log: true
+
+- name: Read controller resolver candidates without acquiring packages
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop:
+    - [/bin/cat, /etc/resolv.conf]
+    - [/usr/sbin/scutil, --dns]
+  register: seed_resolvers
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Resolve enrolled names using direct DNS observations
+  ansible.builtin.set_fact:
+    seed_endpoints: "{{ seed_endpoints | default({}) | combine({item: item | homelab_fqdn_endpoint(candidates)}) }}"
+  vars:
+    candidates: "{{ seed_resolvers.results | selectattr('rc', 'equalto', 0) | map(attribute='stdout') | list | homelab_resolver_candidates }}"
+  loop: "{{ seed_names }}"
+  no_log: true
+
+- name: Inspect the enrolled operator OpenSSH configuration
+  ansible.builtin.stat:
+    path: "{{ lookup('env', 'HOME') }}/.ssh/config"
+    follow: false
+  register: seed_ssh_config
+
+- ansible.builtin.assert:
+    that: not seed_ssh_config.stat.exists or (seed_ssh_config.stat.isreg and
+      seed_ssh_config.stat.uid == (controller_account.stdout | from_json).uid and
+      not seed_ssh_config.stat.wgrp and not seed_ssh_config.stat.woth)
+
+- name: Read effective enrolled OpenSSH identities
+  ansible.builtin.command:
+    argv: [/usr/bin/ssh, -G, -F, "{{ seed_ssh_config.stat.path if seed_ssh_config.stat.exists else '/dev/null' }}", "{{ item }}"]
+  loop: "{{ seed_names }}"
+  register: seed_ssh
+  changed_when: false
+  no_log: true
+
+- name: Compile strict transport bindings from existing enrollment
+  ansible.builtin.set_fact:
+    seed_transports: "{{ seed_transports | default({}) | combine({item.item: item.stdout | homelab_enrolled_transport(item.item)}) }}"
+  loop: "{{ seed_ssh.results }}"
+  when: seed_endpoints[item.item] not in seed_local.ansible_facts.ansible_all_ipv4_addresses
+  no_log: true
+
+- name: Require an existing FQDN host-key pin before contacting a remote host
+  ansible.builtin.command:
+    argv: [/usr/bin/ssh-keygen, -F, "{{ seed_transports[item].host_key_alias }}", -f, "{{ seed_transports[item].known_hosts_file }}"]
+  loop: "{{ seed_names }}"
+  when: seed_endpoints[item] not in seed_local.ansible_facts.ansible_all_ipv4_addresses
+  changed_when: false
+  no_log: true
+
+- name: Bind enrolled remote hosts for read-only native bootstrap observations
+  ansible.builtin.add_host:
+    name: "{{ item }}"
+    ansible_host: "{{ seed_endpoints[item] }}"
+    ansible_user: "{{ seed_transports[item].user }}"
+    ansible_connection: ssh
+    ansible_ssh_private_key_file: "{{ seed_transports[item].identity_file }}"
+    ansible_ssh_common_args: >-
+      -o IdentitiesOnly=yes -o UserKnownHostsFile={{ seed_transports[item].known_hosts_file | quote }}
+      -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no -o HostKeyAlias={{ seed_transports[item].host_key_alias }}
+  loop: "{{ seed_names }}"
+  when: seed_endpoints[item] not in seed_local.ansible_facts.ansible_all_ipv4_addresses
+  changed_when: false
+  no_log: true
+
+- name: Observe enrolled remote capabilities without Python or package acquisition
+  ansible.builtin.raw: |
+    set -eu
+    . /etc/os-release
+    printf 'OS=%s\nVERSION=%s\nARCH=%s\nMACHINE_ID=%s\n' "$ID" "$VERSION_ID" "$(uname -m)" "$(cat /etc/machine-id)"
+    if systemctl is-active --quiet systemd-resolved.service; then printf 'DNS_ACTIVE=yes\n'; fi
+    ip -j address show
+  delegate_to: "{{ item }}"
+  loop: "{{ seed_names }}"
+  when: seed_endpoints[item] not in seed_local.ansible_facts.ansible_all_ipv4_addresses
+  register: seed_capabilities
+  changed_when: false
+  no_log: true
+
+- name: Collect the authenticated physical capability observations
+  ansible.builtin.set_fact:
+    seed_records: "{{ seed_records | default([]) + [{'fqdn': item, 'address': seed_endpoints[item],
+      'transport': seed_transports[item] | default({}), 'facts': remote.stdout | default('')}] }}"
+  vars:
+    remote: "{{ seed_capabilities.results | selectattr('item', 'equalto', item) | first }}"
+  loop: "{{ seed_names }}"
+  no_log: true
+
+- name: Compile the FQDN-derived canonical profile with versioned product policy
+  ansible.builtin.set_fact:
+    seed_profile: "{{ seed_records | homelab_fqdn_profile(seed_local.ansible_facts.ansible_all_ipv4_addresses,
+      lookup('file', playbook_dir + '/ansible/policy/zero_touch.yaml') | from_yaml) }}"
+  no_log: true
+
+- ansible.builtin.file:
+    path: "{{ seed_profile_path | dirname }}"
+    state: directory
+    mode: '0700'
+
+- name: Publish derived intent without replacing an existing profile
+  ansible.builtin.copy:
+    dest: "{{ seed_profile_path }}"
+    content: "{{ seed_profile | to_nice_yaml }}"
+    mode: '0600'
+    force: false
+  no_log: true

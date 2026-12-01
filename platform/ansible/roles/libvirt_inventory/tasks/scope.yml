@@ -1,0 +1,58 @@
+---
+- name: Read and validate each scoped libvirt UUID list
+  ansible.builtin.command:
+    argv: "{{ virsh_read + item.command }}"
+  loop:
+    - {key: domains, command: [list, --all, --uuid]}
+    - {key: active, command: [list, --uuid]}
+    - {key: autostart, command: [list, --all, --autostart, --uuid]}
+    - {key: networks, command: [net-list, --all, --uuid]}
+    - {key: pools, command: [pool-list, --all, --uuid]}
+    - {key: active_pools, command: [pool-list, --uuid]}
+    - {key: automatic_pools, command: [pool-list, --all, --autostart, --uuid]}
+  vars:
+    ids: "{{ inventory_lists.stdout_lines | reject('equalto', '') | list }}"
+    uuid_pattern: '^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+  register: inventory_lists
+  failed_when: inventory_lists.rc != 0 or ids | reject('match', uuid_pattern) | list | length > 0 or ids | unique | length != ids | length
+  changed_when: false
+  timeout: 30
+  no_log: true
+
+- ansible.builtin.set_fact:
+    inventory_ids: "{{ dict(inventory_lists.results | map(attribute='item.key') | zip(inventory_lists.results
+      | map(attribute='stdout_lines') | map('reject', 'equalto', '') | map('list'))) }}"
+  no_log: true
+
+- name: Inspect each validated VM, network, pool and active pool volume list
+  ansible.builtin.command:
+    argv: "{{ virsh_read + item.0.command + [item.1] }}"
+  vars:
+    queries:
+      - {key: domains, command: [dumpxml, --inactive], ids: "{{ inventory_ids.domains }}"}
+      - {key: active, command: [dumpxml], ids: "{{ inventory_ids.active }}"}
+      - {key: networks, command: [net-dumpxml], ids: "{{ inventory_ids.networks }}"}
+      - {key: pools, command: [pool-dumpxml], ids: "{{ inventory_ids.pools }}"}
+      - {key: volumes, command: [vol-list, --pool], ids: "{{ inventory_ids.active_pools }}"}
+  loop: "{{ queries | subelements('ids') }}"
+  register: inventory_details
+  changed_when: false
+  timeout: 30
+  no_log: true
+
+- name: Record URI with its actual inventory and availability
+  ansible.builtin.set_fact:
+    libvirt_scopes: "{{ libvirt_scopes | default({}) | combine({scope: snapshot}) }}"
+  vars:
+    groups_by_query: "{{ inventory_details.results | groupby('item.0.key') }}"
+    details: "{{ dict(groups_by_query | map(attribute='0') | zip(groups_by_query | map(attribute='1'))) }}"
+    snapshot:
+      domains: "{{ details.domains | default([]) | map(attribute='stdout') | list }}"
+      active: "{{ details.active | default([]) | map(attribute='stdout') | list }}"
+      networks: "{{ details.networks | default([]) | map(attribute='stdout') | list }}"
+      pools: "{{ details.pools | default([]) | map(attribute='stdout') | list }}"
+      autostart: "{{ inventory_ids.autostart }}"
+      active_pools: "{{ inventory_ids.active_pools }}"
+      automatic_pools: "{{ inventory_ids.automatic_pools }}"
+      volumes: "{{ dict((details.volumes | default([]) | map(attribute='item.1')) | zip(details.volumes | default([]) | map(attribute='stdout_lines'))) }}"
+  no_log: true

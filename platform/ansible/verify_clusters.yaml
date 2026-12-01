@@ -1,0 +1,19 @@
+---
+- name: Initialize and verify every admitted cluster
+  ansible.builtin.include_tasks: cluster.yaml
+  loop: "{{ observed_clusters }}"
+  loop_control: {loop_var: cluster}
+  vars:
+    members: "{{ nodes | selectattr('cluster', 'equalto', cluster) | list }}"
+    cp: "{{ members | selectattr('role', 'equalto', 'control-plane') | map(attribute='name') | first }}"
+    verifier_config: "{{ context.state }}/{{ cluster }}.kubeconfig"
+    cidrs: "{{ (profile.network.clusters | combine(context.expansion or {}))[cluster] }}"
+    api_domain: "{{ profile.network.api_domain | default(node_domain) }}"
+    kubernetes_api: "{{ launch.data.api_dns.names[cluster] if launch.data.api_dns | default(none) is not none else
+      ((profile.network.api_fqdns | default({}))[cluster] | default(cp + '.' + api_domain if api_domain else guests[cp].ansible_host)) }}"
+    extra_domain_api_records: "{{ (launch.data.api_dns.extra_names | default({}))[cluster] | default([])
+      if launch.data.api_dns | default(none) is not none else [] }}"
+    api_certificate_names: "{{ ([kubernetes_api, guests[cp].ansible_host]
+      + ([cp + node_suffix] if node_domain else [])
+      + (((profile | homelab_domain_api_fqdns)[cluster] | default([])) | map(attribute='fqdn') | list)) | unique | list }}"
+    kubernetes_nodes: "{{ members | map(attribute='name') | map('regex_replace', '$', node_suffix) | list }}"

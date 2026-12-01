@@ -1,0 +1,213 @@
+---
+- name: Recheck scoped target authorization at role entry
+  homelab_stage: {expected_roles: [bridge_apply]}
+  no_log: true
+  tags: [always]
+
+- name: Require the registered private runtime for autonomous bridge recovery
+  ansible.builtin.assert:
+    that:
+      - target_admission.job.ticket.role == 'bridge_apply'
+      - bridge_directory == '/var/lib/homelab/bridge'
+
+- name: Observe existing transition state without replacing historical evidence
+  ansible.builtin.slurp: {src: "{{ bridge_directory }}/state"}
+  register: bridge_predecessor
+  failed_when: false
+- ansible.builtin.set_fact:
+    bridge_predecessor_state: "{{ bridge_predecessor.content | default('') | b64decode | trim }}"
+    libvirt_cli: "{{ libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh') }}"
+- ansible.builtin.assert:
+    that: bridge_predecessor_state in ['', 'rolled-back', 'pending', 'accepted']
+
+- name: Verify accepted live ownership before replacing its recovery service
+  when: bridge_predecessor_state == 'accepted'
+  block:
+    - ansible.builtin.include_role: {name: bridge_native, tasks_from: guard}
+      vars: {bridge_native_state: accepted}
+
+- name: Inspect the exact network configuration destinations
+  ansible.builtin.stat: {path: "{{ item }}", follow: false}
+  loop: "{{ (stage.lan | homelab_network_files).keys() | list }}"
+  register: bridge_destination_files
+- ansible.builtin.assert:
+    that: bridge_predecessor_state in ['accepted', 'pending'] or not item.stat.exists
+    fail_msg: An initial cutover cannot replace an unowned network configuration.
+  loop: "{{ bridge_destination_files.results }}"
+
+- name: Register autonomous watchdog rearming before draining its predecessor
+  ansible.builtin.command:
+    argv: [/usr/bin/systemd-run, --quiet, --collect, --on-active=30s,
+           "--unit=homelab-bridge-watch-resume-{{ target_admission.job.epoch }}", /usr/bin/systemctl, start,
+           homelab-bridge-rollback.timer]
+  when: bridge_predecessor_state != ''
+
+- name: Drain the predecessor watchdog before native service replacement
+  ansible.builtin.systemd_service: {name: homelab-bridge-rollback.timer, state: stopped}
+  when: bridge_predecessor_state != ''
+- ansible.builtin.command: {argv: [/usr/bin/systemctl, is-active, homelab-bridge-rollback.service]}
+  register: bridge_old_watch
+  failed_when: false
+  changed_when: false
+  until: bridge_old_watch.stdout not in ['active', 'activating', 'deactivating']
+  retries: 40
+  delay: 3
+  when: bridge_predecessor_state != ''
+
+- ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  loop: ["{{ bridge_directory }}", "{{ bridge_directory }}/ifupdown-state"]
+- ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop: [/etc/systemd/network, /etc/NetworkManager/conf.d, /etc/udev/rules.d]
+
+- name: Preserve the initial NetworkManager profiles in private recovery storage
+  ansible.builtin.command:
+    argv: [/usr/bin/tar, --acls, --xattrs, --numeric-owner, -cpf, "{{ bridge_directory }}/networkmanager-before.tar",
+           -C, /etc/NetworkManager, system-connections]
+    creates: "{{ bridge_directory }}/networkmanager-before.tar"
+  no_log: true
+
+- name: Observe the predecessor manager enablement and activation state
+  ansible.builtin.command:
+    argv: [/usr/bin/systemctl, show, '--property=LoadState,ActiveState,UnitFileState', "{{ item }}"]
+  loop: [NetworkManager.service, NetworkManager-wait-online.service, networking.service]
+  register: bridge_predecessor_managers
+  changed_when: false
+- ansible.builtin.copy:
+    dest: "{{ bridge_directory }}/managers-before.json"
+    content: "{{ bridge_predecessor_managers.results | map(attribute='stdout') | list | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0600'
+    force: false
+
+- name: Publish the authenticated persistent bridge authority and immutable native source
+  ansible.builtin.copy:
+    dest: "{{ bridge_directory }}/authority.json"
+    content: "{{ {'ticket': stage_ticket.data, 'authority': target_admission.job.authority,
+      'directory': bridge_directory, 'machine_id': target_admission.job.machine_id,
+      'transaction': stage.transaction, 'files': stage.lan | homelab_network_files,
+      'epoch': target_admission.job.epoch, 'operation': target_admission.job.operation,
+      'boot_id': target_admission.job.boot_id,
+      'source': playbook_dir | dirname, 'runtime': ansible_playbook_python,
+      'libvirt_cli': libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh')} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+- ansible.builtin.template:
+    src: ifupdown2.interfaces.j2
+    dest: "{{ bridge_directory }}/emergency.interfaces"
+    owner: root
+    group: root
+    mode: '0600'
+- name: Check the isolated fallback parser without activating a second manager
+  ansible.builtin.command:
+    argv: [/var/lib/homelab/ifupdown2/usr/sbin/ifquery, -i, "{{ bridge_directory }}/emergency.interfaces", --list]
+  register: bridge_ifquery
+  changed_when: false
+  failed_when: bridge_ifquery.rc != 0 or 'br-lan' not in bridge_ifquery.stdout_lines
+
+- name: Install native Ansible recovery units under the bridge transaction lock
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/homelab-bridge-{{ item.name }}.service"
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      [Unit]
+      Description=Homelab native Ansible bridge {{ item.name }}
+      {{ item.order | default('After=network.target') }}
+      [Service]
+      Type=oneshot
+      Environment=HOMELAB_BRIDGE_JOB={{ bridge_directory }}/authority.json
+      Environment=ANSIBLE_CONFIG={{ playbook_dir }}/target.cfg
+      Environment=ANSIBLE_HOME={{ bridge_directory }}/ansible-home
+      Environment=ANSIBLE_LOCAL_TEMP={{ bridge_directory }}/tmp
+      Environment=PYTHONDONTWRITEBYTECODE=1
+      Environment=LC_ALL=C.UTF-8
+      ExecStart=/usr/bin/flock -x -w 15 {{ bridge_directory }}/lock {{ ansible_playbook_python }} -IBm ansible.cli.playbook -i localhost, {{ playbook_dir }}/bridge_job.yml -e bridge_command={{ item.command }}
+      TimeoutStartSec={{ ({} | homelab_bridge_timing).recovery }}s
+      KillMode=control-group
+      {{ item.install | default('') }}
+  loop:
+    - {name: rollback, command: deadline}
+    - {name: emergency, command: emergency}
+    - name: recover
+      command: recover
+      order: |
+        After=NetworkManager.service
+      install: |
+        [Install]
+        WantedBy=multi-user.target
+    - name: boot
+      command: boot
+      order: |
+        DefaultDependencies=no
+        After=local-fs.target
+        Before=network-pre.target NetworkManager.service systemd-networkd.service networking.service
+      install: |
+        [Install]
+        WantedBy=network-pre.target
+- ansible.builtin.copy:
+    dest: /etc/systemd/system/homelab-bridge-rollback.timer
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      [Unit]
+      Description=Observe the native bridge deadline and persistent manager
+      [Timer]
+      OnActiveSec=15s
+      OnUnitInactiveSec=15s
+      AccuracySec=1s
+      [Install]
+      WantedBy=timers.target
+- ansible.builtin.command:
+    argv: [/usr/bin/systemd-analyze, verify, homelab-bridge-rollback.service,
+           homelab-bridge-rollback.timer, homelab-bridge-boot.service,
+           homelab-bridge-emergency.service, homelab-bridge-recover.service]
+  changed_when: false
+- name: Enable autonomous recovery before any NIC change
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    daemon_reload: true
+  loop: [homelab-bridge-boot.service, homelab-bridge-recover.service, homelab-bridge-rollback.timer]
+- ansible.builtin.systemd_service: {name: homelab-bridge-rollback.timer, state: started}
+- name: Cancel the temporary rearm timer after persistent recovery is active
+  ansible.builtin.systemd_service:
+    name: "homelab-bridge-watch-resume-{{ target_admission.job.epoch }}.timer"
+    state: stopped
+  when: bridge_predecessor_state != ''
+- ansible.builtin.copy:
+    dest: "{{ bridge_directory }}/dispatch-nonce"
+    content: "{{ stage.transaction }}\n"
+    owner: root
+    group: root
+    mode: '0600'
+- ansible.builtin.command: {argv: [/usr/bin/sync, -f, "{{ bridge_directory }}"]}
+  changed_when: false
+
+- name: Complete the native transition independently of SSH lifetime
+  ansible.builtin.command:
+    argv: [/usr/bin/systemd-run, --quiet, --wait, --collect, --unit=homelab-bridge-dispatch,
+      --property=Type=exec, --property=ExitType=cgroup, --property=KillMode=control-group,
+      "--property=RuntimeMaxSec={{ ({} | homelab_bridge_timing).recovery }}s",
+      /usr/bin/flock, -x, -w, '15', "{{ bridge_directory }}/lock",
+      /usr/bin/env, "HOMELAB_BRIDGE_JOB={{ bridge_directory }}/authority.json",
+      "ANSIBLE_CONFIG={{ playbook_dir }}/target.cfg", "ANSIBLE_HOME={{ bridge_directory }}/ansible-home",
+      "ANSIBLE_LOCAL_TEMP={{ bridge_directory }}/tmp", PYTHONDONTWRITEBYTECODE=1, LC_ALL=C.UTF-8,
+      "{{ ansible_playbook_python }}", -IBm, ansible.cli.playbook, -i, 'localhost,',
+      "{{ playbook_dir }}/bridge_job.yml", -e, bridge_command=apply]
+- ansible.builtin.set_fact:
+    homelab_result: {applied: true, rollback_timeout_s: "{{ ({} | homelab_bridge_timing).rollback }}", recovery_backend: native-ansible}

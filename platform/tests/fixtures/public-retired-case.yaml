@@ -1,0 +1,10 @@
+---
+- name: Require an unconditional refusal from the retained transition entrypoint
+  block:
+    - ansible.builtin.include_tasks: "{{ export_root }}/{{ retired_path }}"
+    - ansible.builtin.fail: {msg: A retired entrypoint returned without refusing.}
+  rescue:
+    - ansible.builtin.assert:
+        that:
+          - ansible_failed_task.action == 'ansible.builtin.fail'
+          - "'RETIRED_GATEWAY' in ansible_failed_result.msg"

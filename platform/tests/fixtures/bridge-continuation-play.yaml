@@ -1,0 +1,491 @@
+---
+- name: Exercise production installation authority across pre-allocation source transitions
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    cont_mode: "{{ lookup('ansible.builtin.env', 'HOMELAB_CONT_MODE') }}"
+    bridge_state_mode: "{{ lookup('ansible.builtin.env', 'HOMELAB_CONT_BRIDGE_STATE') | default('valid', true) }}"
+    toolchain_lock: "{{ lookup('ansible.builtin.file', playbook_dir + '/kvm/toolchain.lock.json') | from_json }}"
+    lan_cfg:
+      cidr: 192.0.2.0/24
+      verifier: 192.0.2.36
+      verifier_interface: en0
+      uplink: enp0s31f6
+      mac: 52:54:00:aa:bb:cc
+      nm_uuid: 11111111-2222-4333-8444-555555555555
+      dhcp_cidr: 192.0.2.46/24
+      static: []
+      gateway: 192.0.2.1
+      server: 192.0.2.1
+      resolvers: [192.0.2.1]
+      target_resolvers: [192.0.2.92, 1.1.1.1]
+      metric: 100
+    valid_bridge_observation:
+      links:
+        - {ifname: enp0s31f6, flags: [UP, BROADCAST, RUNNING, MULTICAST, LOWER_UP], address: 52:54:00:aa:bb:cc, master: br-lan}
+        - {ifname: br-lan, flags: [UP, BROADCAST, RUNNING, MULTICAST, LOWER_UP], address: 52:54:00:aa:bb:cc}
+      addresses:
+        - {ifname: enp0s31f6, addr_info: []}
+        - {ifname: br-lan, addr_info: [{family: inet, local: 192.0.2.46, prefixlen: 24}]}
+      routes:
+        - {dst: default, gateway: 192.0.2.1, dev: br-lan, metric: 100, table: main}
+      resolver: "nameserver 192.0.2.92\nnameserver 1.1.1.1\n"
+      networkd: true
+      networkd_bridge: br-lan
+      networkd_lease: "ADDRESS=192.0.2.46\nSERVER_ADDRESS=192.0.2.1\nROUTER=192.0.2.1\n"
+      nm: "GENERAL.STATE:10 (unmanaged)\n"
+    drifted_bridge_observation:
+      links:
+        - {ifname: enp0s31f6, flags: [UP, BROADCAST, RUNNING, MULTICAST, LOWER_UP], address: 52:54:00:aa:bb:cc}
+      addresses:
+        - {ifname: enp0s31f6, addr_info: [{family: inet, local: 192.0.2.46, prefixlen: 24}]}
+      routes:
+        - {dst: default, gateway: 192.0.2.1, dev: enp0s31f6, metric: 100, table: main}
+      resolver: "nameserver 192.0.2.1\n"
+      networkd: false
+      networkd_bridge: ""
+      networkd_lease: ""
+      nm: "GENERAL.STATE:100 (connected)\n"
+    selected_bridge_observation: >-
+      {{ none if bridge_state_mode == 'missing' else
+         (drifted_bridge_observation if bridge_state_mode == 'drifted' else valid_bridge_observation) }}
+    empty_libvirt:
+      system: {domains: [], active: [], autostart: [], networks: [], pools: [], active_pools: [], automatic_pools: [], volumes: {}}
+      session: {domains: [], active: [], autostart: [], networks: [], pools: [], active_pools: [], automatic_pools: [], volumes: {}}
+    pool_spec:
+      name: site-cont
+      path: /home/site-cont
+      filesystem: /home
+      source: /dev/nvme0n1p2
+      reserve_gib: 8
+      uuid: "{{ 'site-cont' | homelab_pool_uuid }}"
+    pool_obs:
+      mount:
+        filesystems: [{target: /home, source: /dev/nvme0n1p2, fstype: ext4, options: rw, avail: 408021893120}]
+      path_exists: false
+      path_symlink: false
+  tasks:
+    - name: Create private controller state and lock directories
+      ansible.builtin.file:
+        path: "{{ item | expanduser }}"
+        state: directory
+        mode: '0700'
+      loop:
+        - "~/.local/state/homelab"
+        - "~/.local/state/homelab/reconcile.lock.d"
+        - "~/.local/state/homelab/installations/site-cont"
+      changed_when: false
+
+    - name: Acquire OS flock controller lease
+      ansible.builtin.copy:
+        dest: "{{ '~/.local/state/homelab/reconcile.lock.d/pid' | expanduser }}"
+        content: ""
+        mode: '0600'
+        force: false
+      vars:
+        _homelab_lease_hook: acquire
+      changed_when: false
+
+    - name: Create private observation workspace
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: homelab-cont-work.
+      vars:
+        _homelab_lease_hook: bind_workspace
+      register: cont_work
+      changed_when: false
+
+    - name: Require active OS flock lease and bound workspace
+      ansible.builtin.assert:
+        that:
+          - ('' | homelab_lease_status).acquired
+          - ('' | homelab_lease_status).workspace_bound
+
+    - name: Build pinned host package closure in pure Ansible
+      ansible.builtin.set_fact:
+        fixture_host_pkgs: "{{ (fixture_host_pkgs | default({})) | combine({item.key: {
+          'version': item.value,
+          'arch': 'amd64',
+          'path': 'pool/main/f/fixture/' + item.key + '.deb',
+          'sha256': (item.key + '=' + item.value) | hash('sha256')}}) }}"
+      loop: "{{ toolchain_lock | homelab_host_package_roots | dict2items }}"
+      no_log: true
+
+    - name: Load canonical profile through homelab_launch and compute read-only source digest
+      homelab_launch:
+      register: launch_ctx
+      no_log: true
+
+    - ansible.builtin.set_fact:
+        state_dir: "{{ '~/.local/state/homelab/installations/site-cont' | expanduser }}"
+        mem_avail_kb: "{{ '1048576' if cont_mode == 'source_a_checkpoint' else '14661632' }}"
+        current_source: "{{ playbook_dir | homelab_source_digest }}"
+
+    - name: Create report directory in bound workspace
+      ansible.builtin.file:
+        path: "{{ cont_work.path }}/reports"
+        state: directory
+        mode: '0700'
+      changed_when: false
+
+    - name: Populate workspace and initial installation inputs
+      ansible.builtin.copy:
+        dest: "{{ item.dest }}"
+        content: "{{ item.value | to_nice_json }}\n"
+        mode: '0600'
+        force: "{{ item.force | default(true) }}"
+      loop:
+        - dest: "{{ cont_work.path }}/profile.json"
+          value: "{{ launch_ctx.data.profile }}"
+        - dest: "{{ cont_work.path }}/source.json"
+          value: "{{ current_source }}"
+        - dest: "{{ cont_work.path }}/inventory.json"
+          value:
+            all:
+              hosts:
+                controller.example.test: {ansible_connection: local}
+                provider.example.test: {ansible_connection: ssh, ansible_host: provider.example.test, ansible_user: d}
+              vars: {report_directory: "{{ cont_work.path }}/reports"}
+        - dest: "{{ cont_work.path }}/reports/controller.json"
+          value:
+            id: controller.example.test
+            facts: {ansible_system: Darwin, ansible_architecture: arm64}
+            mac:
+              - {item: {name: tart_inventory}, rc: 0, stdout: '[]'}
+        - dest: "{{ cont_work.path }}/reports/provider.json"
+          value:
+            id: provider.example.test
+            facts:
+              ansible_system: Linux
+              ansible_distribution: Debian
+              ansible_distribution_major_version: '13'
+              ansible_architecture: x86_64
+              ansible_machine_id: '11111111111111111111111111111111'
+              ansible_memtotal_mb: 15518
+              ansible_processor_vcpus: 12
+            kvm: {ischr: true}
+            linux:
+              - {item: {name: cpu_isa}, rc: 0, stdout: 'x86-64-v3 (supported, searched)'}
+              - {item: {name: memory}, rc: 0, stdout: "MemAvailable: {{ mem_avail_kb }} kB\n"}
+              - {item: {name: routes}, rc: 0, stdout: '[]'}
+        - dest: "{{ state_dir }}/host-packages.json"
+          value: {snapshot: "{{ toolchain_lock.debian_kvm.snapshot }}", packages: "{{ fixture_host_pkgs }}"}
+          force: false
+        - dest: "{{ state_dir }}/report.json"
+          value: {report_version: 2, status: UNRESOLVED, exit: 10, effects: []}
+          force: false
+      loop_control: {label: "{{ item.dest | basename }}"}
+      changed_when: false
+
+    - name: Observe enrolled installation through production action plugin
+      homelab_observe_installation:
+      register: observed
+
+    - ansible.builtin.set_fact:
+        context: "{{ observed.data }}"
+        profile: "{{ observed.data.profile }}"
+        host_id: "{{ observed.data.host.id }}"
+        mac_id: "{{ observed.data.mac.id }}"
+        debian: "{{ {observed.data.host.id: observed.data.inventory[observed.data.host.id]} }}"
+        lan: "{{ observed.data.profile.network.lan | homelab_lan_spec }}"
+        host_packages: "{{ observed.data.packages.host }}"
+        installation_id: "{{ observed.data.profile.policy.installation }}"
+        bridge_identity:
+          machine_id: "{{ observed.data.debian_facts.machine_id }}"
+          configuration_sha256: "{{ (observed.data.profile.network.lan | homelab_lan_spec) | homelab_digest }}"
+
+    - name: Prepare installation or bounded continuation authority
+      homelab_prepare_installation:
+        machine_id: "{{ context.debian_facts.machine_id }}"
+        locks: "{{ context.locks }}"
+        host_packages: "{{ host_packages }}"
+      register: install_signing
+
+    - ansible.builtin.include_tasks: "{{ playbook_dir }}/ansible/publish_checkpoint.yaml"
+      vars: {checkpoint: "{{ install_signing }}"}
+      when: install_signing.documents | default({}) | length > 0
+
+    - ansible.builtin.include_tasks: "{{ playbook_dir }}/ansible/sign_request.yaml"
+      vars: {signing: "{{ install_signing.data }}"}
+      when: install_signing.data | default(none) is not none
+
+    - name: Stop after successor envelope signing when simulating pre-lineage interruption
+      block:
+        - ansible.builtin.file: {path: "{{ cont_work.path }}", state: absent}
+          changed_when: false
+        - ansible.builtin.meta: end_play
+      when: cont_mode == 'source_b_interrupt_after_sign'
+
+    - name: Attempt prohibited bridge re-admission when testing completed-bridge guard
+      when: cont_mode == 'refuse_reopen_bridge'
+      block:
+        - homelab_admit_phase:
+            name: bridge
+            binding:
+              installation: "{{ installation_id }}"
+              debian_machine_id: "{{ bridge_identity.machine_id }}"
+              source_sha256: "{{ context.source }}"
+              locks_sha256: "{{ context.locks | homelab_digest }}"
+              ledger_sha256: "{{ context.ledger_sha256 }}"
+              desired_sha256: "{{ {'bridge': bridge_identity, 'verifier': mac_id} | homelab_digest }}"
+              plan_sha256: "{{ {'scope': 'bridge', 'configuration': lan | homelab_render, 'domains': {}} | homelab_digest }}"
+              locks: "{{ context.locks }}"
+            needed: [bridge]
+            host_packages: "{{ host_packages }}"
+        - ansible.builtin.fail: {msg: Re-opening completed bridge transaction was unexpectedly permitted}
+
+    - name: Admit prerequisites phase
+      homelab_admit_phase:
+        name: prerequisites
+        binding: "{{ (profile | homelab_prerequisite_binding(context.debian_facts.machine_id, context.source, context.locks, host_packages))
+                     | combine({'locks': context.locks}) }}"
+        needed: [prerequisites]
+        host_packages: "{{ host_packages }}"
+      register: prerequisites
+
+    - ansible.builtin.include_tasks: "{{ playbook_dir }}/ansible/publish_checkpoint.yaml"
+      vars: {checkpoint: "{{ prerequisites }}"}
+      when: prerequisites.documents | default({}) | length > 0
+
+    - name: Stop after lineage publication when simulating pre-allocation interruption
+      block:
+        - ansible.builtin.file: {path: "{{ cont_work.path }}", state: absent}
+          changed_when: false
+        - ansible.builtin.meta: end_play
+      when: cont_mode == 'source_b_interrupt_after_lineage'
+
+    - name: Complete prerequisites and bridge on Source A then fail allocation before plan publication
+      when: cont_mode == 'source_a_checkpoint'
+      block:
+        - homelab_admit_stage:
+            role: host_packages
+            targets: "{{ debian }}"
+            stage_inputs: {fixture: host-packages}
+            delegates: {}
+            name: host-packages
+            phase: "{{ prerequisites.data }}"
+            repeat: false
+          register: hp_ticket
+
+        - ansible.builtin.include_tasks: "{{ playbook_dir }}/ansible/publish_checkpoint.yaml"
+          vars: {checkpoint: "{{ hp_ticket }}"}
+
+        - homelab_complete_stage:
+            ticket: "{{ hp_ticket.data }}"
+            results: "{{ {host_id: {'completed': 'host-packages'}} }}"
+            phase: "{{ prerequisites.data }}"
+          register: hp_done
+
+        - ansible.builtin.include_tasks: "{{ playbook_dir }}/ansible/publish_checkpoint.yaml"
+          vars: {checkpoint: "{{ hp_done }}"}
+
+        - homelab_admit_stage:
+            role: libvirt_services
+            targets: "{{ debian }}"
+            stage_inputs: {fixture: libvirt-services}
+            delegates: {}
+            name: libvirt-services
+            phase: "{{ prerequisites.data }}"
+            repeat: false
+          register: lv_ticket
+
+        - ansible.builtin.include_tasks: "{{ playbook_dir }}/ansible/publish_checkpoint.yaml"
+          vars: {checkpoint: "{{ lv_ticket }}"}
+
+        - homelab_complete_stage:
+            ticket: "{{ lv_ticket.data }}"
+            results: "{{ {host_id: {'completed': 'libvirt-services'}} }}"
+            phase: "{{ prerequisites.data }}"
+          register: lv_done
+
+        - ansible.builtin.include_tasks: "{{ playbook_dir }}/ansible/publish_checkpoint.yaml"
+          vars: {checkpoint: "{{ lv_done }}"}
+
+        - name: Open and complete bridge cutover on Source A
+          homelab_admit_phase:
+            name: bridge
+            binding:
+              installation: "{{ installation_id }}"
+              debian_machine_id: "{{ bridge_identity.machine_id }}"
+              source_sha256: "{{ context.source }}"
+              locks_sha256: "{{ context.locks | homelab_digest }}"
+              ledger_sha256: "{{ context.ledger_sha256 }}"
+              desired_sha256: "{{ {'bridge': bridge_identity, 'verifier': mac_id} | homelab_digest }}"
+              plan_sha256: "{{ {'scope': 'bridge', 'configuration': lan | homelab_render, 'domains': {}} | homelab_digest }}"
+              locks: "{{ context.locks }}"
+            needed: [bridge]
+            host_packages: "{{ host_packages }}"
+          register: bridge_phase
+
+        - ansible.builtin.include_tasks: "{{ playbook_dir }}/ansible/publish_checkpoint.yaml"
+          vars: {checkpoint: "{{ bridge_phase }}"}
+          when: bridge_phase.documents | default({}) | length > 0
+
+        - homelab_admit_stage:
+            role: bridge_apply
+            targets: "{{ debian }}"
+            stage_inputs: {lan: "{{ lan }}", transaction: "{{ bridge_phase.data.nonce }}"}
+            delegates: {}
+            name: bridge
+            phase: "{{ bridge_phase.data }}"
+            repeat: false
+          register: bridge_apply_ticket
+
+        - ansible.builtin.include_tasks: "{{ playbook_dir }}/ansible/publish_checkpoint.yaml"
+          vars: {checkpoint: "{{ bridge_apply_ticket }}"}
+
+        - homelab_admit_stage:
+            role: bridge_commit
+            targets: "{{ debian }}"
+            stage_inputs: {transaction: "{{ bridge_phase.data.nonce }}"}
+            delegates: {}
+            name: bridge
+            phase: "{{ bridge_phase.data }}"
+            repeat: false
+          register: bridge_commit_ticket
+
+        - ansible.builtin.include_tasks: "{{ playbook_dir }}/ansible/publish_checkpoint.yaml"
+          vars: {checkpoint: "{{ bridge_commit_ticket }}"}
+
+        - homelab_complete_stage:
+            ticket: "{{ bridge_commit_ticket.data }}"
+            results: "{{ {host_id: {'committed': true}} }}"
+            phase: "{{ bridge_phase.data }}"
+          register: bridge_committed
+
+        - ansible.builtin.include_tasks: "{{ playbook_dir }}/ansible/publish_checkpoint.yaml"
+          vars: {checkpoint: "{{ bridge_committed }}"}
+
+        - homelab_record_owner:
+            kind: bridge
+            key: "{{ host_id }}"
+            value: "{{ bridge_identity }}"
+          register: bridge_owner_recorded
+
+        - ansible.builtin.include_tasks: "{{ playbook_dir }}/ansible/publish_checkpoint.yaml"
+          vars: {checkpoint: "{{ bridge_owner_recorded }}"}
+
+        - name: Fail allocation before publishing plan.json on Source A
+          block:
+            - homelab_seal_allocation:
+                facts: "{{ context.debian_facts }}"
+                estate: {tart: [], other_domains: {}, tart_cluster: mac-tart, debian_machine_id: '11111111111111111111111111111111'}
+                domain_state: "{{ empty_libvirt }}"
+                pool: "{{ pool_spec }}"
+                owner: fixture-pool-owner
+                pool_state: "{{ pool_obs }}"
+                lan: "{{ lan }}"
+                locks: "{{ context.locks }}"
+                desired: "{{ profile | homelab_digest }}"
+            - ansible.builtin.fail: {msg: Source A allocation should have failed before plan publication}
+          rescue:
+            - ansible.builtin.assert:
+                that:
+                  - ansible_failed_result.msg is search('shortfall')
+
+    - name: Converge bounded successor on Source B or Source C while retaining completed host stages
+      when: cont_mode in ['source_b_converge', 'source_c_converge']
+      block:
+        - name: Verify completed host stages are retained without re-opening effects
+          homelab_admit_stage:
+            role: "{{ item.role }}"
+            targets: "{{ debian }}"
+            stage_inputs: "{{ item.args }}"
+            delegates: {}
+            name: "{{ item.name }}"
+            phase: "{{ prerequisites.data }}"
+            repeat: false
+          loop:
+            - {role: host_packages, name: host-packages, args: {fixture: host-packages}}
+            - {role: libvirt_services, name: libvirt-services, args: {fixture: libvirt-services}}
+          register: retained_prereqs
+
+        - ansible.builtin.assert:
+            that:
+              - retained_prereqs.results | map(attribute='data') | list == [none, none]
+              - (retained_prereqs.results | selectattr('documents', 'defined') | map(attribute='documents') | map('length') | sum) == 0
+
+        - name: Read retained bridge ownership and verify live bridge read-back
+          homelab_record_owner: {kind: bridge}
+          register: bridge_owners
+
+        - ansible.builtin.assert:
+            that:
+              - host_id in bridge_owners.data
+              - bridge_owners.data[host_id] == bridge_identity
+
+        - name: Seal 6-VM Ubuntu allocation under bounded successor
+          homelab_seal_allocation:
+            facts: "{{ context.debian_facts }}"
+            estate: {tart: [], other_domains: {}, tart_cluster: mac-tart, debian_machine_id: '11111111111111111111111111111111'}
+            domain_state: "{{ empty_libvirt }}"
+            pool: "{{ pool_spec }}"
+            owner: fixture-pool-owner
+            pool_state: "{{ pool_obs }}"
+            lan: "{{ lan }}"
+            locks: "{{ context.locks }}"
+            desired: "{{ profile | homelab_digest }}"
+          register: allocation
+
+        - ansible.builtin.assert:
+            that:
+              - allocation.data.publish_plan
+              - allocation.data.plan.guest_image == 'ubuntu'
+              - allocation.data.nodes | length == 6
+
+        - name: Publish sealed plan.json only when bridge_state is valid
+          ansible.builtin.copy:
+            dest: "{{ state_dir }}/plan.json"
+            content: "{{ {'binding': allocation.data.binding, 'plan': allocation.data.plan} | to_nice_json }}\n"
+            mode: '0600'
+            force: false
+          when: bridge_state_mode == 'valid'
+
+        - name: Admit deployment phase requiring live retained-bridge read-back
+          homelab_admit_phase:
+            name: deployment
+            binding: "{{ allocation.data.binding | combine({'locks': context.locks}) }}"
+            plan: "{{ allocation.data.plan }}"
+            bridge_state: "{{ selected_bridge_observation }}"
+            needed: [pool, vm, kubernetes, lan-dns]
+            host_packages: "{{ host_packages }}"
+          register: deployment
+
+        - ansible.builtin.include_tasks: "{{ playbook_dir }}/ansible/publish_checkpoint.yaml"
+          vars: {checkpoint: "{{ deployment }}"}
+          when: deployment.documents | default({}) | length > 0
+
+        - name: Open and complete kvm_pool under bounded successor deployment phase
+          block:
+            - homelab_admit_stage:
+                role: kvm_pool
+                targets: "{{ debian }}"
+                stage_inputs: "{{ pool_spec }}"
+                delegates: {}
+                name: pool
+                phase: "{{ deployment.data }}"
+                repeat: false
+              register: pool_ticket
+
+            - ansible.builtin.include_tasks: "{{ playbook_dir }}/ansible/publish_checkpoint.yaml"
+              vars: {checkpoint: "{{ pool_ticket }}"}
+
+            - homelab_complete_stage:
+                ticket: "{{ pool_ticket.data }}"
+                results: >-
+                  {{ {host_id: {'pool_xml': '<pool type="dir"><name>' + pool_spec.name + '</name><uuid>'
+                     + pool_spec.uuid + '</uuid><target><path>' + pool_spec.path + '</path></target></pool>'}} }}
+                phase: "{{ deployment.data }}"
+              register: pool_done
+
+            - ansible.builtin.include_tasks: "{{ playbook_dir }}/ansible/publish_checkpoint.yaml"
+              vars: {checkpoint: "{{ pool_done }}"}
+
+    - name: Clean temporary observation workspace
+      ansible.builtin.file:
+        path: "{{ cont_work.path }}"
+        state: absent
+      changed_when: false
+      tags: [always]

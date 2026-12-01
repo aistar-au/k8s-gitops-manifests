@@ -1,0 +1,47 @@
+---
+- name: Validate scoped VRRP identity and exact service allocation
+  ansible.builtin.assert:
+    that:
+      - vip_list | length == 1 and 2 <= observed_clusters | length <= 100
+      - backend_addresses | length == observed_clusters | length
+      - vip.keys() | sort == ['address','preferred','vrid']
+      - vip.address | homelab_in_lan(lan.cidr) and vip.preferred in observed_clusters
+      - vip.vrid is integer and 1 <= vip.vrid <= 255
+      - profile.policy.service_vip is not defined or site.vips | default([vip]) == [vip]
+      - "'ingress_ha' not in scoped_site or vip_failover"
+      - vip.address not in ([lan.verifier, lan.server, lan.gateway] + (([lan.dhcp_cidr] + lan.static) | map('split', '/') | map('first') | list))
+      - vip.address not in leases.values() | map(attribute='address') | list
+
+- name: Authenticate DHCP exclusion evidence when absent in the signed site and profile
+  homelab_signed_record: {kind: lan, path: "{{ profile.refs.lan }}"}
+  register: provider
+  no_log: true
+  when: not restore_published_vip and profile.policy.service_vip is not defined and site.excluded_vips is not defined
+
+- name: Require exact signed exclusion and provider scope
+  ansible.builtin.assert:
+    that: >-
+      (restore_published_vip and site_phase.binding.vip == vip and site.production.dhcp_excluded is true) or
+      profile.policy.service_vip is defined or vip.address in site.excluded_vips | default([]) or
+      (provider.data is defined and provider.data | homelab_fresh and provider.data.cidr == lan.cidr and
+       provider.data.server == lan.server and vip.address in provider.data.excluded_vips | default([]) and
+       vip.address not in provider.data.reservations.values() | map(attribute='address') | list)
+
+- name: Read the ingress transaction cursor
+  ansible.builtin.stat: {path: "{{ site_phase.path }}", follow: false}
+  register: vip_journal
+
+- name: Check for a competing owner before activating the service address
+  when: observed_clusters | map('regex_replace', '^', 'vrrp-') | intersect(existing_vrrp_stages) | length == 0
+  vars:
+    existing_vrrp_stages: "{{ (site_phase.path | homelab_private_json).stages.keys() if vip_journal.stat.exists else [] }}"
+  block:
+    - name: Probe the approved address through the enrolled Debian uplink
+      ansible.builtin.include_tasks: apply_stage.yaml
+      vars:
+        job: {role: vip_probe, targets: "{{ debian }}", args: {addresses: ["{{ vip.address }}"]}}
+    - name: Require an unclaimed service address
+      ansible.builtin.assert:
+        that: not role_result.data[host_id].claimed
+        fail_msg: "{{ dns_canonical | default(site.fqdn) }} already has a LAN owner.
+          Release the address from that owner before retrying the Keepalived recovery."

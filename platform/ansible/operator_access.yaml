@@ -1,0 +1,87 @@
+---
+- name: Prove the separate operator identity is available on Debian
+  ansible.builtin.command:
+    argv: [/usr/bin/ssh-keygen, -y, -P, '', -f, "{{ item.value.identity_file }}"]
+  delegate_to: "{{ host_id }}"
+  loop: "{{ operator_access_keys | dict2items }}"
+  register: debian_operator_identity
+  changed_when: false
+  failed_when: debian_operator_identity.rc != 0 or debian_operator_identity.stdout | homelab_key_line != item.value.public_key
+  no_log: true
+
+- name: Require the verified lease and separate operator access authority
+  ansible.builtin.assert:
+    that:
+      - "'guest-ssh' in context.host.authorize"
+      - guest_evidence.keys() | sort == guests.keys() | sort
+      - operator_access_keys.keys() | sort == observed_clusters | sort
+      - management_key not in (operator_access_keys.values() | map(attribute='public_key') | list)
+
+- ansible.builtin.set_fact: {operator_key_changed: false}
+
+- name: Enrol the reviewed key without replacing an existing identity
+  ansible.builtin.include_role:
+    name: guest_enrollment
+    tasks_from: operator
+    apply:
+      delegate_to: "{{ operator_node.name }}"
+      become: true
+  vars:
+    enrollment_key: "{{ operator_access_keys[operator_node.cluster].public_key }}"
+    enrollment_read_only: "{{ repeat_pass }}"
+    operator_verifier_config: "{{ context.state }}/{{ operator_node.cluster }}.kubeconfig"
+  loop: "{{ nodes }}"
+  loop_control: {loop_var: operator_node, label: "{{ operator_node.name }}"}
+
+- name: Configure pinned SSH from Debian to the owned guests
+  delegate_to: "{{ host_id }}"
+  check_mode: "{{ repeat_pass }}"
+  block:
+    - ansible.builtin.copy:
+        dest: ~/.ssh/homelab-guests-known-hosts
+        mode: '0600'
+        content: |
+          {% for guest in guests | sort %}
+          {{ guest }}{% if guest_dns_domain %},{{ guest }}.{{ guest_dns_domain }}{% endif %} {{ host_keys.data[guest] | homelab_key_line }}
+          {% endfor %}
+      register: debian_guest_pins
+    - ansible.builtin.blockinfile:
+        path: ~/.ssh/config
+        mode: '0600'
+        create: true
+        insertbefore: BOF
+        marker: '# {mark} HOMELAB GUEST SSH'
+        block: |
+          {% for cluster in observed_clusters %}
+          {% set names = nodes | selectattr('cluster', 'equalto', cluster) | map(attribute='name') | list %}
+          {% set aliases = names | map('regex_replace', '$', '.' + guest_dns_domain) | list if guest_dns_domain else [] %}
+          Host {{ (names + aliases) | join(' ') }}
+            IdentityFile {{ operator_access_keys[cluster].identity_file }}
+            IdentitiesOnly yes
+            UserKnownHostsFile ~/.ssh/homelab-guests-known-hosts
+            StrictHostKeyChecking yes
+          {% endfor %}
+          Host *
+      register: debian_guest_config
+
+- name: Verify the pinned operator login from Debian without a prompt
+  ansible.builtin.command:
+    argv: "{{ ['/usr/bin/ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', 'operator@' + item.name,
+      ('test \"$SHELL\" = /bin/bash && kubectl get pods -A -o name' if item.role == 'control-plane' else 'test \"$SHELL\" = /bin/bash')] }}"
+    expand_argument_vars: false
+  delegate_to: "{{ host_id }}"
+  loop: "{{ nodes }}"
+  loop_control: {label: "{{ item.name }}"}
+  changed_when: false
+
+- name: Record guest operator grants for the zero-effect repeat
+  homelab_verify_checkpoint:
+    fields:
+      effects: "{{ ((homelab_work + '/report.json') | homelab_private_json).effects + ['guest-operator-access'] }}"
+  when: operator_key_changed or debian_guest_pins.changed or debian_guest_config.changed
+  register: checkpoint_result
+  no_log: true
+
+- ansible.builtin.include_tasks: publish_checkpoint.yaml
+  vars: {checkpoint: "{{ checkpoint_result.data }}"}
+  when: checkpoint_result.data is defined

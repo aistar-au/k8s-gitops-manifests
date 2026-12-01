@@ -1,0 +1,97 @@
+---
+- name: Read the existing emulator numeric identity
+  ansible.builtin.getent:
+    database: passwd
+    key: libvirt-qemu
+    fail_key: false
+  register: libvirt_emulator_identity
+
+- name: Read the existing KVM numeric group identity
+  ansible.builtin.getent:
+    database: group
+    key: kvm
+    fail_key: false
+  register: libvirt_kvm_group
+
+- name: Read the existing emulator group identity
+  ansible.builtin.getent:
+    database: group
+    key: libvirt-qemu
+    fail_key: false
+  register: libvirt_emulator_group
+
+- name: Require enrolled emulator identities rather than replacing their numeric ownership
+  ansible.builtin.assert:
+    that:
+      - libvirt_emulator_identity.ansible_facts.getent_passwd['libvirt-qemu'] is not none
+      - libvirt_kvm_group.ansible_facts.getent_group.kvm is not none
+      - libvirt_emulator_group.ansible_facts.getent_group['libvirt-qemu'] is not none
+
+- name: Preserve numeric identities while granting the emulator KVM membership
+  ansible.builtin.user:
+    name: libvirt-qemu
+    groups: [kvm]
+    append: true
+
+- name: Persist kernel module loading for hardware KVM
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/90-homelab-kvm.conf
+    content: "{{ kvm_module }}\n"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Load the observed CPU vendor KVM module
+  ansible.builtin.command:
+    argv: [/usr/sbin/modprobe, "{{ kvm_module }}"]
+  changed_when: false
+
+- name: Persist the numeric KVM group in the final scoped device rule
+  ansible.builtin.copy:
+    dest: /etc/udev/rules.d/99-homelab-kvm.rules
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Managed by the admitted homelab KVM prerequisite transaction.
+      SUBSYSTEM=="misc", KERNEL=="kvm", GROUP:="{{ libvirt_kvm_group.ansible_facts.getent_group.kvm[1] }}", MODE:="0660"
+  register: libvirt_udev_rule
+
+- name: Reload persistent device rules after an authorized change
+  ansible.builtin.command: {argv: [/usr/bin/udevadm, control, --reload-rules]}
+  when: libvirt_udev_rule.changed
+
+- name: Observe current KVM access with the effective emulator credentials
+  ansible.builtin.command:
+    argv: [/usr/sbin/runuser, -u, libvirt-qemu, --, /usr/bin/test, -r, /dev/kvm, -a, -w, /dev/kvm]
+  register: libvirt_kvm_access
+  changed_when: false
+  failed_when: false
+
+- name: Apply the persistent rule to the exact KVM device
+  ansible.builtin.command: {argv: [/usr/bin/udevadm, trigger, --action=change, --subsystem-match=misc, --sysname-match=kvm]}
+  when: libvirt_udev_rule.changed or libvirt_kvm_access.rc != 0
+
+- name: Wait for completion of device rule processing
+  ansible.builtin.command: {argv: [/usr/bin/udevadm, settle, --timeout=10]}
+  changed_when: false
+
+- ansible.builtin.include_tasks: verify_kvm_device.yml
+
+- name: Prove QEMU can initialize hardware acceleration with effective emulator credentials
+  ansible.builtin.command:
+    argv: [/usr/sbin/runuser, -u, libvirt-qemu, --, /usr/bin/timeout, '10', /usr/bin/qemu-system-x86_64,
+           -machine, 'q35,accel=kvm', -cpu, host, -m, '128', -nodefaults, -nic, none,
+           -display, none, -serial, none, -monitor, none, -S, -qmp, stdio]
+    stdin: |
+      {"execute":"qmp_capabilities"}
+      {"execute":"query-kvm"}
+      {"execute":"quit"}
+  register: libvirt_kvm_probe
+  changed_when: false
+  failed_when: >-
+    libvirt_kvm_probe.rc != 0 or
+    not (libvirt_kvm_probe.stdout_lines | select('match', '^\\{') | map('from_json')
+      | selectattr('return', 'defined') | map(attribute='return') | select('mapping')
+      | selectattr('enabled', 'defined') | selectattr('enabled', 'equalto', true)
+      | selectattr('present', 'equalto', true) | list | length == 1)

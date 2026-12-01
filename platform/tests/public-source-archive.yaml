@@ -1,0 +1,50 @@
+---
+- name: Preserve source identity when shared kit dependencies are staged to a target
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    homelab_checkout: "{{ (playbook_dir + '/..') | realpath }}"
+  tasks:
+    - ansible.builtin.add_host:
+        name: localhost
+        groups: homelab_controller
+        ansible_connection: local
+    - ansible.builtin.tempfile: {state: directory, prefix: kit-source-archive.}
+      register: archive_fixture
+    - name: Exercise the actual production source archive task in disposable storage
+      vars:
+        target_source_archive: "{{ archive_fixture.path }}/source.tar.gz"
+      block:
+        - name: Select the production bundle task without target runtime or host effects
+          ansible.builtin.copy:
+            dest: "{{ archive_fixture.path }}/archive.yaml"
+            mode: '0600'
+            content: "{{ lookup('file', '../ansible/roles/target_runtime/tasks/main.yml') | from_yaml
+              | selectattr('name', 'defined')
+              | selectattr('name', 'equalto', 'Prepare the exact controller source bundle without private runtime state')
+              | list | to_nice_yaml }}"
+        - ansible.builtin.include_tasks: "{{ archive_fixture.path }}/archive.yaml"
+        - ansible.builtin.file: {path: "{{ archive_fixture.path }}/source", state: directory, mode: '0700'}
+        - ansible.builtin.command:
+            argv: [/usr/bin/tar, -xzf, "{{ target_source_archive }}", -C, "{{ archive_fixture.path }}/source"]
+        - name: Verify the exact source identity after dependencies become regular target files
+          ansible.builtin.assert:
+            that: (archive_fixture.path + '/source') | homelab_source_digest == homelab_checkout | homelab_source_digest
+        - ansible.builtin.stat:
+            path: "{{ archive_fixture.path }}/source/{{ item }}"
+            follow: false
+          loop:
+            - kvm/toolchain.lock.json
+            - kvm/releases.lock.json
+            - k8s-yaml-manifest-init/manifests/upstream/flux/install.yaml
+          register: staged_dependencies
+        - ansible.builtin.assert:
+            that:
+              - item.stat.isreg
+              - not item.stat.islnk
+          loop: "{{ staged_dependencies.results }}"
+          loop_control: {label: "{{ item.item }}"}
+      always:
+        - ansible.builtin.file: {path: "{{ archive_fixture.path }}", state: absent}

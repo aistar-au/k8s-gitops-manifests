@@ -1,0 +1,38 @@
+---
+- name: Recheck scoped controller authorization at role entry
+  homelab_stage:
+    expected_roles: [host_packages]
+  no_log: true
+  tags: [always]
+
+- name: Install only signed, simulated and locally staged Debian archives
+  become: true
+  block:
+    - name: Observe existing configuration and image paths with admitted authority
+      ansible.builtin.command:
+        argv: [/usr/bin/find, "{{ item }}", -xdev, -maxdepth, '4', -type, f, -print]
+      loop: "{{ stage.protected_paths }}"
+      register: package_protected_paths
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Preserve protected hypervisor state during fresh installation
+      ansible.builtin.assert:
+        that:
+          - stage.reconcile | default(false) or item.stdout == ''
+          - item.rc == 0 or (item.rc == 1 and 'No such file or directory' in item.stderr)
+        fail_msg: Existing or unreadable hypervisor artifacts require ownership reconciliation before package initialization
+      loop: "{{ package_protected_paths.results }}"
+      no_log: true
+
+    - name: Keep the enrolled host awake under its prerequisite consent
+      ansible.builtin.systemd_service: {name: "{{ item }}", masked: true}
+      loop: [sleep.target, suspend.target, hibernate.target, hybrid-sleep.target, suspend-then-hibernate.target]
+      when: stage.prevent_sleep | default(false)
+
+    - name: Record pinned Debian suite and package manifest
+      ansible.builtin.include_tasks: packages.yml
+
+    - name: Stage isolated fallback from the authenticated ifupdown2 archive
+      ansible.builtin.include_tasks: emergency.yml

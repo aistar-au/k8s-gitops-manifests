@@ -1,0 +1,44 @@
+#cloud-config
+hostname: ${NODE_HOSTNAME}
+fqdn: ${NODE_HOSTNAME}
+prefer_fqdn_over_hostname: true
+manage_etc_hosts: true
+
+users:
+  - default
+  - name: ${VM_USER}
+    gecos: ${VM_USER}
+    primary_group: ${VM_USER}
+    groups: [sudo, adm]
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: false
+    passwd: "${USER_PASSWORD_HASH}"
+    ssh_authorized_keys:
+${SSH_AUTHORIZED_KEYS_BLOCK}
+
+ssh_pwauth: true
+disable_root: true
+
+package_update: true
+packages:
+  - age
+  - apparmor
+  - ca-certificates
+  - chrony
+  - conntrack
+  - curl
+  - iptables
+  - jq
+  - mergerfs
+  - nfs-common
+  - nfs-kernel-server
+  - openssl
+  - python3
+  - python3-yaml
+  - socat
+
+runcmd:
+  - echo "${VM_USER} ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/90-cloud-init-user
+  - chmod 0440 /etc/sudoers.d/90-cloud-init-user
+  - systemctl reload ssh || systemctl restart ssh || systemctl restart sshd || true

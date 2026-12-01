@@ -1,0 +1,55 @@
+---
+- name: Verify pinned private Core staging on the enrolled Debian host without infrastructure effects
+  hosts: homelab_controller
+  gather_facts: false
+  tasks:
+    - ansible.builtin.set_fact:
+        enrolled: "{{ (lookup('file', '~/.config/homelab/homelab.yaml') | from_yaml) | homelab_make_inventory(false, '/tmp/homelab-runtime-observations') }}"
+        enrolled_profile: "{{ lookup('file', '~/.config/homelab/homelab.yaml') | from_yaml }}"
+        homelab_checkout: "{{ playbook_dir | dirname }}"
+        context: {locks: {toolchain: "{{ lookup('file', '../kvm/toolchain.lock.json') | from_json }}"}}
+        stage_ticket: {data: {inputs: {}}}
+        target_job_directory: /tmp/homelab-unused-job
+      no_log: true
+    - ansible.builtin.set_fact:
+        runtime_host: "{{ enrolled_profile.hosts | selectattr('authorize', 'contains', 'prerequisites') | map(attribute='id') | first }}"
+      no_log: true
+    - ansible.builtin.add_host:
+        name: "{{ runtime_host }}"
+        ansible_connection: ssh
+        ansible_host: "{{ enrolled.all.hosts[runtime_host].ansible_host }}"
+        ansible_user: "{{ enrolled.all.hosts[runtime_host].ansible_user }}"
+        ansible_python_interpreter: /usr/bin/python3
+        ansible_ssh_private_key_file: "{{ enrolled.all.hosts[runtime_host].ansible_ssh_private_key_file }}"
+        ansible_ssh_common_args: "{{ enrolled.all.hosts[runtime_host].ansible_ssh_common_args }}"
+      no_log: true
+    - ansible.builtin.tempfile: {state: directory, prefix: homelab-runtime-controller.}
+      register: runtime_work
+    - ansible.builtin.set_fact: {homelab_work: "{{ runtime_work.path }}"}
+    - name: Stage and verify the locked runtime in a disposable unprivileged workspace
+      block:
+        - ansible.builtin.include_role:
+            name: target_runtime
+            apply: {delegate_to: "{{ runtime_host }}", become: false}
+        - ansible.builtin.file:
+            path: "{{ target_incoming.path }}/source"
+            state: directory
+            mode: '0700'
+          delegate_to: "{{ runtime_host }}"
+        - ansible.builtin.unarchive:
+            src: "{{ target_incoming.path }}/source.tar.gz"
+            dest: "{{ target_incoming.path }}/source"
+            remote_src: true
+          delegate_to: "{{ runtime_host }}"
+        - ansible.builtin.command:
+            argv: ["{{ target_incoming.path }}/runtime/bin/python", -IB,
+                   "{{ target_incoming.path }}/source/ansible/runtime_bootstrap.py", verify]
+          delegate_to: "{{ runtime_host }}"
+          changed_when: false
+          register: target_runtime_verification
+        - ansible.builtin.debug: {msg: "{{ target_runtime_verification.stdout }}"}
+      always:
+        - ansible.builtin.file: {path: "{{ target_incoming.path }}", state: absent}
+          delegate_to: "{{ runtime_host }}"
+          when: target_incoming.path is defined
+        - ansible.builtin.file: {path: "{{ runtime_work.path }}", state: absent}

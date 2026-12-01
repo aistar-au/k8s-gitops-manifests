@@ -1,0 +1,80 @@
+---
+- ansible.builtin.tempfile: {state: directory, prefix: homelab-coredns-test.}
+  register: dns_fixture
+
+- name: Exercise CoreDNS configuration using a disposable kubectl fixture
+  vars:
+    guest_admin: /fixture
+    guest_bin: "{{ dns_fixture.path }}"
+    state_file: "{{ dns_fixture.path }}/state.json"
+    tasks_file: "{{ dns_fixture.path }}/forward.yaml"
+    stage: {lan_dns: {zones: [internal, example.test, second.example.test, third.example.test], resolver: 192.0.2.53}}
+    initial: |
+      .:53 {
+          kubernetes cluster.local
+          forward . /etc/resolv.conf
+          reload
+      }
+  block:
+    - ansible.builtin.copy:
+        dest: "{{ state_file }}"
+        mode: '0600'
+        content: "{{ {'data': {'Corefile': initial}} | to_json }}"
+
+    - ansible.builtin.copy:
+        dest: "{{ guest_bin }}/kubectl"
+        mode: '0700'
+        content: |
+          #!/bin/sh
+          set -eu
+          case " $* " in
+            *" get configmap coredns "*) cat {{ state_file | quote }} ;;
+            *" patch configmap coredns "*)
+              for arg do last=$arg; done
+              printf '%s\n' "$last" > {{ state_file | quote }} ;;
+            *) exit 1 ;;
+          esac
+
+    - ansible.builtin.copy:
+        dest: "{{ tasks_file }}"
+        mode: '0600'
+        content: "{{ lookup('file', '../ansible/roles/control_plane/tasks/main.yml') | from_yaml
+          | selectattr('name', 'defined') | selectattr('name', 'equalto', 'Forward admitted LAN DNS zones to their R4 authority')
+          | list | to_nice_yaml }}"
+
+    - ansible.builtin.include_tasks: "{{ tasks_file }}"
+
+    - ansible.builtin.set_fact:
+        observed_corefile: "{{ (lookup('file', state_file) | from_json).data.Corefile }}"
+    - ansible.builtin.stat: {path: "{{ state_file }}"}
+      register: first_coredns_config
+
+    - ansible.builtin.assert:
+        that:
+          - observed_corefile.startswith(initial)
+          - "'internal:53 {' in observed_corefile"
+          - "'example.test:53 {' in observed_corefile"
+          - "'second.example.test:53 {' in observed_corefile"
+          - "'third.example.test:53 {' in observed_corefile"
+          - "'forward . 192.0.2.53' in observed_corefile"
+
+    - ansible.builtin.include_tasks: "{{ tasks_file }}"
+
+    - ansible.builtin.stat: {path: "{{ state_file }}"}
+      register: repeat_coredns_config
+    - ansible.builtin.assert:
+        that: first_coredns_config.stat.mtime == repeat_coredns_config.stat.mtime
+
+    - ansible.builtin.copy:
+        dest: "{{ state_file }}"
+        mode: '0600'
+        content: "{{ {'data': {'Corefile': observed_corefile | replace('192.0.2.53', '192.0.2.99')}} | to_json }}"
+
+    - block:
+        - ansible.builtin.include_tasks: "{{ tasks_file }}"
+        - ansible.builtin.fail: {msg: An existing conflicting LAN zone was overwritten.}
+      rescue:
+        - ansible.builtin.assert:
+            that: "'CoreDNS already contains a different configuration' in ansible_failed_result.msg"
+  always:
+    - ansible.builtin.file: {path: "{{ dns_fixture.path }}", state: absent}

@@ -1,0 +1,177 @@
+---
+- name: Enroll the reviewed, separate operator key
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    cluster_name: "{{ (nodes | selectattr('name', 'equalto', guest) | first).cluster }}"
+    job: {role: guest_enrollment, name: "guest-enrollment-{{ guest }}", targets: "{{ {guest: guests[guest]} }}",
+          args: {operator_key: "{{ (default_operator_key if operator_keys is none else operator_keys[cluster_name]) | homelab_key_line }}",
+                 operator_user: "{{ profile.network.guest_login | default(omit) }}",
+                 operator_sudo: "{{ profile.network.guest_sudo | default(omit) }}"}, phase: "{{ phase }}"}
+
+- name: Resolve and apply the runtime inputs only for a new or pending stage
+  when: runtime_cursor.state | default('') != 'done'
+  vars:
+    runtime_cursor: "{{ phase | homelab_journal_stage('runtime-' + guest) }}"
+    guest_node: "{{ nodes | selectattr('name', 'equalto', guest) | first }}"
+    guest_distro: "{{ allocation.data.plan.guest_image | default('debian') }}"
+    guest_toolchain: "{{ context.locks.toolchain.ubuntu_guest if guest_distro == 'ubuntu' else toolchain }}"
+    package_path: "{{ context.state }}/packages-{{ guest }}.json"
+    binaries: "{{ releases.kubernetes[kube_version].amd64 | combine((releases.runc.values() | first).amd64) }}"
+    archives: "{{ releases.containerd[runtime_version].amd64 | combine((releases.crictl.values() | first).amd64,
+      (releases.cni.values() | first).amd64) }}"
+    runtime_images: "{{ releases.deployment_images | dict2items | selectattr('key', 'match', '^registry.k8s.io/') | items2dict }}"
+    image_refs: "{{ (runtime_images.values() | list) + [releases.verification_image] +
+      (releases.deployment_images | dict2items | selectattr('key', 'match', '^quay.io/calico/') | map(attribute='value') | list) }}"
+  block:
+    - name: Check for a previously sealed guest dependency closure
+      ansible.builtin.stat: {path: "{{ package_path }}", follow: false}
+      register: cached_packages
+
+    - name: Resolve the exact closure when the reviewed package bundle supplies only the host lock
+      when: context.packages.guest is not defined and not cached_packages.stat.exists
+      block:
+        - name: Read guest package database through its pinned transport
+          ansible.builtin.include_tasks: apply_stage.yaml
+          vars:
+            job: {role: guest_package_inventory, targets: "{{ {guest: guests[guest]} }}"}
+        - name: Retain the guest package database for the signed native simulation
+          ansible.builtin.set_fact:
+            package_status: "{{ role_result.data[guest].status }}"
+
+        - name: Acquire digest-pinned Debian index files
+          when: guest_distro == 'debian'
+          ansible.builtin.include_tasks: assets.yaml
+          vars:
+            index_lock: "{{ lookup('file', (homelab_checkout | default(playbook_dir + '/..')) + '/ansible/debian-index.json') | from_json }}"
+            asset_pins:
+              snapshot_release: {url: "{{ index_lock.snapshot }}/dists/trixie/InRelease", sha256: "{{ index_lock.release_sha256 }}"}
+              snapshot_index: {url: "{{ index_lock.snapshot }}/dists/trixie/main/binary-amd64/Packages.xz", sha256: "{{ index_lock.packages_xz_sha256 }}"}
+
+        - name: Simulate Debian guest dependency resolution on the enrolled Debian host
+          when: guest_distro == 'debian'
+          ansible.builtin.include_tasks: apply_stage.yaml
+          vars:
+            index_lock: "{{ lookup('file', (homelab_checkout | default(playbook_dir + '/..')) + '/ansible/debian-index.json') | from_json }}"
+            job:
+              role: package_plan
+              targets: "{{ debian }}"
+              timeout: 220
+              args:
+                snapshot: "{{ guest_toolchain.snapshot }}"
+                roots: "{{ guest_toolchain.guest }}"
+                extract_only: []
+                guest_status: "{{ package_status }}"
+                index: {release: "{{ asset_files.snapshot_release }}", xz: "{{ asset_files.snapshot_index }}",
+                        packages_sha256: "{{ index_lock.packages_sha256 }}"}
+
+        - name: Acquire digest-pinned Ubuntu resolute pocket index files
+          when: guest_distro == 'ubuntu'
+          ansible.builtin.include_tasks: assets.yaml
+          vars:
+            ubuntu_lock: "{{ lookup('file', (homelab_checkout | default(playbook_dir + '/..')) + '/ansible/ubuntu-index.json') | from_json }}"
+            asset_pins: >-
+              {%- set pins = {} -%}
+              {%- for suite, p in ubuntu_lock.pockets.items() -%}
+              {%-   set _ = pins.update({
+                      'ubuntu_' + suite + '_release': {'url': ubuntu_lock.snapshot + '/dists/' + suite + '/InRelease', 'sha256': p.release_sha256},
+                      'ubuntu_' + suite + '_xz': {'url': ubuntu_lock.snapshot + '/dists/' + suite + '/main/binary-amd64/by-hash/SHA256/' + p.packages_xz_sha256, 'sha256': p.packages_xz_sha256}
+                    }) -%}
+              {%- endfor -%}
+              {{ pins }}
+
+        - name: Simulate Ubuntu guest dependency resolution on the enrolled Debian host
+          when: guest_distro == 'ubuntu'
+          ansible.builtin.include_tasks: apply_stage.yaml
+          vars:
+            ubuntu_lock: "{{ lookup('file', (homelab_checkout | default(playbook_dir + '/..')) + '/ansible/ubuntu-index.json') | from_json }}"
+            ubuntu_pockets: >-
+              {%- set out = {} -%}
+              {%- for suite, p in ubuntu_lock.pockets.items() -%}
+              {%-   set _ = out.update({
+                      suite: {
+                        'release': asset_files['ubuntu_' + suite + '_release'],
+                        'xz': asset_files['ubuntu_' + suite + '_xz'],
+                        'packages_sha256': p.packages_sha256
+                      }
+                    }) -%}
+              {%- endfor -%}
+              {{ out }}
+            job:
+              role: package_plan
+              targets: "{{ debian }}"
+              timeout: 300
+              args:
+                snapshot: "{{ guest_toolchain.snapshot }}"
+                roots: "{{ guest_toolchain.guest }}"
+                extract_only: []
+                guest_status: "{{ package_status }}"
+                keyring: "{{ ubuntu_lock.keyring }}"
+                keyring_sha256: "{{ ubuntu_lock.keyring_sha256 }}"
+                signer_fingerprint: "{{ ubuntu_lock.signer_fingerprint }}"
+                pockets: "{{ ubuntu_pockets }}"
+
+        - name: Seal the fully validated guest closure for resume
+          ansible.builtin.copy:
+            dest: "{{ package_path }}"
+            mode: '0600'
+            force: false
+            content: "{{ ({'host': host_packages, 'guest': role_result.data[host_id] | homelab_package_plan(guest_toolchain.snapshot, guest_toolchain.guest)}
+              | homelab_package_bundle(context.locks.toolchain, guest_distro)).guest | to_nice_json }}"
+          no_log: true
+
+    - name: Load the exact validated dependency closure and binary lock
+      ansible.builtin.set_fact:
+        guest_closure: "{{ ({'host': host_packages, 'guest': (context.packages.guest if context.packages.guest is defined
+          else package_path | homelab_private_json)} | homelab_package_bundle(context.locks.toolchain, guest_distro)).guest }}"
+        guest_assets: {}
+      no_log: true
+
+    - name: Add the guest archive inputs from the validated snapshot closure
+      ansible.builtin.set_fact:
+        guest_assets: "{{ guest_assets | combine({item.key: {'url': guest_closure.snapshot + '/' + item.value.path,
+          'sha256': item.value.sha256}}) }}"
+      loop: "{{ guest_closure.packages | dict2items }}"
+      no_log: true
+
+    - name: Acquire the pinned guest packages and binary assets
+      ansible.builtin.include_tasks: assets.yaml
+      vars:
+        asset_pins: "{{ guest_assets | combine(binaries, archives) }}"
+
+    - name: Build the authenticated guest dependency transport archive
+      ansible.builtin.include_tasks: package_archive.yaml
+      vars:
+        package_closure: "{{ guest_closure }}"
+        package_files: "{{ asset_files | dict2items | selectattr('key', 'in', guest_assets) | items2dict }}"
+
+    - name: Reconcile the admitted runtime and digest-qualified images
+      ansible.builtin.include_tasks: apply_stage.yaml
+      vars:
+        job:
+          role: guest_runtime
+          name: "runtime-{{ guest }}"
+          targets: "{{ {guest: guests[guest]} }}"
+          phase: "{{ phase }}"
+          timeout: 1500
+          args:
+            guest_image: "{{ guest_distro }}"
+            node_mac: "{{ guest_node.mac }}"
+            node_uuid: "{{ guest_node.uuid }}"
+            resolvers: "{{ lan.target_resolvers | default(omit) }}"
+            package_lock: "{{ guest_closure }}"
+            package_bundle: "{{ package_tarball }}"
+            extract_only: []
+            package_dir: /var/lib/homelab-guest-packages
+            transaction: "{{ phase.nonce }}"
+            binaries: "{{ binaries }}"
+            archives: "{{ archives }}"
+            artifact_files: "{{ asset_files | dict2items | selectattr('key', 'in', binaries | combine(archives)) | items2dict }}"
+            kubernetes_version: "{{ kube_version }}"
+            containerd_version: "{{ runtime_version }}"
+            images: "{{ runtime_images }}"
+            pause: "{{ runtime_images | dict2items | selectattr('key', 'match', '^registry.k8s.io/pause:') | map(attribute='value') | first }}"
+            image_refs: "{{ image_refs | unique | sort }}"
+
+- name: Reboot Ubuntu when needed and verify postboot state on every invocation
+  ansible.builtin.include_tasks: ubuntu_postboot.yaml
+  when: (allocation.data.plan.guest_image | default('debian')) == 'ubuntu'

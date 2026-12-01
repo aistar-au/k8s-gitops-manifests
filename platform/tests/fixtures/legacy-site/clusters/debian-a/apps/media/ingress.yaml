@@ -1,0 +1,26 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: media-public
+  namespace: homelab-media
+  annotations:
+    nginx.org/proxy-http-version: "1.1"
+    nginx.org/proxy-read-timeout: "3600s"
+    nginx.org/proxy-send-timeout: "3600s"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - "media.${PUBLIC_PRIMARY_DOMAIN}"
+      secretName: public-tls-primary
+  rules:
+    - host: "media.${PUBLIC_PRIMARY_DOMAIN}"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: media
+                port:
+                  number: 8080

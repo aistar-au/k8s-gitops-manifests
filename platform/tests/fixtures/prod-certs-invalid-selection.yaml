@@ -1,0 +1,13 @@
+---
+- name: Refuse an invalid production certificate selection before prerequisites
+  block:
+    - ansible.builtin.include_tasks: ../prod-certs-selection.yaml
+      vars:
+        requested_domains: "{{ invalid_selection }}"
+    - ansible.builtin.fail:
+        msg: An invalid production certificate selection was accepted.
+  rescue:
+    - ansible.builtin.assert:
+        that:
+          - ansible_failed_task.name == 'Require a non-empty supported production domain selection without duplicates'
+          - "'PROD_CERT_DOMAINS must select' in ansible_failed_result.msg"

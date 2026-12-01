@@ -1,0 +1,191 @@
+---
+- name: Recheck exact signed resource stage at role entry
+  homelab_stage:
+    expected_roles: [kvm_memory_step]
+  register: memory_step_context
+  no_log: true
+  tags: [always]
+
+- name: Require no shadow UUID in the enrolled account session
+  ansible.builtin.command:
+    argv: ["{{ libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh') }}", --readonly, -c, 'qemu:///session', list, --all, --uuid]
+  register: session_domains
+  changed_when: false
+  become: false
+
+- name: Refuse a session-domain UUID conflict
+  ansible.builtin.assert:
+    that: memory_step_context.inputs.resize.uuid not in session_domains.stdout_lines
+  no_log: true
+
+- name: Converge the signed memory allocation on the owned system domain
+  become: true
+  vars:
+    cli: ["{{ libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh') }}", -c, 'qemu:///system']
+    read_cli: ["{{ libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh') }}", --readonly, -c, 'qemu:///system']
+    memory_step: "{{ memory_step_context.inputs }}"
+    target_uuid: "{{ memory_step.resize.uuid }}"
+  block:
+    - name: Require the exact physical host from the signed memory intent
+      ansible.builtin.command:
+        argv: [/usr/bin/cat, /etc/machine-id]
+      register: machine
+      changed_when: false
+      no_log: true
+
+    - name: Refuse a different physical host
+      ansible.builtin.assert:
+        that: machine.stdout == memory_step.machine_id
+      no_log: true
+
+    - name: Observe running membership, autostart and managed save
+      ansible.builtin.command:
+        argv: "{{ read_cli + item }}"
+      loop:
+        - [list, --uuid]
+        - [list, --all, --autostart, --uuid]
+        - [list, --with-managed-save, --all, --uuid]
+      register: activity
+      changed_when: false
+
+    - name: Observe persistent definition
+      ansible.builtin.command:
+        argv: "{{ read_cli + ['dumpxml', '--inactive', target_uuid] }}"
+      register: resize_definition
+      changed_when: false
+      no_log: true
+
+    - name: Observe actual power state
+      ansible.builtin.command:
+        argv: "{{ read_cli + ['domstate', target_uuid] }}"
+      register: resize_power
+      changed_when: false
+
+    - name: Refuse unexpected power state, managed save or missing autostart
+      ansible.builtin.assert:
+        that:
+          - target_uuid in activity.results[1].stdout_lines
+          - target_uuid not in activity.results[2].stdout_lines
+          - resize_power.stdout in ['running', 'shut off']
+          - (target_uuid in activity.results[0].stdout_lines) == (resize_power.stdout == 'running')
+
+    - name: Observe running XML
+      ansible.builtin.command:
+        argv: "{{ read_cli + ['dumpxml', target_uuid] }}"
+      register: resize_running
+      changed_when: false
+      when: resize_power.stdout == 'running'
+      no_log: true
+
+    - name: Authenticate observed identity and calculate exact target XML
+      homelab_stage:
+        expected_roles: [kvm_memory_step]
+        observe: true
+      register: resize_context
+      no_log: true
+
+    - name: Converge only a nonconverged owned domain
+      when: resize_context.observed_state != 'TARGET_RUNNING'
+      block:
+        - name: Gracefully shut down only a running domain with old allocation
+          ansible.builtin.command:
+            argv: "{{ cli + ['shutdown', target_uuid, '--mode', 'acpi'] }}"
+          when: resize_context.observed_state == 'BEFORE_RUNNING'
+
+        - name: Wait for independently observed shutdown
+          ansible.builtin.command:
+            argv: "{{ read_cli + ['domstate', target_uuid] }}"
+          register: stopped
+          changed_when: false
+          until: stopped.stdout == 'shut off'
+          retries: 40
+          delay: 3
+
+        - name: Apply both memory fields together if still at old allocation
+          when: resize_context.observed_state in ['BEFORE_RUNNING', 'BEFORE_STOPPED']
+          block:
+            - name: Create private root-owned XML staging directory
+              ansible.builtin.tempfile:
+                state: directory
+                prefix: homelab-memory-
+              register: memory_xml_dir
+              no_log: true
+
+            - name: Render admitted memory geometry with the existing XML template
+              ansible.builtin.template:
+                src: "{{ homelab_checkout | default(playbook_dir + '/..') }}/kvm/templates/domain-memory.xml.j2"
+                dest: "{{ memory_xml_dir.path }}/domain.xml"
+                owner: root
+                group: root
+                mode: '0600'
+              vars:
+                memory_parts: "{{ resize_context.memory_parts }}"
+                memory_kib: "{{ memory_step.resize.after_memory_mib * 1024 }}"
+              no_log: true
+
+            - name: Reobserve persistent XML and power before definition
+              ansible.builtin.command:
+                argv: "{{ read_cli + item }}"
+              loop:
+                - [dumpxml, --inactive, "{{ target_uuid }}"]
+                - [domstate, "{{ target_uuid }}"]
+              register: predefine
+              changed_when: false
+              no_log: true
+
+            - name: Require unchanged stopped owned definition
+              ansible.builtin.assert:
+                that:
+                  - predefine.results[0].stdout == resize_definition.stdout
+                  - predefine.results[1].stdout == 'shut off'
+              no_log: true
+
+            - name: Apply schema-validated definition
+              ansible.builtin.command:
+                argv: "{{ cli + ['define', '--validate', memory_xml_dir.path + '/domain.xml'] }}"
+              no_log: true
+          always:
+            - name: Remove only private XML staging directory
+              ansible.builtin.file:
+                path: "{{ memory_xml_dir.path }}"
+                state: absent
+              when: memory_xml_dir is defined and memory_xml_dir.path is defined
+              no_log: true
+
+        - name: Reobserve target persistent definition
+          ansible.builtin.command:
+            argv: "{{ read_cli + ['dumpxml', '--inactive', target_uuid] }}"
+          register: resize_definition
+          changed_when: false
+          no_log: true
+
+        - name: Reobserve target power
+          ansible.builtin.command:
+            argv: "{{ read_cli + ['domstate', target_uuid] }}"
+          register: resize_power
+          changed_when: false
+
+        - name: Require stopped target before authenticating XML
+          ansible.builtin.assert:
+            that: resize_power.stdout == 'shut off'
+
+        - name: Authenticate exact target before startup
+          homelab_stage:
+            expected_roles: [kvm_memory_step]
+            observe: true
+          register: verified_resize
+          no_log: true
+
+        - name: Require independently observed stopped target
+          ansible.builtin.assert:
+            that: verified_resize.observed_state == 'TARGET_STOPPED'
+
+        - name: Start owned domain at target allocation
+          ansible.builtin.command:
+            argv: "{{ cli + ['start', target_uuid] }}"
+
+    - name: Return acknowledgement only; caller independently verifies convergence
+      ansible.builtin.set_fact:
+        homelab_result:
+          uuid: "{{ target_uuid }}"
+          observation_required: true

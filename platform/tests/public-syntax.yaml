@@ -1,0 +1,57 @@
+---
+- name: Parse every exported playbook and task file without executing target effects
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    export_root: "{{ (playbook_dir + '/..') | realpath }}"
+  tasks:
+    - name: Verify complete source mapping and classify every exported YAML file
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -IB, "{{ export_root }}/ci/check-export.py", --inventory]
+      register: export_inventory
+      changed_when: false
+    - ansible.builtin.set_fact:
+        syntax_inventory: "{{ export_inventory.stdout | from_json }}"
+    - ansible.builtin.tempfile: {state: directory, prefix: kit-syntax.}
+      register: syntax_work
+    - name: Syntax-check all playbooks and a wrapper importing every task list
+      block:
+        - name: Build a disposable syntax-only wrapper using native Ansible
+          ansible.builtin.copy:
+            dest: "{{ syntax_work.path }}/all-tasks.yaml"
+            mode: '0600'
+            content: |
+              ---
+              - hosts: localhost
+                connection: local
+                gather_facts: false
+                tasks:
+              {% for relative in syntax_inventory.task_files %}
+                  - ansible.builtin.import_tasks: {{ (export_root + '/' + relative) | to_json }}
+              {% endfor %}
+        - name: Ask the locked Ansible parser to validate each complete playbook
+          ansible.builtin.command:
+            argv: ["{{ ansible_playbook_python }}", -IB, -m, ansible.cli.playbook,
+                   -i, "{{ export_root }}/inventory.ini", "{{ export_root }}/{{ item }}", --syntax-check]
+            chdir: "{{ export_root }}"
+          loop: "{{ syntax_inventory.playbooks }}"
+          changed_when: false
+        - name: Parse every task list including hardware and retired transition source
+          ansible.builtin.command:
+            argv: ["{{ ansible_playbook_python }}", -IB, -m, ansible.cli.playbook,
+                   -i, 'localhost,', "{{ syntax_work.path }}/all-tasks.yaml", --syntax-check]
+            chdir: "{{ export_root }}"
+          changed_when: false
+        - name: Report the parsed surface and the execution boundary
+          ansible.builtin.debug:
+            msg:
+              playbooks: "{{ syntax_inventory.playbooks | length }}"
+              task_files: "{{ syntax_inventory.task_files | length }}"
+              data_files: "{{ syntax_inventory.data_files | length }}"
+              templates: "{{ syntax_inventory.templates | length }}"
+              hardware_effects_executed: false
+              live_acme_executed: false
+      always:
+        - ansible.builtin.file: {path: "{{ syntax_work.path }}", state: absent}

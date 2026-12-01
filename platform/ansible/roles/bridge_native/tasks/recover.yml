@@ -1,0 +1,4 @@
+---
+- name: Complete an interrupted initial-cutover rollback after NetworkManager starts
+  ansible.builtin.include_tasks: rollback.yml
+  when: bridge_native_state == 'rollback-pending'

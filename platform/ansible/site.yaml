@@ -1,0 +1,133 @@
+---
+- name: Refuse retired VRRP and F5 gateway effects in the public export
+  ansible.builtin.fail:
+    msg: >-
+      RETIRED_GATEWAY: this retained source is syntax and regression coverage only.
+      The current gateway contract uses Calico BGP, FRR/ECMP and Envoy Gateway.
+- name: Verify a completed LAN repeat and the signed site dependency
+  ansible.builtin.assert:
+    that:
+      - layout and (site_revision is not none or profile.refs.site is defined)
+      - (context.state + '/report.json') | homelab_private_json is mapping
+      - "'K8S_LAN_LIVE_PASS' in ((context.state + '/report.json') | homelab_private_json).acceptance"
+
+- name: Authenticate the reviewed site, storage and recovery inputs
+  homelab_signed_record: {path: "{{ profile.refs.site }}", kind: site, phase: "{{ phase }}"}
+  register: site_record
+  when: site_revision is none
+  no_log: true
+
+- name: Reconcile the explicitly configured Debian resolver
+  ansible.builtin.include_tasks: debian_dns.yaml
+  when: site_revision.debian_resolver is defined
+
+- name: Enrol the reviewed Debian operator keys on authenticated guests
+  ansible.builtin.include_tasks: operator_access.yaml
+  vars:
+    operator_access_keys: "{{ phase | homelab_operator_access(site_revision.debian_operator_keys) }}"
+  when: site_revision.debian_operator_keys is defined
+
+- name: Verify the existing production edge without transferring the VIP
+  ansible.builtin.include_tasks: site_existing.yaml
+  when: site_revision is not none
+
+- name: Admit site topology and recovery dependencies
+  ansible.builtin.include_tasks:
+    file: site_validate.yaml
+    apply: {no_log: true}
+  when: site_revision is none or serve_site
+
+- name: Admit separate media and TLS effects against the verified LAN checkpoint
+  homelab_admit_phase: &site_receipt
+    name: site
+    binding: "{{ {'site_sha256': site | homelab_digest, 'origins_sha256': site_addresses | homelab_digest}
+      | combine({'vip': vip} if restore_published_vip else {}) }}"
+    needed: [ingress, storage, tls]
+    host_packages: {}
+  register: site_admission
+  when: site_revision is not none and serve_site
+  no_log: true
+
+- ansible.builtin.include_tasks: publish_checkpoint.yaml
+  vars: {checkpoint: "{{ site_admission }}"}
+  when: site_admission.documents | default({}) | length > 0
+
+- name: Complete the reviewed site receipt with the enrolled unattended identity
+  when: site_admission.data.signing is defined
+  block:
+    - ansible.builtin.include_tasks: sign_request.yaml
+      vars: {signing: "{{ site_admission.data.signing }}"}
+    - homelab_admit_phase: *site_receipt
+      register: signed_site
+      no_log: true
+    - ansible.builtin.include_tasks: publish_checkpoint.yaml
+      vars: {checkpoint: "{{ signed_site }}"}
+      when: signed_site.documents | default({}) | length > 0
+    - ansible.builtin.set_fact: {site_admission: "{{ signed_site }}"}
+      no_log: true
+
+- name: Verify authority and exclusive availability before restoring the published VIP
+  ansible.builtin.include_tasks: vip_preflight.yaml
+  when: restore_published_vip
+
+- name: Restore the admitted production certificates
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: tls_restore, name: "tls-{{ cluster }}", targets: "{{ {controls[cluster]: guests[controls[cluster]]} }}",
+          args: "{{ site.tls[cluster] | combine({'fqdn': site.fqdn, 'source': host_id}) }}", delegates: "{{ debian }}", phase: "{{ site_phase }}"}
+  loop: "{{ observed_clusters }}"
+  loop_control: {loop_var: cluster}
+  when: serve_site
+
+- name: Reconcile pinned site images on the admitted guests
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    site_image_refs: "{{ ([media_image, ingress_image] + ([health_image, releases.keepalived.image]
+      if vip_list | length > 0 else [])) | sort }}"
+    job: {role: site_images, name: "site-images-{{ guest }}", targets: "{{ {guest: guests[guest]} }}",
+          args: {image_refs: "{{ site_image_refs }}"}, timeout: 900, phase: "{{ site_phase }}"}
+  loop: "{{ guests.keys() | list }}"
+  loop_control: {loop_var: guest}
+  when: serve_site
+
+- name: Serve and independently verify the approved site
+  when: serve_site
+  block:
+    - name: Reconcile read-only media and ingress on each admitted cluster
+      ansible.builtin.include_tasks: site_cluster.yaml
+      loop: "{{ observed_clusters }}"
+      loop_control: {loop_var: cluster}
+    - name: Verify direct media, TLS and application responses from the Mac
+      ansible.builtin.include_tasks: https.yaml
+      vars:
+        https_owners: "{{ direct_owners }}"
+    - name: Record observed direct HTTPS evidence
+      ansible.builtin.set_fact:
+        site_proof: "{{ site_proof | combine({'direct_https': https_proof}) }}"
+      no_log: true
+    - name: Require an approved service address when ingress HA is declared
+      ansible.builtin.assert:
+        that: "'ingress_ha' not in scoped_site or vip_list | length == 1"
+    - name: Reconcile and verify the single service VIP
+      ansible.builtin.include_tasks: vip.yaml
+      when: vip_list | length > 0
+
+- name: Reconcile the exact reviewed Flux manifests
+  ansible.builtin.include_tasks: flux.yaml
+  vars:
+    config: "{{ site.flux[cluster] }}"
+  loop: "{{ observed_clusters }}"
+  loop_control: {loop_var: cluster}
+  when: "'gitops' in scoped_site"
+
+- name: Verify the declared site scope completed without repeat effects
+  homelab_verify_checkpoint:
+    fields: {site: "{{ site_proof | default({}) | combine(production_proof | default({})) }}"}
+    phases: "{{ phase_list + ([site_phase] if site_revision is not none and serve_site else []) }}"
+    repeat: "{{ repeat_pass }}"
+    final: true
+  register: site_result
+  no_log: true
+
+- ansible.builtin.include_tasks: publish_checkpoint.yaml
+  vars: {checkpoint: "{{ site_result.data }}"}

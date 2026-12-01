@@ -1,0 +1,22 @@
+---
+schema_version: 2
+policy:
+  guest_image: ubuntu
+  libvirt: {backend: source}
+  limits: {clusters: [2, 3], workers_per_cluster: [2, 2], vms_total: 9}
+  distributions: {debian: kubeadm, tart: kubeadm, r4: k3s}
+  network_pools:
+    pods: {cidr: 172.16.0.0/12, prefix_length: 16}
+    services: {cidr: 10.0.0.0/8, prefix_length: 16}
+  require: [k8s_lan]
+  resources:
+    memory_increment_mib: 512
+    minimum_memory_mib: {control-plane: 2048, worker: 1024}
+  scale: {cooldown: 30m, down: declared-only, up: auto}
+  unattended: true
+network:
+  calico_mode: bgp
+  guest_login: operator
+  guest_sudo: false
+domains: []
+refs: {}

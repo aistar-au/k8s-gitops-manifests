@@ -1,0 +1,15 @@
+apiVersion: kind.x-k8s.io/v1alpha4
+kind: Cluster
+networking:
+  disableDefaultCNI: true
+  podSubnet: 10.244.0.0/16
+nodes:
+  - role: control-plane
+  - role: worker
+    labels:
+      gitops-kit.example/gateway: "true"
+      gitops-kit.example/fixture-role: backend
+  - role: worker
+    labels:
+      gitops-kit.example/gateway: "true"
+      gitops-kit.example/fixture-role: client

@@ -1,0 +1,121 @@
+---
+- name: Observe the new fixture's native package and interface inputs
+  ansible.builtin.command:
+    argv: "{{ item }}"
+    expand_argument_vars: false
+  loop:
+    - [/usr/bin/uname, -sm]
+    - [/usr/bin/dpkg-query, -W, '-f=${Package} ${Version}\n', systemd, python3, network-manager]
+    - [/usr/sbin/ip, -j, route, show]
+    - [/usr/bin/readlink, -f, /etc/resolv.conf]
+    - [/usr/bin/systemctl, is-active, dhcpcd.service, systemd-networkd.service]
+  delegate_to: networkd-fixture.internal
+  register: fixture_reads
+  changed_when: false
+  failed_when: false
+- ansible.builtin.debug: {msg: "{{ fixture_reads.results | map(attribute='stdout') | list }}"}
+- ansible.builtin.command: {argv: [/usr/bin/id, -u]}
+  register: fixture_controller_uid
+  changed_when: false
+- ansible.builtin.set_fact:
+    context:
+      locks: {toolchain: "{{ lookup('file', '../kvm/toolchain.lock.json') | from_json }}"}
+      uid: "{{ fixture_controller_uid.stdout | int }}"
+    asset_root: "{{ fixture_cache }}/artifacts"
+    work: "{{ fixture_work.path }}"
+    fixture_network_roots: "{{ fixture_lock.network_packages | combine(
+      fixture_lock.sdk_packages if fixture_kind | default('networkd') == 'r4-sdk' else {}) }}"
+- ansible.builtin.file: {path: "{{ work }}/.incoming", state: directory, mode: '0700'}
+- name: Use the on-link DNS proxy declared by this isolated QEMU network
+  ansible.builtin.set_fact: {fixture_resolver: 10.0.2.3}
+- ansible.builtin.command: {argv: [/usr/bin/cat, /etc/machine-id]}
+  delegate_to: networkd-fixture.internal
+  register: fixture_machine
+  changed_when: false
+- name: Repair the fixture resolver through the authenticated native target adapter before acquisition
+  ansible.builtin.include_tasks: networkd-fixture-stage.yaml
+  vars:
+    fixture_role: debian_resolver
+    fixture_effect: prerequisites
+    fixture_inputs:
+      machine_id: "{{ fixture_machine.stdout }}"
+      file: /etc/resolv.conf
+      state: /var/lib/homelab/resolver
+      servers: ["{{ fixture_resolver }}"]
+      names: [deb.debian.org, download.libvirt.org]
+      desired: "# Managed by homelab debian_resolver\nnameserver {{ fixture_resolver }}\n"
+- name: Inject loss of only this fixture's recorded resolver owner
+  ansible.builtin.file: {path: /var/lib/homelab/resolver/owner.json, state: absent}
+  delegate_to: networkd-fixture.internal
+  become: true
+- ansible.builtin.include_role:
+    name: debian_resolver
+    tasks_from: observe
+    apply: {delegate_to: networkd-fixture.internal, become: true}
+  vars:
+    resolver_file: /etc/resolv.conf
+    resolver_state: /var/lib/homelab/resolver
+    resolver_machine: "{{ fixture_machine.stdout }}"
+    resolver_servers: ["{{ fixture_resolver }}"]
+    resolver_names: [deb.debian.org, download.libvirt.org]
+    resolver_desired: "{{ [fixture_resolver] | homelab_resolver_configuration }}"
+- name: Require missing ownership evidence to trigger repair even while lookups succeed
+  ansible.builtin.assert: {that: resolver_needs_repair}
+- name: Restore the persistent owner through the same authenticated native role
+  ansible.builtin.include_tasks: networkd-fixture-stage.yaml
+  vars:
+    fixture_role: debian_resolver
+    fixture_effect: prerequisites
+    fixture_inputs:
+      machine_id: "{{ fixture_machine.stdout }}"
+      file: /etc/resolv.conf
+      state: /var/lib/homelab/resolver
+      servers: ["{{ fixture_resolver }}"]
+      names: [deb.debian.org, download.libvirt.org]
+      desired: "{{ [fixture_resolver] | homelab_resolver_configuration }}"
+- ansible.builtin.assert: {that: homelab_result.repaired}
+
+- name: Resolve exact network dependency archives through native APT in an isolated workspace
+  ansible.builtin.include_role:
+    name: package_plan
+    apply: {delegate_to: networkd-fixture.internal, become: false}
+  vars:
+    stage:
+      snapshot: "{{ context.locks.toolchain.debian_kvm.snapshot }}"
+      roots: "{{ fixture_network_roots }}"
+      extract_only: [ifupdown2]
+- ansible.builtin.set_fact:
+    fixture_packages: "{{ homelab_result | homelab_package_plan(context.locks.toolchain.debian_kvm.snapshot, fixture_network_roots, 'arm64') }}"
+    fixture_assets: {}
+- ansible.builtin.set_fact:
+    fixture_assets: "{{ fixture_assets | combine({item.key: {'url': fixture_packages.snapshot + '/' + item.value.path, 'sha256': item.value.sha256}}) }}"
+  loop: "{{ fixture_packages.packages | dict2items }}"
+  no_log: true
+- ansible.builtin.include_tasks: ../ansible/assets.yaml
+  vars: {asset_pins: "{{ fixture_assets }}"}
+- ansible.builtin.include_tasks: ../ansible/package_archive.yaml
+  vars: {package_closure: "{{ fixture_packages }}", package_files: "{{ asset_files }}"}
+- name: Install the network dependencies through the production authenticated target adapter
+  ansible.builtin.include_tasks: networkd-fixture-stage.yaml
+  vars:
+    fixture_role: host_packages
+    fixture_effect: prerequisites
+    fixture_inputs:
+      package_lock: "{{ fixture_packages }}"
+      package_bundle: "{{ package_tarball }}"
+      extract_only: [ifupdown2]
+      package_dir: /var/lib/homelab/fixture-packages
+      transaction: "{{ fixture_id | hash('md5') }}"
+      protected_paths: []
+      reconcile: false
+      prevent_sleep: false
+- name: Verify networkd's package version is paired with the fixture's PID 1
+  ansible.builtin.command: {argv: [/usr/bin/dpkg-query, -W, '-f=${Version}', systemd], expand_argument_vars: false}
+  delegate_to: networkd-fixture.internal
+  register: fixture_systemd_version
+  changed_when: false
+- ansible.builtin.assert: {that: fixture_systemd_version.stdout == fixture_lock.network_packages.systemd}
+- ansible.builtin.include_tasks: networkd-vm-handover.yaml
+  when: fixture_kind | default('networkd') == 'networkd'
+- ansible.builtin.include_tasks: r4-sdk-vm-checks.yaml
+  when: fixture_kind | default('networkd') == 'r4-sdk'

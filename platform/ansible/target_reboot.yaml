@@ -1,0 +1,18 @@
+---
+- name: Publish the reboot request before scheduling the kernel transition
+  ansible.builtin.copy:
+    dest: "{{ target_admission.job.result }}"
+    content: "{{ {'state': 'reboot-requested', 'epoch': target_admission.job.epoch,
+      'operation': target_admission.job.operation, 'boot_id': target_admission.job.boot_id} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+- ansible.builtin.command: {argv: [/usr/bin/sync, -f, "{{ target_admission.job.result }}"]}
+  changed_when: false
+- name: Register the exact reboot outside the effect service control group
+  ansible.builtin.command:
+    argv: [/usr/bin/systemd-run, --quiet, --collect, --on-active=5s,
+           "--unit=homelab-reboot-{{ target_admission.job.operation[:16] }}", /usr/bin/systemctl, reboot]
+- name: Release the effect scope for the scheduled reboot
+  ansible.builtin.meta: end_play

@@ -1,0 +1,90 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../kubernetes/namespaces
+  - ../../../kubernetes/apps/jellyfin
+  - ../../../kubernetes/apps/transmission
+  - fixture.yaml
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: jellyfin
+      namespace: kit-apps
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/volumes
+        value:
+          - name: config
+            emptyDir: {}
+          - name: media
+            emptyDir: {}
+          - name: cache
+            emptyDir: {}
+      - op: add
+        path: /spec/template/spec/tolerations
+        value:
+          - key: node-role.kubernetes.io/control-plane
+            operator: Exists
+            effect: NoSchedule
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/memory
+        value: 2Gi
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: transmission
+      namespace: kit-apps
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/volumes
+        value:
+          - name: config
+            emptyDir: {}
+          - name: downloads
+            emptyDir: {}
+          - name: watch
+            emptyDir: {}
+          - name: ci-settings
+            configMap:
+              name: transmission-ci-settings
+      - op: add
+        path: /spec/template/spec/tolerations
+        value:
+          - key: node-role.kubernetes.io/control-plane
+            operator: Exists
+            effect: NoSchedule
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/memory
+        value: 512Mi
+      - op: add
+        path: /spec/template/spec/initContainers
+        value:
+          - name: isolated-settings
+            image: docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+            command:
+              - /bin/sh
+              - -ec
+              - |
+                mkdir -p /downloads/complete /downloads/incomplete
+                cp /ci-settings/settings.json /config/settings.json
+                chmod 0600 /config/settings.json
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 1000
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: [ALL]
+              seccompProfile:
+                type: RuntimeDefault
+            volumeMounts:
+              - name: config
+                mountPath: /config
+              - name: downloads
+                mountPath: /downloads
+              - name: ci-settings
+                mountPath: /ci-settings
+                readOnly: true

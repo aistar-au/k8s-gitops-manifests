@@ -1,0 +1,93 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infrastructure-controllers
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./clusters/debian-a/infrastructure/controllers
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: homelab-setup
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infrastructure-config
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: infrastructure-controllers
+  interval: 10m
+  path: ./clusters/debian-a/infrastructure/config
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: homelab-setup
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: domains
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: infrastructure-config
+  interval: 10m
+  path: ./domains
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: homelab-setup
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infrastructure-ingress
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: domains
+  interval: 10m
+  path: ./clusters/debian-a/infrastructure/ingress
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: homelab-setup
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: apps
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: infrastructure-ingress
+  interval: 10m
+  path: ./clusters/debian-a/apps
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: homelab-setup
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars

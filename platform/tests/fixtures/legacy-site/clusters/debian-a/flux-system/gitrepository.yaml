@@ -1,0 +1,13 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: homelab-setup
+  namespace: flux-system
+spec:
+  interval: 5m
+  url: https://example.invalid/fixture
+  # Restore this private-repository credential through the admitted bootstrap.
+  secretRef:
+    name: homelab-git-auth
+  ref:
+    commit: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

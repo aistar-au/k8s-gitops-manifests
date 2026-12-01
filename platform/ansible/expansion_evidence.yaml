@@ -1,0 +1,51 @@
+---
+- name: Read the historical signed deployment record
+  ansible.builtin.set_fact:
+    archived_request: "{{ context.expansion_checkpoint | homelab_trusted_file(true) }}"
+    archived_bytes: "{{ lookup('file', context.expansion_checkpoint | homelab_trusted_file(true), rstrip=false) }}"
+  no_log: true
+
+- name: Check local signer revocation policy
+  ansible.builtin.stat: {path: "{{ homelab_workspace.config | default(lookup('env', 'HOME') + '/.config/homelab') }}/revoked-signers", follow: false}
+  register: archived_revocations
+
+- name: Authenticate the historical sizing checkpoint
+  ansible.builtin.command:
+    argv: "{{ ['/usr/bin/ssh-keygen', '-Y', 'verify', '-I', 'homelab-automation', '-n', 'homelab-deploy',
+      '-f', context.expansion_checkpoint_signers | homelab_trusted_file,
+      '-s', (archived_request + '.sig') | homelab_trusted_file] +
+      (['-r', archived_revocations.stat.path | homelab_trusted_file] if archived_revocations.stat.exists else []) }}"
+    stdin: "{{ archived_bytes }}"
+    stdin_add_newline: false
+  changed_when: false
+
+- name: Read the checkpoint bound by the historical signature
+  ansible.builtin.set_fact:
+    archived: "{{ (archived_request | dirname + '/successor.json') | homelab_private_json }}"
+  no_log: true
+
+- name: Require the same machine and runtime locks with verified Kubernetes evidence
+  ansible.builtin.assert:
+    that:
+      - signed.expansion_intent_sha256 == archived.intent | homelab_digest
+      - archived.intent.base_checkpoint_sha256 == archived.base | homelab_digest
+      - signed.debian_machine_id == prior.binding.debian_machine_id == context.debian_facts.machine_id
+      - signed.locks_sha256 == prior.binding.locks_sha256 == context.locks | homelab_digest
+      - prior.verified is sameas true and prior.stages.values() | rejectattr('state', 'equalto', 'done') | list | length == 0
+      - workers | length > 0
+      - prior.stages['witness-' + item.cluster].state == 'done'
+      - "[item.vcpus, item.memory_mib, item.disk_gib] == [workers[0].vcpus, workers[0].memory_mib, workers[0].disk_gib]"
+  vars:
+    signed: "{{ archived_bytes | from_json }}"
+    prior: "{{ archived.base.transaction }}"
+    workers: "{{ archived.base.plan.plan.nodes | selectattr('role', 'equalto', 'worker') | list }}"
+  loop: "{{ workers | default([{}], true) }}"
+  no_log: true
+
+- name: Pass the verified worker profile to placement
+  ansible.builtin.set_fact:
+    resource_estate: "{{ resource_estate | combine({'profiles': {'worker': {'vcpus': worker.vcpus,
+      'memory_mib': worker.memory_mib, 'disk_gib': worker.disk_gib}}}, recursive=true) }}"
+  vars:
+    worker: "{{ archived.base.plan.plan.nodes | selectattr('role', 'equalto', 'worker') | first }}"
+  no_log: true

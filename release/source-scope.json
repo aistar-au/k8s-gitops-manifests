@@ -1,0 +1,3483 @@
+{
+  "schema_version": 1,
+  "source_revision": "a132f1eed99d521176e5f1112dd9dc91f231c1bb",
+  "source_yaml_count": 328,
+  "scope": "Complete reviewed input YAML and YAML-like source; site-domain paths redacted. Public targets describe equivalents, not private deployed state.",
+  "counts_by_disposition": {
+    "consolidated-inventory-only": 1,
+    "consolidated-public-ci": 5,
+    "consumer-only-workflow": 1,
+    "optional-artifact-test-syntax-only": 3,
+    "private-input-boundary": 2,
+    "public-equivalent": 57,
+    "public-source": 224,
+    "public-upstream": 7,
+    "retired-fixture-only": 3,
+    "retired-replaced": 3,
+    "retired-transition-source": 19,
+    "retired-unused-upstream": 3
+  },
+  "files": [
+    {
+      "source_id": "yaml-001",
+      "source": ".github/actions/locked-controller/action.yml",
+      "source_blob_sha1": "b93d2df75d0b4499fbd2d73eae335c0063872e27",
+      "disposition": "consolidated-public-ci",
+      "public_targets": [
+        "platform/ci/install-controller.sh",
+        ".github/workflows/ansible-iac.yml"
+      ],
+      "note": "Exact verified controller installation is shared by public CI."
+    },
+    {
+      "source_id": "yaml-002",
+      "source": ".github/workflows/backup-verify.yml",
+      "source_blob_sha1": "b8d906cc7194270c0d2e88e7b61095413f67f244",
+      "disposition": "optional-artifact-test-syntax-only",
+      "public_targets": [
+        "platform/tests/ci/backup-verify.yaml"
+      ],
+      "note": "Included and syntax checked; encrypted backup rehearsal is not executed by the required release gate."
+    },
+    {
+      "source_id": "yaml-003",
+      "source": ".github/workflows/gitops-manifests.yml",
+      "source_blob_sha1": "6f9f8bbfa48493ea84d834c34734df3b5dc7dfba",
+      "disposition": "consolidated-public-ci",
+      "public_targets": [
+        ".github/workflows/iac-validation.yml",
+        ".github/workflows/kubernetes-integration.yml"
+      ],
+      "note": "Reusable roots receive strict schemas and real API admission; consumer overlays remain private."
+    },
+    {
+      "source_id": "yaml-004",
+      "source": ".github/workflows/iac-plan.yml",
+      "source_blob_sha1": "803ffbecdaf92f909390ec6a8861b9ee9f8b70fe",
+      "disposition": "consolidated-public-ci",
+      "public_targets": [
+        ".github/workflows/ansible-iac.yml",
+        "platform/tests/ci/iac-plan.yaml"
+      ],
+      "note": "The synthetic read-only plan is a required portable test."
+    },
+    {
+      "source_id": "yaml-005",
+      "source": ".github/workflows/image-factory.yml",
+      "source_blob_sha1": "f1dc0625cc838b3a30b14338f5a8ffd3a2916e0f",
+      "disposition": "optional-artifact-test-syntax-only",
+      "public_targets": [
+        "platform/tests/ci/image-factory.yaml"
+      ],
+      "note": "Included and syntax checked; optional full QCOW2 acquisition and inspection is not a portable release claim."
+    },
+    {
+      "source_id": "yaml-006",
+      "source": ".github/workflows/kit-drift-check.yml",
+      "source_blob_sha1": "1e80ce3079bc14b9104027c93c3f2798fa207f19",
+      "disposition": "consumer-only-workflow",
+      "public_targets": [],
+      "note": "Compares a private consumer against its chosen kit pin; it remains a local or private-consumer check."
+    },
+    {
+      "source_id": "yaml-007",
+      "source": ".github/workflows/native-builds.yml",
+      "source_blob_sha1": "49f01c8ac141c1c92afcc671333e31824ea7d690",
+      "disposition": "optional-artifact-test-syntax-only",
+      "public_targets": [
+        "platform/tests/ci/native-build.yaml"
+      ],
+      "note": "Included and syntax checked; a complete libvirt source build is not a portable release claim."
+    },
+    {
+      "source_id": "yaml-008",
+      "source": ".github/workflows/offline.yml",
+      "source_blob_sha1": "a1bd88aa74febd045d014c3b161dfd6e49c88e94",
+      "disposition": "consolidated-public-ci",
+      "public_targets": [
+        ".github/workflows/ansible-iac.yml"
+      ],
+      "note": "The portable suite executes on public Linux amd64 and ARM64."
+    },
+    {
+      "source_id": "yaml-009",
+      "source": ".github/workflows/security.yml",
+      "source_blob_sha1": "fbdccc27c23a98a8bfc6a04bd06c00aae7983bde",
+      "disposition": "consolidated-inventory-only",
+      "public_targets": [
+        ".github/workflows/iac-validation.yml",
+        "kubernetes/images.lock.json",
+        "kvm/releases.lock.json"
+      ],
+      "note": "Pinned inventory and publication scanning are retained. No vulnerability or SBOM execution is claimed by this gate."
+    },
+    {
+      "source_id": "yaml-010",
+      "source": "ansible/activate_review.yaml",
+      "source_blob_sha1": "c8c7eff41daa1d97d87710ee5721c3956ac40140",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/activate_review.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-011",
+      "source": "ansible/admission_begin.yaml",
+      "source_blob_sha1": "8d231915428522b226360b39ae5172c38c7db9d1",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/admission_begin.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-012",
+      "source": "ansible/apply_stage.yaml",
+      "source_blob_sha1": "990ecb0e217efa90d278ae5f2cda4069b3910fe8",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/apply_stage.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-013",
+      "source": "ansible/assets.yaml",
+      "source_blob_sha1": "2a6ae8707f51c0247b552a97147f27d6f49478bc",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/assets.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-014",
+      "source": "ansible/bind_endpoints.yaml",
+      "source_blob_sha1": "41c9951105535562ccbe1213e807d38c584611c7",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/bind_endpoints.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-015",
+      "source": "ansible/bootstrap_stage.yaml",
+      "source_blob_sha1": "19d3da2ca3896b5e64dc2f06b55c43fd51be13da",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/bootstrap_stage.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-016",
+      "source": "ansible/bridge.yaml",
+      "source_blob_sha1": "fd01f60d097d7d1bf86d5703ce58ac0604556dcc",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/bridge.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-017",
+      "source": "ansible/bridge_attempt.yaml",
+      "source_blob_sha1": "732ef7edfaad0b5c681b70e9b860282d259c7479",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/bridge_attempt.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-018",
+      "source": "ansible/bridge_job.yml",
+      "source_blob_sha1": "c3a5f2f3d72a3b809c3f8b1007e2fadf73f06a08",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/bridge_job.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-019",
+      "source": "ansible/cluster.yaml",
+      "source_blob_sha1": "ca048a8a1ada4272c7cf83e7bfbaec8243eb2ec7",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/cluster.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-020",
+      "source": "ansible/cluster_dns.yaml",
+      "source_blob_sha1": "e1fa27291018ff9c2af8dc6a91cb6a5a5f40b169",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/cluster_dns.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-021",
+      "source": "ansible/compact_verify.yaml",
+      "source_blob_sha1": "fe12b4e667135a4d0c41f11e45db04a918196659",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/compact_verify.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-022",
+      "source": "ansible/compact_worker.yaml",
+      "source_blob_sha1": "4f85c99544c6a6b25d888a637abbc3c04cbc6d4b",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/compact_worker.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-023",
+      "source": "ansible/compaction.yaml",
+      "source_blob_sha1": "c4e42c4418e002b5169ca7ccaf3ec283477cc6e6",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/compaction.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-024",
+      "source": "ansible/controller_identity.yaml",
+      "source_blob_sha1": "0b4d79c762f4ecb18d37f6fdf9452d65b85ed040",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/controller_identity.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-025",
+      "source": "ansible/debian_dns.yaml",
+      "source_blob_sha1": "7c21e253aab6c63917f53978f66c64c06ec2028d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/debian_dns.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-026",
+      "source": "ansible/discover.yaml",
+      "source_blob_sha1": "16c75b6c3d1f5672413c35aceb2da9501081ae9e",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/discover.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-027",
+      "source": "ansible/discovery_proposal.yaml",
+      "source_blob_sha1": "43ca58964e83f4e912c4b410afa197491c46899d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/discovery_proposal.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-028",
+      "source": "ansible/dns_preflight.yaml",
+      "source_blob_sha1": "cb10797aaf85987bfec8f7f7b6b18cc61a427dce",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/dns_preflight.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-029",
+      "source": "ansible/expansion_evidence.yaml",
+      "source_blob_sha1": "ead26a9f346fd074628aa85bc87dc05410fb2229",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/expansion_evidence.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-030",
+      "source": "ansible/extra_api_dns.yaml",
+      "source_blob_sha1": "ea29602bb0ee0a3e07a843999d0033888b0e937d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/extra_api_dns.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-031",
+      "source": "ansible/flux.yaml",
+      "source_blob_sha1": "e0c9972e8b220f85ba153707719ba23cd3b61a4c",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/flux.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-032",
+      "source": "ansible/fqdn_seed.yaml",
+      "source_blob_sha1": "cf1bde027fd88f9e9ad4d42358b327af35bee7ab",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/fqdn_seed.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-033",
+      "source": "ansible/guest.yaml",
+      "source_blob_sha1": "8c15f27411fc3e92769517332d9d717cc21b7ec9",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/guest.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-034",
+      "source": "ansible/guest_inventory.yaml",
+      "source_blob_sha1": "c94f0a608830b52effe33f7f5ffd43c8bf1ace02",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/guest_inventory.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-035",
+      "source": "ansible/guest_observations.yaml",
+      "source_blob_sha1": "766d6935edfb6c6bb67a8de74175eec3fe654b00",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/guest_observations.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-036",
+      "source": "ansible/guests.yaml",
+      "source_blob_sha1": "276840bb8794300397da7c3b72ffe02bac8adfe2",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/guests.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-037",
+      "source": "ansible/historical_locks.yaml",
+      "source_blob_sha1": "a336df5c407f4702e7003dfab4f00bda0c69ad69",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/historical_locks.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-038",
+      "source": "ansible/host_package_check.yaml",
+      "source_blob_sha1": "897b6b1a43b76157739c3e7710db451e7a7e8315",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/host_package_check.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-039",
+      "source": "ansible/https.yaml",
+      "source_blob_sha1": "08b83bbd013f1e48a06432f9da0c70b2f1831ed8",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/https.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-040",
+      "source": "ansible/https_endpoint.yaml",
+      "source_blob_sha1": "7683d094ab7084b355c590c324161f7882fe7a12",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/https_endpoint.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-041",
+      "source": "ansible/keys.yaml",
+      "source_blob_sha1": "0fd62a6cc88f1a4102c4bbd1bdcfe5e967172bea",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/keys.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-042",
+      "source": "ansible/lan_checkpoint.yaml",
+      "source_blob_sha1": "bb43de94d96e1a387c667a2c26fbbfae6bb4cc12",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/lan_checkpoint.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-043",
+      "source": "ansible/launch_workspace.yaml",
+      "source_blob_sha1": "2c028f3662a3e4e9fdd3625c143e67e653b08281",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/launch_workspace.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-044",
+      "source": "ansible/node_dns.yaml",
+      "source_blob_sha1": "6a85db80bb9e74ec84a11cfc7673ac6bc2317d7e",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/node_dns.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-045",
+      "source": "ansible/observe_dns_record.yaml",
+      "source_blob_sha1": "80b9623cf00fde8774358fbcd557e702aedc963d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/observe_dns_record.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-046",
+      "source": "ansible/operator_access.yaml",
+      "source_blob_sha1": "439340ff2f8eb20bf2b6f97d8d9b4436e029c5cd",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/operator_access.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-047",
+      "source": "ansible/package_archive.yaml",
+      "source_blob_sha1": "fcc1baae7aa02cfdefef4c2f5db896101ec0f8fa",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/package_archive.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-048",
+      "source": "ansible/physical_bootstrap.yaml",
+      "source_blob_sha1": "7c4923b30f28c153c193c44c2c98d3df6193d76d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/physical_bootstrap.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-049",
+      "source": "ansible/policy/zero_touch.yaml",
+      "source_blob_sha1": "c0dc65e7678fa2e81eb8b0ad33813f95023efe0a",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/policy/zero_touch.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-050",
+      "source": "ansible/publish_checkpoint.yaml",
+      "source_blob_sha1": "c8d3607f39ecc8eb60f7939b46815abd3f48d225",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/publish_checkpoint.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-051",
+      "source": "ansible/publish_document.yaml",
+      "source_blob_sha1": "4d536af9c3cbe8d596b6df12ddc740d8e3a61278",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/publish_document.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-052",
+      "source": "ansible/publish_grant.yaml",
+      "source_blob_sha1": "e0e150e46596377d0eefbddebe7b49db6d87c3e9",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/publish_grant.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-053",
+      "source": "ansible/publish_review.yaml",
+      "source_blob_sha1": "7369ce30e726ea0f53e1ac3aea5cc699745312e6",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/publish_review.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-054",
+      "source": "ansible/r4_dns_preflight.yaml",
+      "source_blob_sha1": "2d84072d2e96acf970f011a8f9325b2f5bc97573",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/r4_dns_preflight.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-055",
+      "source": "ansible/refused_checkpoint.yaml",
+      "source_blob_sha1": "8b95300a462f53649ee093d9fe3aaef6ab4917f1",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/refused_checkpoint.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-056",
+      "source": "ansible/retire_worker.yaml",
+      "source_blob_sha1": "8c687e4453d3fefec961f7f3dcbfc4f8aa4ec512",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/retire_worker.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-057",
+      "source": "ansible/role_target.yaml",
+      "source_blob_sha1": "ac4c186836c20e08fe760dc3de7d71b16706a92d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/role_target.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-058",
+      "source": "ansible/roles/apt_bootstrap/tasks/main.yml",
+      "source_blob_sha1": "13bb3692fb245af7a52a9398b6649779833fafce",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/apt_bootstrap/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-059",
+      "source": "ansible/roles/apt_bootstrap/tasks/probe.yml",
+      "source_blob_sha1": "12fcc9e97c02676bee19ccaa572e9d4bc20b72dd",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/apt_bootstrap/tasks/probe.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-060",
+      "source": "ansible/roles/apt_bootstrap/tasks/repair.yml",
+      "source_blob_sha1": "e7d81532c34f118b2c0960b75ae3b22abdcaf26e",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/apt_bootstrap/tasks/repair.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-061",
+      "source": "ansible/roles/bridge_apply/tasks/main.yml",
+      "source_blob_sha1": "85a7d13c4d34dc13cbcb39359e57472fe3c3ebc5",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/bridge_apply/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-062",
+      "source": "ansible/roles/bridge_commit/tasks/main.yml",
+      "source_blob_sha1": "21dd34f43c03993968487303389d675b3518ab73",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/bridge_commit/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-063",
+      "source": "ansible/roles/bridge_native/tasks/apply.yml",
+      "source_blob_sha1": "4714f28919abba5ac1b12d3a31dcb2c39e283ff2",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/bridge_native/tasks/apply.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-064",
+      "source": "ansible/roles/bridge_native/tasks/boot.yml",
+      "source_blob_sha1": "d842f16b047bc24982b28e971ad46bfe0bdffed7",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/bridge_native/tasks/boot.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-065",
+      "source": "ansible/roles/bridge_native/tasks/commit.yml",
+      "source_blob_sha1": "59ef1af5ca04ab5d84bcab6d43a97918e6715df0",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/bridge_native/tasks/commit.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-066",
+      "source": "ansible/roles/bridge_native/tasks/configure.yml",
+      "source_blob_sha1": "613608a7dfe099d4741e1aed076c63d5e0242ec4",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/bridge_native/tasks/configure.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-067",
+      "source": "ansible/roles/bridge_native/tasks/deadline.yml",
+      "source_blob_sha1": "52d6f6e80e8ad7f76080dfad1b6e2a30f12911d8",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/bridge_native/tasks/deadline.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-068",
+      "source": "ansible/roles/bridge_native/tasks/emergency.yml",
+      "source_blob_sha1": "d8ef3ed33927f5b164e7e803a262e3669c8c52ca",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/bridge_native/tasks/emergency.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-069",
+      "source": "ansible/roles/bridge_native/tasks/guard.yml",
+      "source_blob_sha1": "725fa8823b61453567f3b34d3a9a27a2bd87d96c",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/bridge_native/tasks/guard.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-070",
+      "source": "ansible/roles/bridge_native/tasks/ifupdown_release.yml",
+      "source_blob_sha1": "8cf492531cea9fd60ac1fc35077c1f67e7ddcd56",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/bridge_native/tasks/ifupdown_release.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-071",
+      "source": "ansible/roles/bridge_native/tasks/ifupdown_restore.yml",
+      "source_blob_sha1": "586f6f77519d1530e4d38fb584c0f92d89a552c2",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/bridge_native/tasks/ifupdown_restore.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-072",
+      "source": "ansible/roles/bridge_native/tasks/main.yml",
+      "source_blob_sha1": "1e280288a55bd333fb7539fa969d531068474ede",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/bridge_native/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-073",
+      "source": "ansible/roles/bridge_native/tasks/preflight.yml",
+      "source_blob_sha1": "ad5403ec2040e589d55d71f171f0dc829bdcc25f",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/bridge_native/tasks/preflight.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-074",
+      "source": "ansible/roles/bridge_native/tasks/publish.yml",
+      "source_blob_sha1": "57bef2b12346abb6ddcd4e147c24bd3bcda64282",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/bridge_native/tasks/publish.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-075",
+      "source": "ansible/roles/bridge_native/tasks/quiescence.yml",
+      "source_blob_sha1": "5edd91103922af9479b594f5961c3415859b7abe",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/bridge_native/tasks/quiescence.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-076",
+      "source": "ansible/roles/bridge_native/tasks/recover.yml",
+      "source_blob_sha1": "bf76af63f1832e41d79a3c30b4c10340c899fe62",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/bridge_native/tasks/recover.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-077",
+      "source": "ansible/roles/bridge_native/tasks/remove_configuration.yml",
+      "source_blob_sha1": "5fc081765cf7af4993689e49d05a22815e41d470",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/bridge_native/tasks/remove_configuration.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-078",
+      "source": "ansible/roles/bridge_native/tasks/rollback.yml",
+      "source_blob_sha1": "7a640faa4458303c5737768d0c22f81c6967501a",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/bridge_native/tasks/rollback.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-079",
+      "source": "ansible/roles/bridge_observe/tasks/main.yml",
+      "source_blob_sha1": "6bc6018f9369d83e474aff78981d0c317555b95a",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/bridge_observe/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-080",
+      "source": "ansible/roles/cluster_observe/tasks/main.yml",
+      "source_blob_sha1": "97fbfd148cd9d6614902721f38d2b08929a4c208",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/cluster_observe/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-081",
+      "source": "ansible/roles/cluster_observe/tasks/witness.yml",
+      "source_blob_sha1": "52cf334a7aa9c18225d470a3fc3b78303c8cdb86",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/cluster_observe/tasks/witness.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-082",
+      "source": "ansible/roles/control_plane/tasks/main.yml",
+      "source_blob_sha1": "30a9f344cef40829736825f69c2dcf5f1bdf0bc6",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/control_plane/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-083",
+      "source": "ansible/roles/debian_resolver/tasks/configure.yml",
+      "source_blob_sha1": "ded8adbea1fd8d3063a587a501ec2fa611a40501",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/debian_resolver/tasks/configure.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-084",
+      "source": "ansible/roles/debian_resolver/tasks/main.yml",
+      "source_blob_sha1": "23d956ccc449b8703b33c9e29059c4e66e75190a",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/debian_resolver/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-085",
+      "source": "ansible/roles/debian_resolver/tasks/observe.yml",
+      "source_blob_sha1": "5810943174f1ffa80f0281d8125fdfcbe9318e59",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/debian_resolver/tasks/observe.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-086",
+      "source": "ansible/roles/dhcp_observe/tasks/capture.yml",
+      "source_blob_sha1": "f058924f1f4e60cbe627125f97a43f1dab3b59fb",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/dhcp_observe/tasks/capture.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-087",
+      "source": "ansible/roles/dhcp_observe/tasks/collect.yml",
+      "source_blob_sha1": "9ac2737eeb25452671c5728a7f5c23798021b8d4",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/dhcp_observe/tasks/collect.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-088",
+      "source": "ansible/roles/dhcp_observe/tasks/main.yml",
+      "source_blob_sha1": "9da517aa2a391970ac592fb037d21d55240b0879",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/dhcp_observe/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-089",
+      "source": "ansible/roles/flux_apply/tasks/main.yml",
+      "source_blob_sha1": "ae84689eaaa72e4df774ed4081b872ebb0adaecd",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/flux_apply/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-090",
+      "source": "ansible/roles/gateway_forwarding/tasks/main.yml",
+      "source_blob_sha1": "7b59faf10d873eaa51f510c21845ddf8cefd781a",
+      "disposition": "retired-transition-source",
+      "public_targets": [
+        "platform/ansible/roles/gateway_forwarding/tasks/main.yml"
+      ],
+      "note": "Transition/regression source with retired effect entrypoints refused; not a supported gateway path."
+    },
+    {
+      "source_id": "yaml-091",
+      "source": "ansible/roles/gateway_observe/tasks/main.yml",
+      "source_blob_sha1": "f1b674c11310707d076d6c80c6e58e8af0683cd7",
+      "disposition": "retired-transition-source",
+      "public_targets": [
+        "platform/ansible/roles/gateway_observe/tasks/main.yml"
+      ],
+      "note": "Transition/regression source with retired effect entrypoints refused; not a supported gateway path."
+    },
+    {
+      "source_id": "yaml-092",
+      "source": "ansible/roles/guest_enrollment/tasks/key.yml",
+      "source_blob_sha1": "13b3ab390364d129ec45d1dc7d2c132ad54d5d8d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/guest_enrollment/tasks/key.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-093",
+      "source": "ansible/roles/guest_enrollment/tasks/main.yml",
+      "source_blob_sha1": "59484d32a15f3d9a1af70acf1c996566b1137b94",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/guest_enrollment/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-094",
+      "source": "ansible/roles/guest_enrollment/tasks/operator.yml",
+      "source_blob_sha1": "8bc171f468613f5f5eff0321f3aed114c903a397",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/guest_enrollment/tasks/operator.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-095",
+      "source": "ansible/roles/guest_identity/tasks/main.yml",
+      "source_blob_sha1": "4d396e771947d95ceb4c453326075b1c37c800a1",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/guest_identity/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-096",
+      "source": "ansible/roles/guest_observe/tasks/main.yml",
+      "source_blob_sha1": "64e2fb3a8e77531e90f430c1a9c69ee98ff99ab1",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/guest_observe/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-097",
+      "source": "ansible/roles/guest_package_inventory/tasks/main.yml",
+      "source_blob_sha1": "3ba9fbc9c6444bfef5ba762c6d5b672efe84312d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/guest_package_inventory/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-098",
+      "source": "ansible/roles/guest_reboot/tasks/main.yml",
+      "source_blob_sha1": "5bd20bf42dbf74dd22b6e130858090674eac9301",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/guest_reboot/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-099",
+      "source": "ansible/roles/guest_runtime/tasks/images.yml",
+      "source_blob_sha1": "5f3db0bfb3ac1a71fd7bc000868effe63b847bee",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/guest_runtime/tasks/images.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-100",
+      "source": "ansible/roles/guest_runtime/tasks/main.yml",
+      "source_blob_sha1": "c180a707cb85c18b79c09b3e9e9784255003ef00",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/guest_runtime/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-101",
+      "source": "ansible/roles/guest_runtime/tasks/ubuntu_hardening.yml",
+      "source_blob_sha1": "054e5ae2af77e673578fd05f98e50fe8e053e773",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/guest_runtime/tasks/ubuntu_hardening.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-102",
+      "source": "ansible/roles/host_audit/tasks/main.yml",
+      "source_blob_sha1": "aebd5a92bd0ee6b994847bd611881deb1396ab63",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/host_audit/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-103",
+      "source": "ansible/roles/host_packages/tasks/emergency.yml",
+      "source_blob_sha1": "4411bc68006cfdb6b8fcfc9dcdce62c4b49ce9ba",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/host_packages/tasks/emergency.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-104",
+      "source": "ansible/roles/host_packages/tasks/main.yml",
+      "source_blob_sha1": "e89ed3209288c00ea8b09237b0a00b856042afe6",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/host_packages/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-105",
+      "source": "ansible/roles/host_packages/tasks/packages.yml",
+      "source_blob_sha1": "d2e364033e42b868bd56b6f471e763422276c777",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/host_packages/tasks/packages.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-106",
+      "source": "ansible/roles/kubernetes_probe/tasks/main.yml",
+      "source_blob_sha1": "c762bb627276c3676688f9f54fdc404eb7b1f1ef",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/kubernetes_probe/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-107",
+      "source": "ansible/roles/kvm_guest/tasks/define.yml",
+      "source_blob_sha1": "e3f30ba20e3ecaa7fe676d953494582bee7eb255",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/kvm_guest/tasks/define.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-108",
+      "source": "ansible/roles/kvm_guest/tasks/main.yml",
+      "source_blob_sha1": "6a126c6f9fc8bf0e2e5a5e4c95bbde2835176355",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/kvm_guest/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-109",
+      "source": "ansible/roles/kvm_guest/tasks/resize.yml",
+      "source_blob_sha1": "13011f74855051fafe21048f389891ec41f0c9d4",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/kvm_guest/tasks/resize.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-110",
+      "source": "ansible/roles/kvm_guest/templates/network-config.j2",
+      "source_blob_sha1": "772c82c6301ad689fe8877852eac94b8d9c90be8",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/kvm_guest/templates/network-config.j2"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-111",
+      "source": "ansible/roles/kvm_guest/templates/user-data.j2",
+      "source_blob_sha1": "9a9429d4f599a9a7acd77f1da2130c83c3bba78a",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/kvm_guest/templates/user-data.j2"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-112",
+      "source": "ansible/roles/kvm_memory_step/tasks/main.yml",
+      "source_blob_sha1": "bec2f1cf87a4f2e279eec0d7a094843c0e899908",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/kvm_memory_step/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-113",
+      "source": "ansible/roles/kvm_pool/tasks/main.yml",
+      "source_blob_sha1": "1b35750fe4ddd787318ab3dd27eaed6e8f5f787c",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/kvm_pool/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-114",
+      "source": "ansible/roles/kvm_worker_retire/tasks/main.yml",
+      "source_blob_sha1": "bed017a63316c29c8f6e10c51cdcfb798191a33b",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/kvm_worker_retire/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-115",
+      "source": "ansible/roles/libvirt_inventory/tasks/main.yml",
+      "source_blob_sha1": "a1a6afa8f8181201f95728317948d005885db345",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/libvirt_inventory/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-116",
+      "source": "ansible/roles/libvirt_inventory/tasks/scope.yml",
+      "source_blob_sha1": "0e8390b460829e494034965612f39ca852bcfbd9",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/libvirt_inventory/tasks/scope.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-117",
+      "source": "ansible/roles/libvirt_observe/tasks/main.yml",
+      "source_blob_sha1": "5d48a6e12cab0047e7e2bcc908f92ee6dd4bbc68",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/libvirt_observe/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-118",
+      "source": "ansible/roles/libvirt_services/tasks/archive_units.yml",
+      "source_blob_sha1": "7d2953213ee1729a9cef15ff14c93f8cd981637e",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/libvirt_services/tasks/archive_units.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-119",
+      "source": "ansible/roles/libvirt_services/tasks/autostart_prepare.yml",
+      "source_blob_sha1": "74dada34a1eaaa31014d077fe20ee8d005434c13",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/libvirt_services/tasks/autostart_prepare.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-120",
+      "source": "ansible/roles/libvirt_services/tasks/autostart_restore.yml",
+      "source_blob_sha1": "638705cc8739cd768394351fd57c3439b1a3b855",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/libvirt_services/tasks/autostart_restore.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-121",
+      "source": "ansible/roles/libvirt_services/tasks/kvm.yml",
+      "source_blob_sha1": "9ce6b48fd378cd15ee3f7ceea349e76b3b7aa623",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/libvirt_services/tasks/kvm.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-122",
+      "source": "ansible/roles/libvirt_services/tasks/main.yml",
+      "source_blob_sha1": "e44f6015bb7923bf05e06ceb61fc897903bd4986",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/libvirt_services/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-123",
+      "source": "ansible/roles/libvirt_services/tasks/migration.yml",
+      "source_blob_sha1": "6ac8c65a7678013299ef8e3359d18048aa2fb238",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/libvirt_services/tasks/migration.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-124",
+      "source": "ansible/roles/libvirt_services/tasks/preservation.yml",
+      "source_blob_sha1": "64d1639d842a18aa4d185674c036be8102eb635a",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/libvirt_services/tasks/preservation.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-125",
+      "source": "ansible/roles/libvirt_services/tasks/reboot.yml",
+      "source_blob_sha1": "658d99f88cb8b2e5b12ca1e12568de58ff4996fc",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/libvirt_services/tasks/reboot.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-126",
+      "source": "ansible/roles/libvirt_services/tasks/rollback.yml",
+      "source_blob_sha1": "1b7408bb016af0a8f983268b793c3d4ab7c8faa7",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/libvirt_services/tasks/rollback.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-127",
+      "source": "ansible/roles/libvirt_services/tasks/source_build.yml",
+      "source_blob_sha1": "d454a95ceff6cad8a104bc0c2eec36685842ea1f",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/libvirt_services/tasks/source_build.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-128",
+      "source": "ansible/roles/libvirt_services/tasks/source_install.yml",
+      "source_blob_sha1": "6114590a2bbd77e86c1bc98fe05cdf9d1e08ffb8",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/libvirt_services/tasks/source_install.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-129",
+      "source": "ansible/roles/libvirt_services/tasks/source_verify.yml",
+      "source_blob_sha1": "1a6fa48b0c79d6ebf1b096dcf048c55b0370f68b",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/libvirt_services/tasks/source_verify.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-130",
+      "source": "ansible/roles/libvirt_services/tasks/verify_kvm_device.yml",
+      "source_blob_sha1": "657fb8dc50715d235810ba02376a4c19d18d5e8d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/libvirt_services/tasks/verify_kvm_device.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-131",
+      "source": "ansible/roles/libvirt_services/tasks/verify_packages.yml",
+      "source_blob_sha1": "55636a17246fa396caad21d3b5d66e1b44ac55e5",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/libvirt_services/tasks/verify_packages.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-132",
+      "source": "ansible/roles/local_probe/tasks/main.yml",
+      "source_blob_sha1": "cf40dbe9519823939390144f1f855cfa20087ed4",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/local_probe/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-133",
+      "source": "ansible/roles/operational_signing/tasks/main.yml",
+      "source_blob_sha1": "5d591aac973ba210d70aa81c7f61f3539e4e73bc",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/operational_signing/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-134",
+      "source": "ansible/roles/package_plan/tasks/main.yml",
+      "source_blob_sha1": "e49ce9b9055e8b0c7ce68a1cf71d430d9bc8ec52",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/package_plan/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-135",
+      "source": "ansible/roles/pool_observe/tasks/main.yml",
+      "source_blob_sha1": "072ae2e16fde6a174634e3638166b29b5190e98f",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/pool_observe/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-136",
+      "source": "ansible/roles/r4_api_dns/tasks/main.yml",
+      "source_blob_sha1": "47e1027a14b6bf20ed82adc139b268888a5a89a2",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/r4_api_dns/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-137",
+      "source": "ansible/roles/r4_api_dns/tasks/sdk_admit.yml",
+      "source_blob_sha1": "59ad01f52bc6be0ad8984503ce40a2820005c03e",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/r4_api_dns/tasks/sdk_admit.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-138",
+      "source": "ansible/roles/r4_api_dns/tasks/sdk_commit.yml",
+      "source_blob_sha1": "32d5f7280eabb38516d57a3f44c2869034cad20d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/r4_api_dns/tasks/sdk_commit.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-139",
+      "source": "ansible/roles/r4_api_dns/tasks/sdk_effect.yml",
+      "source_blob_sha1": "3bf1a506784288a48ab6b4d32755da475cee5b51",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/r4_api_dns/tasks/sdk_effect.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-140",
+      "source": "ansible/roles/r4_dns_observe/tasks/main.yml",
+      "source_blob_sha1": "6e8afa2eac08fb54dc7c86e07c19e6f172f3df60",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/r4_dns_observe/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-141",
+      "source": "ansible/roles/site_apply/tasks/main.yml",
+      "source_blob_sha1": "f0bcedf1133c93c7caf62fb980d0ab317dc03b78",
+      "disposition": "retired-transition-source",
+      "public_targets": [
+        "platform/ansible/roles/site_apply/tasks/main.yml"
+      ],
+      "note": "Transition/regression source with retired effect entrypoints refused; not a supported gateway path."
+    },
+    {
+      "source_id": "yaml-142",
+      "source": "ansible/roles/site_images/tasks/main.yml",
+      "source_blob_sha1": "fdae66fccf75f6f85a2b4fabc32182b52adb6cda",
+      "disposition": "retired-transition-source",
+      "public_targets": [
+        "platform/ansible/roles/site_images/tasks/main.yml"
+      ],
+      "note": "Transition/regression source with retired effect entrypoints refused; not a supported gateway path."
+    },
+    {
+      "source_id": "yaml-143",
+      "source": "ansible/roles/site_observe/tasks/main.yml",
+      "source_blob_sha1": "1d3228d74e07963b564320a2ad4fdf34a28fcbf9",
+      "disposition": "retired-transition-source",
+      "public_targets": [
+        "platform/ansible/roles/site_observe/tasks/main.yml"
+      ],
+      "note": "Transition/regression source with retired effect entrypoints refused; not a supported gateway path."
+    },
+    {
+      "source_id": "yaml-144",
+      "source": "ansible/roles/storage_replica/tasks/main.yml",
+      "source_blob_sha1": "a152dad59eeaf6759c8941443e8b87f2246635b2",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/storage_replica/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-145",
+      "source": "ansible/roles/target_runtime/tasks/main.yml",
+      "source_blob_sha1": "ec8b115efbaf2827a81ee29451c176f7ad43507e",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/target_runtime/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-146",
+      "source": "ansible/roles/tls_restore/tasks/main.yml",
+      "source_blob_sha1": "728c3592cea10220f9d575c3390e64a2014b7e25",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/tls_restore/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-147",
+      "source": "ansible/roles/vip_probe/tasks/main.yml",
+      "source_blob_sha1": "39d2fc7714af3438f28a74ad4581f8a436da4a7d",
+      "disposition": "retired-transition-source",
+      "public_targets": [
+        "platform/ansible/roles/vip_probe/tasks/main.yml"
+      ],
+      "note": "Transition/regression source with retired effect entrypoints refused; not a supported gateway path."
+    },
+    {
+      "source_id": "yaml-148",
+      "source": "ansible/roles/vrrp_eligibility/tasks/main.yml",
+      "source_blob_sha1": "1f08432e4dabd5b3561cfc3ae5b22f28f6339729",
+      "disposition": "retired-transition-source",
+      "public_targets": [
+        "platform/ansible/roles/vrrp_eligibility/tasks/main.yml"
+      ],
+      "note": "Transition/regression source with retired effect entrypoints refused; not a supported gateway path."
+    },
+    {
+      "source_id": "yaml-149",
+      "source": "ansible/roles/workers/tasks/main.yml",
+      "source_blob_sha1": "16ef677c4e9d838fe960330b9710ed186acd871b",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/workers/tasks/main.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-150",
+      "source": "ansible/roles/workers/tasks/token_create.yml",
+      "source_blob_sha1": "f9b09b34d5040cb8d7e1cb915efa1875dfa00123",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/workers/tasks/token_create.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-151",
+      "source": "ansible/roles/workers/tasks/token_revoke.yml",
+      "source_blob_sha1": "fcb1f77c25288c646c64dc0ff30409931bbbd349",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/roles/workers/tasks/token_revoke.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-152",
+      "source": "ansible/routes.yaml",
+      "source_blob_sha1": "35c378072449e875917cc3a2bbb9dded12eb3589",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/routes.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-153",
+      "source": "ansible/runtime.yaml",
+      "source_blob_sha1": "4046ccf471656e3c3186d94510253d909984de5a",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/runtime.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-154",
+      "source": "ansible/sign_request.yaml",
+      "source_blob_sha1": "1c0e24660230526e5b459096d3fbdd45010eb5ac",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/sign_request.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-155",
+      "source": "ansible/site.yaml",
+      "source_blob_sha1": "48d1227f62e4587cbfb8283d19cf4b0c7283b1f0",
+      "disposition": "retired-transition-source",
+      "public_targets": [
+        "platform/ansible/site.yaml"
+      ],
+      "note": "Transition/regression source with retired effect entrypoints refused; not a supported gateway path."
+    },
+    {
+      "source_id": "yaml-156",
+      "source": "ansible/site_cluster.yaml",
+      "source_blob_sha1": "de74f0df02d8105adf3b1aa223e0fcc9c00f47b2",
+      "disposition": "retired-transition-source",
+      "public_targets": [
+        "platform/ansible/site_cluster.yaml"
+      ],
+      "note": "Transition/regression source with retired effect entrypoints refused; not a supported gateway path."
+    },
+    {
+      "source_id": "yaml-157",
+      "source": "ansible/site_existing.yaml",
+      "source_blob_sha1": "c021afc64a996753c13a6adda3ff9b8fbd33c168",
+      "disposition": "retired-transition-source",
+      "public_targets": [
+        "platform/ansible/site_existing.yaml"
+      ],
+      "note": "Transition/regression source with retired effect entrypoints refused; not a supported gateway path."
+    },
+    {
+      "source_id": "yaml-158",
+      "source": "ansible/site_validate.yaml",
+      "source_blob_sha1": "9493c8af780cde8ca85e07c35c69613255a6647b",
+      "disposition": "retired-transition-source",
+      "public_targets": [
+        "platform/ansible/site_validate.yaml"
+      ],
+      "note": "Transition/regression source with retired effect entrypoints refused; not a supported gateway path."
+    },
+    {
+      "source_id": "yaml-159",
+      "source": "ansible/stages.yaml",
+      "source_blob_sha1": "428df2fa2f81ce305a8432a64ac0cf22f1b318b1",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/stages.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-160",
+      "source": "ansible/target_bind_variables.yaml",
+      "source_blob_sha1": "ee4b56ce22dad06197bee704314fc95ab0127fce",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/target_bind_variables.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-161",
+      "source": "ansible/target_execute.yaml",
+      "source_blob_sha1": "7c382ae36dbc0dd1b12c2ebe63b0c447dbef0b76",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/target_execute.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-162",
+      "source": "ansible/target_job.yml",
+      "source_blob_sha1": "454a8b69c27dc4081d096931730283ff07dd6202",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/target_job.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-163",
+      "source": "ansible/target_reboot.yaml",
+      "source_blob_sha1": "f804562b58bebacb71851a5a4e0962684acd1500",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/target_reboot.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-164",
+      "source": "ansible/target_reconnect.yaml",
+      "source_blob_sha1": "d291976148d53bcdd90bf92e559391ee3df50e06",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/target_reconnect.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-165",
+      "source": "ansible/tart_inventory.yaml",
+      "source_blob_sha1": "b981b6eb37f99f71fa0b46cb136b2b5d58ceffb1",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/tart_inventory.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-166",
+      "source": "ansible/templates/calico.yaml.j2",
+      "source_blob_sha1": "369769246a202843ab2372fde524c61ae6b9f4fd",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/templates/calico.yaml.j2"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-167",
+      "source": "ansible/templates/discovery_proposal.yaml.j2",
+      "source_blob_sha1": "90b26fb02fc3496d2a48786d7d149fced5619c6e",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/templates/discovery_proposal.yaml.j2"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-168",
+      "source": "ansible/templates/inventory_seed.yaml.j2",
+      "source_blob_sha1": "df9e0cab98c5cd0aa42829a97968637fc10d76d2",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/templates/inventory_seed.yaml.j2"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-169",
+      "source": "ansible/templates/kubeadm.yaml.j2",
+      "source_blob_sha1": "59652b3f93b3ef9c63cf8fa4f78c29afc8606bca",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/templates/kubeadm.yaml.j2"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-170",
+      "source": "ansible/templates/kubernetes-witness.yaml.j2",
+      "source_blob_sha1": "4716f429128fbd7655cd7b0f2f285064fbc379cf",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/templates/kubernetes-witness.yaml.j2"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-171",
+      "source": "ansible/templates/site/ingress.yaml.j2",
+      "source_blob_sha1": "8fdd51fdb35824e6ce528d775cab085c1f6092f1",
+      "disposition": "retired-transition-source",
+      "public_targets": [
+        "platform/ansible/templates/site/ingress.yaml.j2"
+      ],
+      "note": "Transition/regression source with retired effect entrypoints refused; not a supported gateway path."
+    },
+    {
+      "source_id": "yaml-172",
+      "source": "ansible/templates/site/media.yaml.j2",
+      "source_blob_sha1": "278d03aac634bd9a482ab747e2a8a4a5b4564f5a",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/templates/site/media.yaml.j2"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-173",
+      "source": "ansible/templates/site/vrrp.yaml.j2",
+      "source_blob_sha1": "c55dfaf701a3ab74fe83202f9dae6466eca3ac86",
+      "disposition": "retired-transition-source",
+      "public_targets": [
+        "platform/ansible/templates/site/vrrp.yaml.j2"
+      ],
+      "note": "Transition/regression source with retired effect entrypoints refused; not a supported gateway path."
+    },
+    {
+      "source_id": "yaml-174",
+      "source": "ansible/templates/verifier.yaml",
+      "source_blob_sha1": "be113eaef1abc59a1ba5d6cdc5385af9009cec8c",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/templates/verifier.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-175",
+      "source": "ansible/ubuntu_postboot.yaml",
+      "source_blob_sha1": "67a56581648f0873e23f312534deee37fa0ca4a1",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/ubuntu_postboot.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-176",
+      "source": "ansible/verify_clusters.yaml",
+      "source_blob_sha1": "9cbd13617dce185e886a866c32b5120b95d4ae36",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/verify_clusters.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-177",
+      "source": "ansible/verify_core.yaml",
+      "source_blob_sha1": "bbdc4a565e29af9c937dc2bd2a8742aa197257ff",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/verify_core.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-178",
+      "source": "ansible/vip.yaml",
+      "source_blob_sha1": "5ea31b1294d432c01a7e5efb459bc4b42e881169",
+      "disposition": "retired-transition-source",
+      "public_targets": [
+        "platform/ansible/vip.yaml"
+      ],
+      "note": "Transition/regression source with retired effect entrypoints refused; not a supported gateway path."
+    },
+    {
+      "source_id": "yaml-179",
+      "source": "ansible/vip_cluster.yaml",
+      "source_blob_sha1": "216e182252963b3dca6a4936f2dd2dc277aca75d",
+      "disposition": "retired-transition-source",
+      "public_targets": [
+        "platform/ansible/vip_cluster.yaml"
+      ],
+      "note": "Transition/regression source with retired effect entrypoints refused; not a supported gateway path."
+    },
+    {
+      "source_id": "yaml-180",
+      "source": "ansible/vip_dns.yaml",
+      "source_blob_sha1": "688c51eaf03cdfe874b6494d03bc5cc6a26ad8fe",
+      "disposition": "retired-transition-source",
+      "public_targets": [
+        "platform/ansible/vip_dns.yaml"
+      ],
+      "note": "Transition/regression source with retired effect entrypoints refused; not a supported gateway path."
+    },
+    {
+      "source_id": "yaml-181",
+      "source": "ansible/vip_drill.yaml",
+      "source_blob_sha1": "410eb808c8e4a703d85f6c341a724ede65eba5a0",
+      "disposition": "retired-transition-source",
+      "public_targets": [
+        "platform/ansible/vip_drill.yaml"
+      ],
+      "note": "Transition/regression source with retired effect entrypoints refused; not a supported gateway path."
+    },
+    {
+      "source_id": "yaml-182",
+      "source": "ansible/vip_owner.yaml",
+      "source_blob_sha1": "596db9b63930686787bb6fa189dff5a7127096fc",
+      "disposition": "retired-transition-source",
+      "public_targets": [
+        "platform/ansible/vip_owner.yaml"
+      ],
+      "note": "Transition/regression source with retired effect entrypoints refused; not a supported gateway path."
+    },
+    {
+      "source_id": "yaml-183",
+      "source": "ansible/vip_preflight.yaml",
+      "source_blob_sha1": "6d4686562332e85ee0d05f4aaa2a1b93f4fc6e04",
+      "disposition": "retired-transition-source",
+      "public_targets": [
+        "platform/ansible/vip_preflight.yaml"
+      ],
+      "note": "Transition/regression source with retired effect entrypoints refused; not a supported gateway path."
+    },
+    {
+      "source_id": "yaml-184",
+      "source": "ansible/worker_execute.yaml",
+      "source_blob_sha1": "af1939c9295939afc5b5fd50abd411e57d877bda",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/ansible/worker_execute.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-185",
+      "source": "clusters/debian-a/apps/kustomization.yaml",
+      "source_blob_sha1": "8def67a079c20710ddb5685270b2098871d30423",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/apps"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-186",
+      "source": "clusters/debian-a/apps/media-static/configmap.yaml",
+      "source_blob_sha1": "337f6db017777c86002425b26365ec7438a317c7",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media-static/configmap.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/apps/static-media",
+        "kubernetes/apps/storage",
+        "kubernetes/apps/routes"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-187",
+      "source": "clusters/debian-a/apps/media-static/deployment.yaml",
+      "source_blob_sha1": "857962dc7e14ccea4ed54647f8c09f6b4841c44a",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media-static/deployment.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/apps/static-media",
+        "kubernetes/apps/storage",
+        "kubernetes/apps/routes"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-188",
+      "source": "clusters/debian-a/apps/media-static/httproutes.yaml",
+      "source_blob_sha1": "54829009bcb05f991eb2096c380ed416b8837721",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media-static/httproutes.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/apps/static-media",
+        "kubernetes/apps/storage",
+        "kubernetes/apps/routes"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-189",
+      "source": "clusters/debian-a/apps/media-static/kustomization.yaml",
+      "source_blob_sha1": "fc657532151a9702c54a0cc517977e89131a3946",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media-static/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/apps/static-media",
+        "kubernetes/apps/storage",
+        "kubernetes/apps/routes"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-190",
+      "source": "clusters/debian-a/apps/media-static/pv.yaml",
+      "source_blob_sha1": "5bcfb8562b1692c6280b856e8f780533df74eb65",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media-static/pv.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/apps/static-media",
+        "kubernetes/apps/storage",
+        "kubernetes/apps/routes"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-191",
+      "source": "clusters/debian-a/apps/media-static/pvc.yaml",
+      "source_blob_sha1": "38f513619cd12543ea867c3889b7e34530102c2a",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media-static/pvc.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/apps/static-media",
+        "kubernetes/apps/storage",
+        "kubernetes/apps/routes"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-192",
+      "source": "clusters/debian-a/apps/media-static/service.yaml",
+      "source_blob_sha1": "bc4aca585b9f1b15257e6d0e2f0a030a87d1c239",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media-static/service.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/apps/static-media",
+        "kubernetes/apps/storage",
+        "kubernetes/apps/routes"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-193",
+      "source": "clusters/debian-a/apps/media/ingress.yaml",
+      "source_blob_sha1": "f44319505ea18119683bdb9f450a238ca2350dd8",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media/ingress.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/apps/jellyfin",
+        "kubernetes/apps/routes"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-194",
+      "source": "clusters/debian-a/apps/media/kustomization.yaml",
+      "source_blob_sha1": "972f3ed0617399234a7e62fe8aa65227cef7ab59",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/apps/jellyfin",
+        "kubernetes/apps/routes"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-195",
+      "source": "clusters/debian-a/apps/tls-certificate.yaml",
+      "source_blob_sha1": "bd738fa488dfa8902aceea79c7e2022eeed90295",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/tls-certificate.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/domains"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-196",
+      "source": "clusters/debian-a/apps/transmission/ingress.yaml",
+      "source_blob_sha1": "bc468f65f0107a61b7abd5114e7a31eabdb79623",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/transmission/ingress.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/apps/transmission",
+        "kubernetes/apps/routes"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-197",
+      "source": "clusters/debian-a/apps/transmission/kustomization.yaml",
+      "source_blob_sha1": "972f3ed0617399234a7e62fe8aa65227cef7ab59",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/transmission/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/apps/transmission",
+        "kubernetes/apps/routes"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-198",
+      "source": "clusters/debian-a/cluster-vars.yaml",
+      "source_blob_sha1": "39647f712ede9616b6c56ee03e0a2f02d2d71058",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/cluster-vars.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/examples/all"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-199",
+      "source": "clusters/debian-a/flux-system/gitrepository.yaml",
+      "source_blob_sha1": "ffd773504585d1ecc44adf7c2e4d952440a995d1",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/flux-system/gitrepository.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/flux"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-200",
+      "source": "clusters/debian-a/flux-system/kustomization.yaml",
+      "source_blob_sha1": "f82149ad3960ef9541dbfb33fbe0910c8a0e10ea",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/flux-system/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/flux"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-201",
+      "source": "clusters/debian-a/flux-system/kustomizations.yaml",
+      "source_blob_sha1": "09a8179d7004be69ada8de3c15b084caca3e671d",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/flux-system/kustomizations.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/flux"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-202",
+      "source": "clusters/debian-a/infrastructure/calico/bgp-opt-in/bgpfilter.yaml",
+      "source_blob_sha1": "73e834e7514e37786162f893a79db001fcb0d756",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/calico/bgp-opt-in/bgpfilter.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/config/calico"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-203",
+      "source": "clusters/debian-a/infrastructure/calico/bgp-opt-in/bgppeer.yaml",
+      "source_blob_sha1": "3eece5b01fab429dd0bb0c1d36b62571b3611399",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/calico/bgp-opt-in/bgppeer.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/config/calico"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-204",
+      "source": "clusters/debian-a/infrastructure/calico/bgp-opt-in/ippool.yaml",
+      "source_blob_sha1": "b777ae05eeaa7ac4051bed9af17121252c78749e",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/calico/bgp-opt-in/ippool.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/config/calico"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-205",
+      "source": "clusters/debian-a/infrastructure/calico/bgp-opt-in/kustomization.yaml",
+      "source_blob_sha1": "db994ca83932bd7621307edaa16da3361ca2b6f8",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/calico/bgp-opt-in/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/config/calico"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-206",
+      "source": "clusters/debian-a/infrastructure/calico/bgpconfiguration.yaml",
+      "source_blob_sha1": "21ab87a9ecf593f3aea4227c3dbb9ae76db98b63",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/calico/bgpconfiguration.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/config/calico"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-207",
+      "source": "clusters/debian-a/infrastructure/calico/kustomization.yaml",
+      "source_blob_sha1": "0d90e2bc36f5cf01ca6e447ba88cb0caac6af1be",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/calico/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/config/calico"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-208",
+      "source": "clusters/debian-a/infrastructure/cert-manager/cluster-issuer.yaml",
+      "source_blob_sha1": "83fe13d55ce07023c99460e1cb87c0e51fbdbe7f",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/cert-manager/cluster-issuer.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/config/tls"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-209",
+      "source": "clusters/debian-a/infrastructure/cert-manager/kustomization.yaml",
+      "source_blob_sha1": "21ef9da2392240ecb74d946c5916eb04b86bc4e9",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/cert-manager/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/config/tls"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-210",
+      "source": "clusters/debian-a/infrastructure/config/kustomization.yaml",
+      "source_blob_sha1": "f64745ee94bd86646d7617277ea3c46a54de7215",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/config/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/config"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-211",
+      "source": "clusters/debian-a/infrastructure/controllers/kustomization.yaml",
+      "source_blob_sha1": "10314b9d243bebf3ffd3c931f282069decd7f755",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/controllers/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/controllers",
+        "kubernetes/namespaces"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-212",
+      "source": "clusters/debian-a/infrastructure/controllers/namespaces.yaml",
+      "source_blob_sha1": "52c41aedd9e6d60d40c0a1db138eef45bf5bf035",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/controllers/namespaces.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/controllers",
+        "kubernetes/namespaces"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-213",
+      "source": "clusters/debian-a/infrastructure/envoy-gateway/envoyproxy.yaml",
+      "source_blob_sha1": "251c61c0379a03cb7db3e112532a05d57fc38f97",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/envoy-gateway/envoyproxy.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/gateway"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-214",
+      "source": "clusters/debian-a/infrastructure/envoy-gateway/gateway.yaml",
+      "source_blob_sha1": "3174d52288acf7daf5040c548491d05d89746f8d",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/envoy-gateway/gateway.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/gateway"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-215",
+      "source": "clusters/debian-a/infrastructure/envoy-gateway/gatewayclass.yaml",
+      "source_blob_sha1": "aa52b24a46b27b3bcda33f734269ea0d2df54d0f",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/envoy-gateway/gatewayclass.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/gateway"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-216",
+      "source": "clusters/debian-a/infrastructure/envoy-gateway/kustomization.yaml",
+      "source_blob_sha1": "bcb39edebf85ee02dd437f37d6cc1febc82b32aa",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/envoy-gateway/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/gateway"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-217",
+      "source": "clusters/debian-a/infrastructure/envoy-gateway/referencegrant.yaml",
+      "source_blob_sha1": "bfd8fa5392e08ad06e6905b05a88338693c6997d",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/envoy-gateway/referencegrant.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/gateway"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-218",
+      "source": "clusters/debian-a/infrastructure/ingress/kustomization.yaml",
+      "source_blob_sha1": "ca048780e455b2545e851bd7af809e0d0b4bb6f0",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/ingress/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/gateway"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-219",
+      "source": "clusters/debian-a/infrastructure/ingress/nginx-ingress-hostnet.yaml",
+      "source_blob_sha1": "83de0c9d7f1504df9267d43e6c23e73c520d8b4f",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/ingress/nginx-ingress-hostnet.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/gateway"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-220",
+      "source": "clusters/debian-a/infrastructure/kustomization.yaml",
+      "source_blob_sha1": "d22b1c5461f4c326d651e3f113d30e62266dd96c",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/examples/all"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-221",
+      "source": "clusters/debian-a/routed-opt-in/apps/kustomization.yaml",
+      "source_blob_sha1": "9165fcbc47f77f9f859900c51c240ea81982cbc5",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/routed-opt-in/apps/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/apps"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-222",
+      "source": "clusters/debian-a/routed-opt-in/config/kustomization.yaml",
+      "source_blob_sha1": "ccefa6a9da66148f44861346f8b37eb765daef05",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/routed-opt-in/config/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/config"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-223",
+      "source": "clusters/debian-a/routed-opt-in/controllers/kustomization.yaml",
+      "source_blob_sha1": "615b7aaf8f763b83280a3f6a544e28665a03f47b",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/routed-opt-in/controllers/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/controllers",
+        "kubernetes/namespaces"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-224",
+      "source": "clusters/debian-a/routed-opt-in/flux-system/kustomization.yaml",
+      "source_blob_sha1": "757fca6b5a9ebaa4435df0e28af54443c22d3b72",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/routed-opt-in/flux-system/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/flux"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-225",
+      "source": "clusters/debian-a/routed-opt-in/ingress/kustomization.yaml",
+      "source_blob_sha1": "6feae6c2bd10710cce1039280f2f26ac392df18e",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/debian-a/routed-opt-in/ingress/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/gateway"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-226",
+      "source": "clusters/r4/k3s-config.yaml",
+      "source_blob_sha1": "bc00f841a99ed6a3f51318b382a6a1a2a3406bec",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/clusters/r4/k3s-config.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/bootstrap/k3s-config.example.yaml"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-227",
+      "source": "configs/kvm/user-data.template",
+      "source_blob_sha1": "6e6bf755ee2a6a25f1c62553302bc17fc10a0c02",
+      "disposition": "retired-replaced",
+      "public_targets": [
+        "platform/ansible/roles/kvm_guest/templates/user-data.j2"
+      ],
+      "note": "Old standalone development-VM bootstrap is replaced by the admitted Ansible guest template."
+    },
+    {
+      "source_id": "yaml-228",
+      "source": "deploy.yml",
+      "source_blob_sha1": "f880f4c3f21025aa7b3d9ac7697e0f63a17d3ed3",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/deploy.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-229",
+      "source": "domains/example.test/certificate.yaml",
+      "source_blob_sha1": "6ba5923eace8c32b0f88b97cd258d96819418fb0",
+      "source_path_redacted": true,
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/domains/example.test/certificate.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/domains"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-230",
+      "source": "domains/example.test/kustomization.yaml",
+      "source_blob_sha1": "1615af2538ed3a813927d602975aadc22840cae4",
+      "source_path_redacted": true,
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/domains/example.test/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/domains"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-231",
+      "source": "domains/kustomization.yaml",
+      "source_blob_sha1": "ab87bbcd680b72fe38244e58ac0d3574134b5fa4",
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/domains/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/domains"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-232",
+      "source": "domains/third.example.test/certificate.yaml",
+      "source_blob_sha1": "a1f3232265fa0aac650ca30eff7b47e754b53aab",
+      "source_path_redacted": true,
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/domains/third.example.test/certificate.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/domains"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-233",
+      "source": "domains/third.example.test/kustomization.yaml",
+      "source_blob_sha1": "1615af2538ed3a813927d602975aadc22840cae4",
+      "source_path_redacted": true,
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/domains/third.example.test/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/domains"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-234",
+      "source": "domains/second.example.test/certificate.yaml",
+      "source_blob_sha1": "d493c9d7da194c1835c1107b2cdc059c3895115c",
+      "source_path_redacted": true,
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/domains/second.example.test/certificate.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/domains"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-235",
+      "source": "domains/second.example.test/kustomization.yaml",
+      "source_blob_sha1": "1615af2538ed3a813927d602975aadc22840cae4",
+      "source_path_redacted": true,
+      "regression_targets": [
+        "platform/tests/fixtures/legacy-site/domains/second.example.test/kustomization.yaml"
+      ],
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/domains"
+      ],
+      "note": "Current configuration uses documentation inputs; sanitized historical source is retained only for regression data."
+    },
+    {
+      "source_id": "yaml-236",
+      "source": "k8s-cluster-prep/templates/meta-data.template",
+      "source_blob_sha1": "e58980a29d21d293781e8cb451bb67b469a12358",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/k8s-cluster-prep/templates/meta-data.template"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-237",
+      "source": "k8s-cluster-prep/templates/network-config.template",
+      "source_blob_sha1": "0e3bcee70ae29c9b7c484acfc1d246657c7b64f9",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/k8s-cluster-prep/templates/network-config.template"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-238",
+      "source": "k8s-cluster-prep/templates/user-data.template",
+      "source_blob_sha1": "cb4659419a8d58b07f448a688c94873b0f06699e",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/k8s-cluster-prep/templates/user-data.template"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-239",
+      "source": "k8s-yaml-manifest-init/.yamllint.yaml",
+      "source_blob_sha1": "55e346cbf50632369248a787b2bbf6f1c261705d",
+      "disposition": "consolidated-public-ci",
+      "public_targets": [
+        "tests/validate_iac.py"
+      ],
+      "note": "The complete release parser validates YAML and rejects duplicate literal keys."
+    },
+    {
+      "source_id": "yaml-240",
+      "source": "k8s-yaml-manifest-init/dns/records.yaml",
+      "source_blob_sha1": "bd9d4a22984c67c0fc93a9199a4b79d1587ef2e4",
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/dns/coredns-example.yaml",
+        "platform/ansible/vip_dns.yaml"
+      ],
+      "note": "Named media/application DNS intent is represented by example DNS configuration and the reusable DNS tasks."
+    },
+    {
+      "source_id": "yaml-241",
+      "source": "k8s-yaml-manifest-init/manifests/00-kubeadm-join.yaml.example",
+      "source_blob_sha1": "ba56149796b5d175af9dca8c1e13ec694b98b303",
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "platform/ansible/templates/kubeadm.yaml.j2"
+      ],
+      "note": "The actual Ansible kubeadm template is checked; join identity and tokens are generated consumer inputs."
+    },
+    {
+      "source_id": "yaml-242",
+      "source": "k8s-yaml-manifest-init/manifests/secrets/cloudflare-secret.example.yaml",
+      "source_blob_sha1": "23d57546687d052d1fc1ea3fa1b6c82113d9843f",
+      "disposition": "private-input-boundary",
+      "public_targets": [
+        "kubernetes/config/tls/acme-dns01/issuer.yaml"
+      ],
+      "note": "Only the external Cloudflare Secret reference is published; credentials are never fixture source."
+    },
+    {
+      "source_id": "yaml-243",
+      "source": "k8s-yaml-manifest-init/manifests/templates/01-calico-internal-bgp.yaml.in",
+      "source_blob_sha1": "91796d967370538e1b6d1224f53bb782e7fe30fc",
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/config/calico"
+      ],
+      "note": "Native Calico BGP resources use documentation prefixes and private-use ASNs."
+    },
+    {
+      "source_id": "yaml-244",
+      "source": "k8s-yaml-manifest-init/manifests/templates/02-nginx-ingress-hostnet.yaml.in",
+      "source_blob_sha1": "187f30e572407930bcd7737c191c75a8d6af87ad",
+      "disposition": "retired-replaced",
+      "public_targets": [
+        "kubernetes/gateway"
+      ],
+      "note": "F5 NGINX Ingress is retired; the supported gateway is Envoy Gateway."
+    },
+    {
+      "source_id": "yaml-245",
+      "source": "k8s-yaml-manifest-init/manifests/templates/03-cert-manager-selfsigned.yaml.in",
+      "source_blob_sha1": "009ed38642e7fd92f4dc918b405a1eb78cb64ea9",
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/config/tls/self-signed"
+      ],
+      "note": "Disposable fixture CA issuers have explicit lifecycle and certificate ownership."
+    },
+    {
+      "source_id": "yaml-246",
+      "source": "k8s-yaml-manifest-init/manifests/templates/04-coredns-split.yaml.in",
+      "source_blob_sha1": "3f5614e7924ce2d4a8cb832160a1bab6642e9fc4",
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/dns"
+      ],
+      "note": "Optional CoreDNS example uses documentation domains and addresses."
+    },
+    {
+      "source_id": "yaml-247",
+      "source": "k8s-yaml-manifest-init/manifests/templates/06-jellyfin-and-health.yaml.in",
+      "source_blob_sha1": "4e0d0d73250fcde6b8934d5b8939a56b077537e8",
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/apps/jellyfin",
+        "kubernetes/apps/monitoring"
+      ],
+      "note": "Explicit public fixture image digests and reusable app resources replace operator-specific inputs."
+    },
+    {
+      "source_id": "yaml-248",
+      "source": "k8s-yaml-manifest-init/manifests/templates/08-nginx-static-media.yaml.in",
+      "source_blob_sha1": "ab392b229bbce6b9150d5053f684e318d213a5d5",
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/apps/static-media",
+        "kubernetes/apps/storage"
+      ],
+      "note": "Static NGINX remains supported with example NFS/PVC inputs."
+    },
+    {
+      "source_id": "yaml-249",
+      "source": "k8s-yaml-manifest-init/manifests/templates/09-transmission.yaml.in",
+      "source_blob_sha1": "0e34cf846d9b0fddfd521ca64fc98abd135fdc99",
+      "disposition": "public-equivalent",
+      "public_targets": [
+        "kubernetes/apps/transmission",
+        "kubernetes/apps/storage"
+      ],
+      "note": "Pinned public fixture image, external RPC Secret and separate writable exports."
+    },
+    {
+      "source_id": "yaml-250",
+      "source": "k8s-yaml-manifest-init/manifests/templates/10-letsencrypt-cloudflare.yaml.in",
+      "source_blob_sha1": "6c4ad8134464e812790956fe499373b6d59ab9ac",
+      "disposition": "private-input-boundary",
+      "public_targets": [
+        "kubernetes/config/tls/acme-dns01"
+      ],
+      "note": "Optional staging issuer is admitted without calling the DNS provider or ACME service."
+    },
+    {
+      "source_id": "yaml-251",
+      "source": "k8s-yaml-manifest-init/manifests/templates/11-public-app-ingresses.yaml.in",
+      "source_blob_sha1": "1872319756eeb39490ca27f8840e9bd47379b6c5",
+      "disposition": "retired-replaced",
+      "public_targets": [
+        "kubernetes/apps/routes"
+      ],
+      "note": "Gateway API HTTPRoutes replace F5 Ingress objects."
+    },
+    {
+      "source_id": "yaml-252",
+      "source": "k8s-yaml-manifest-init/manifests/upstream/calico/calico.yaml.gz",
+      "source_blob_sha1": "13a4c2241f45020f2c3d4a8dcb0105a21534c7f1",
+      "disposition": "public-upstream",
+      "public_targets": [
+        "k8s-yaml-manifest-init/manifests/upstream/calico/calico.yaml.gz"
+      ],
+      "note": "Pinned supported upstream artifact; checksum verified, rendered/schema checked and admitted in disposable Kubernetes."
+    },
+    {
+      "source_id": "yaml-253",
+      "source": "k8s-yaml-manifest-init/manifests/upstream/calico/tigera-operator.yaml",
+      "source_blob_sha1": "c191bea5cb2c16796227bc48689a4811d2122c57",
+      "disposition": "retired-unused-upstream",
+      "public_targets": [
+        "k8s-yaml-manifest-init/manifests/upstream/calico/calico.yaml.gz"
+      ],
+      "note": "The deployment uses the verified native Calico payload, not an operator Installation route."
+    },
+    {
+      "source_id": "yaml-254",
+      "source": "k8s-yaml-manifest-init/manifests/upstream/cert-manager/cert-manager.yaml",
+      "source_blob_sha1": "f22eb6b7e249ed69d73b552ee5b2933f1f6879fb",
+      "disposition": "public-upstream",
+      "public_targets": [
+        "k8s-yaml-manifest-init/manifests/upstream/cert-manager/cert-manager.yaml"
+      ],
+      "note": "Pinned supported upstream artifact; checksum verified, rendered/schema checked and admitted in disposable Kubernetes."
+    },
+    {
+      "source_id": "yaml-255",
+      "source": "k8s-yaml-manifest-init/manifests/upstream/envoy-gateway/install.yaml",
+      "source_blob_sha1": "7cda2008b8158aea88751db572c4c93c12d92c5b",
+      "disposition": "public-upstream",
+      "public_targets": [
+        "k8s-yaml-manifest-init/manifests/upstream/envoy-gateway/install.yaml"
+      ],
+      "note": "Pinned supported upstream artifact; checksum verified, rendered/schema checked and admitted in disposable Kubernetes."
+    },
+    {
+      "source_id": "yaml-256",
+      "source": "k8s-yaml-manifest-init/manifests/upstream/envoy-gateway/kustomization.yaml",
+      "source_blob_sha1": "62636bb6d8834cfc1b3022cc264b099d29fc40fa",
+      "disposition": "public-upstream",
+      "public_targets": [
+        "k8s-yaml-manifest-init/manifests/upstream/envoy-gateway/kustomization.yaml"
+      ],
+      "note": "Pinned supported upstream artifact; checksum verified, rendered/schema checked and admitted in disposable Kubernetes."
+    },
+    {
+      "source_id": "yaml-257",
+      "source": "k8s-yaml-manifest-init/manifests/upstream/flux/install.yaml",
+      "source_blob_sha1": "16ac3a3d67bec458cd602eea71daa70b37f16d36",
+      "disposition": "public-upstream",
+      "public_targets": [
+        "k8s-yaml-manifest-init/manifests/upstream/flux/install.yaml"
+      ],
+      "note": "Pinned supported upstream artifact; checksum verified, rendered/schema checked and admitted in disposable Kubernetes."
+    },
+    {
+      "source_id": "yaml-258",
+      "source": "k8s-yaml-manifest-init/manifests/upstream/flux/kustomization.yaml",
+      "source_blob_sha1": "f8b21fa7234f7f32f0162ddbd3e62d8288ab8fcc",
+      "disposition": "public-upstream",
+      "public_targets": [
+        "k8s-yaml-manifest-init/manifests/upstream/flux/kustomization.yaml"
+      ],
+      "note": "Pinned supported upstream artifact; checksum verified, rendered/schema checked and admitted in disposable Kubernetes."
+    },
+    {
+      "source_id": "yaml-259",
+      "source": "k8s-yaml-manifest-init/manifests/upstream/metrics-server/components.yaml",
+      "source_blob_sha1": "39c9ad8cba7014283b5127f513f3b289cc70e466",
+      "disposition": "public-upstream",
+      "public_targets": [
+        "k8s-yaml-manifest-init/manifests/upstream/metrics-server/components.yaml"
+      ],
+      "note": "Pinned supported upstream artifact; checksum verified, rendered/schema checked and admitted in disposable Kubernetes."
+    },
+    {
+      "source_id": "yaml-260",
+      "source": "k8s-yaml-manifest-init/manifests/upstream/nginx-ingress/crds.yaml",
+      "source_blob_sha1": "9a0d2f77e7cb41bc9ba9156cbf2885a995cd04b8",
+      "disposition": "retired-fixture-only",
+      "public_targets": [
+        "platform/tests/fixtures/legacy-site/k8s-yaml-manifest-init/manifests/upstream/nginx-ingress/crds.yaml"
+      ],
+      "note": "Quarantined F5 dependency for historical assertions; never deployed by supported roots."
+    },
+    {
+      "source_id": "yaml-261",
+      "source": "k8s-yaml-manifest-init/manifests/upstream/nginx-ingress/ingress-class.yaml",
+      "source_blob_sha1": "51045d723e6422d8639e209999ddcd9ed3923752",
+      "disposition": "retired-unused-upstream",
+      "public_targets": [
+        "kubernetes/gateway"
+      ],
+      "note": "Unused F5 controller/IngressClass payload excluded; Envoy Gateway is the supported replacement."
+    },
+    {
+      "source_id": "yaml-262",
+      "source": "k8s-yaml-manifest-init/manifests/upstream/nginx-ingress/nginx-ingress.yaml",
+      "source_blob_sha1": "cd8b70aa091f361327bad8c2610b889a545d70ca",
+      "disposition": "retired-unused-upstream",
+      "public_targets": [
+        "kubernetes/gateway"
+      ],
+      "note": "Unused F5 controller/IngressClass payload excluded; Envoy Gateway is the supported replacement."
+    },
+    {
+      "source_id": "yaml-263",
+      "source": "k8s-yaml-manifest-init/manifests/upstream/nginx-ingress/ns-and-sa.yaml",
+      "source_blob_sha1": "b7316e6f308a8eedc0b2c2df00286c36056b9afa",
+      "disposition": "retired-fixture-only",
+      "public_targets": [
+        "platform/tests/fixtures/legacy-site/k8s-yaml-manifest-init/manifests/upstream/nginx-ingress/ns-and-sa.yaml"
+      ],
+      "note": "Quarantined F5 dependency for historical assertions; never deployed by supported roots."
+    },
+    {
+      "source_id": "yaml-264",
+      "source": "k8s-yaml-manifest-init/manifests/upstream/nginx-ingress/rbac.yaml",
+      "source_blob_sha1": "f747a3c7cd94cfa70a26606313b24c7a282017d2",
+      "disposition": "retired-fixture-only",
+      "public_targets": [
+        "platform/tests/fixtures/legacy-site/k8s-yaml-manifest-init/manifests/upstream/nginx-ingress/rbac.yaml"
+      ],
+      "note": "Quarantined F5 dependency for historical assertions; never deployed by supported roots."
+    },
+    {
+      "source_id": "yaml-265",
+      "source": "tests/artifact-cache.yaml",
+      "source_blob_sha1": "f7d864f396e8c309eecc362b30a4e7460b0e10d0",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/artifact-cache.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-266",
+      "source": "tests/bridge-continuation.yaml",
+      "source_blob_sha1": "f2234ec8788bd50ba23da9faade73c79fde6d2cd",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/bridge-continuation.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-267",
+      "source": "tests/ci/backup-verify.yaml",
+      "source_blob_sha1": "f5a42df2036e929a017cddde7fbb208bf7394485",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/ci/backup-verify.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-268",
+      "source": "tests/ci/iac-plan.yaml",
+      "source_blob_sha1": "abdc70c96977fb5af91b7731c7714e0eba280462",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/ci/iac-plan.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-269",
+      "source": "tests/ci/image-factory.yaml",
+      "source_blob_sha1": "fa2ad31565f8c4a01572aece12bc93824d5a31e6",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/ci/image-factory.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-270",
+      "source": "tests/ci/native-build.yaml",
+      "source_blob_sha1": "747f92f45bffc7ac364b8be44d9e535ed23e461d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/ci/native-build.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-271",
+      "source": "tests/controller-selection.yaml",
+      "source_blob_sha1": "bd724e63858018498dc3010572c449e9238d3973",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/controller-selection.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-272",
+      "source": "tests/coredns-lan.yaml",
+      "source_blob_sha1": "d4779bf9f39697784808be8bed25dc95908c1b13",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/coredns-lan.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-273",
+      "source": "tests/debian-image.yaml",
+      "source_blob_sha1": "f4c11b0ff1ff05418ba81c1cf2afdfbaee7c5a22",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/debian-image.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-274",
+      "source": "tests/docs.yaml",
+      "source_blob_sha1": "18f3e1d14b7d1b360aed0a6b38f30b96cb56b1c7",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/docs.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-275",
+      "source": "tests/fixtures/bridge-continuation-play.yaml",
+      "source_blob_sha1": "a1a39de93372bd54009387858aed3e1fd7c93358",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/bridge-continuation-play.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-276",
+      "source": "tests/fixtures/ci-flux/apps-pruned/configmaps.yaml",
+      "source_blob_sha1": "0dce37abecb110938575592b22c3ee3c5012ae80",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/ci-flux/apps-pruned/configmaps.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-277",
+      "source": "tests/fixtures/ci-flux/apps-pruned/kustomization.yaml",
+      "source_blob_sha1": "366f5a74f7646e97448d442e2a0e85a92654d54d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/ci-flux/apps-pruned/kustomization.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-278",
+      "source": "tests/fixtures/ci-flux/apps/configmaps.yaml",
+      "source_blob_sha1": "cb9a3d7c41476bc5610f772043923ebc010859f9",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/ci-flux/apps/configmaps.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-279",
+      "source": "tests/fixtures/ci-flux/apps/kustomization.yaml",
+      "source_blob_sha1": "366f5a74f7646e97448d442e2a0e85a92654d54d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/ci-flux/apps/kustomization.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-280",
+      "source": "tests/fixtures/ci-flux/config-missing/configmaps.yaml",
+      "source_blob_sha1": "1ad4d976fde01dbe8bff5c7c564136bd6629c40b",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/ci-flux/config-missing/configmaps.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-281",
+      "source": "tests/fixtures/ci-flux/config-missing/kustomization.yaml",
+      "source_blob_sha1": "366f5a74f7646e97448d442e2a0e85a92654d54d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/ci-flux/config-missing/kustomization.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-282",
+      "source": "tests/fixtures/ci-flux/config/configmaps.yaml",
+      "source_blob_sha1": "e4283f4ef49714bd56f4c6c1dd96d60f9645dddf",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/ci-flux/config/configmaps.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-283",
+      "source": "tests/fixtures/ci-flux/config/kustomization.yaml",
+      "source_blob_sha1": "366f5a74f7646e97448d442e2a0e85a92654d54d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/ci-flux/config/kustomization.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-284",
+      "source": "tests/fixtures/ci-flux/controllers/configmaps.yaml",
+      "source_blob_sha1": "66c824ccae4f49f0ed2ca1d043fa2d8ba37323f4",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/ci-flux/controllers/configmaps.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-285",
+      "source": "tests/fixtures/ci-flux/controllers/kustomization.yaml",
+      "source_blob_sha1": "366f5a74f7646e97448d442e2a0e85a92654d54d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/ci-flux/controllers/kustomization.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-286",
+      "source": "tests/fixtures/ci-flux/domains/configmaps.yaml",
+      "source_blob_sha1": "fc1032020c0dce8c5014c473ceab597725278cb7",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/ci-flux/domains/configmaps.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-287",
+      "source": "tests/fixtures/ci-flux/domains/kustomization.yaml",
+      "source_blob_sha1": "366f5a74f7646e97448d442e2a0e85a92654d54d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/ci-flux/domains/kustomization.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-288",
+      "source": "tests/fixtures/ci-flux/ingress/configmaps.yaml",
+      "source_blob_sha1": "c25d78e746d3cdb1717f2d0856be896099c4cded",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/ci-flux/ingress/configmaps.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-289",
+      "source": "tests/fixtures/ci-flux/ingress/kustomization.yaml",
+      "source_blob_sha1": "366f5a74f7646e97448d442e2a0e85a92654d54d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/ci-flux/ingress/kustomization.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-290",
+      "source": "tests/fixtures/ci-flux/stages.yaml",
+      "source_blob_sha1": "84c7c946b000643cbeaff2785034a4f07ba3b43c",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/ci-flux/stages.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-291",
+      "source": "tests/fixtures/gitops-routed-vars.yaml",
+      "source_blob_sha1": "fac007fe0a0c56fa119ed92a488b68351140cad2",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/gitops-routed-vars.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-292",
+      "source": "tests/fixtures/historical-lock-commit.yaml",
+      "source_blob_sha1": "dfa4afb96182a44952b4b2c4fc5c22c8c25475e0",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/historical-lock-commit.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-293",
+      "source": "tests/fixtures/prod-certs-invalid-selection.yaml",
+      "source_blob_sha1": "7c2633d559c4215f05769e30341635480cf8da02",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/prod-certs-invalid-selection.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-294",
+      "source": "tests/fixtures/r4-k3s-assets.yml",
+      "source_blob_sha1": "ab2248d6dc521d46d55316a624bd1bb4215baf42",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/r4-k3s-assets.yml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-295",
+      "source": "tests/fixtures/r4-sdk-play.yaml",
+      "source_blob_sha1": "b0bf9c45d13457bcff1b4f5d0ab0c2f3fa799ec4",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/r4-sdk-play.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-296",
+      "source": "tests/fixtures/ubuntu-postboot-stage.yaml",
+      "source_blob_sha1": "72b22cc87c2f815f86c9c2c784b31f2767a25457",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/fixtures/ubuntu-postboot-stage.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-297",
+      "source": "tests/guest-account.yaml",
+      "source_blob_sha1": "34fdaecee3856a57d20ae6cc663cf212b3b1be19",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/guest-account.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-298",
+      "source": "tests/guest-image-allocation.yaml",
+      "source_blob_sha1": "c2cb30eeb1e01b5ff0eaf2f9c0055fd74dad9dd8",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/guest-image-allocation.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-299",
+      "source": "tests/historical-locks.yaml",
+      "source_blob_sha1": "5ca387af44de9ab9a25338e30a007c22426053c9",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/historical-locks.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-300",
+      "source": "tests/host-package-check.yaml",
+      "source_blob_sha1": "81935665be3910df410d98ea4d5bae62bd9657cd",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/host-package-check.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-301",
+      "source": "tests/invocation.yaml",
+      "source_blob_sha1": "2573e3513111ea96c384666939baf7c0eba48113",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/invocation.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-302",
+      "source": "tests/libvirt-frozen.yaml",
+      "source_blob_sha1": "e37975ecd7871cb27846876c06ebdf2bc9a81b55",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/libvirt-frozen.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-303",
+      "source": "tests/libvirt-units.yaml",
+      "source_blob_sha1": "ae67a978da54a2d892ae705df7ccdc68ef0632b5",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/libvirt-units.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-304",
+      "source": "tests/libvirt-vm-checks.yaml",
+      "source_blob_sha1": "ff855a4f3ba04c9c68bef2c67e925494ad5703d2",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/libvirt-vm-checks.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-305",
+      "source": "tests/libvirt-vm.yaml",
+      "source_blob_sha1": "3f0f2fb3e52944838ece75b823df6419d8cd5cd0",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/libvirt-vm.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-306",
+      "source": "tests/management-dns.yaml",
+      "source_blob_sha1": "c8a3578bec9b63ee1348c54eac3daa4cd5c7f457",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/management-dns.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-307",
+      "source": "tests/native-checks.yaml",
+      "source_blob_sha1": "2d16a84ed981135a4899b40223bfcc78009a99ba",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/native-checks.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-308",
+      "source": "tests/native-contracts.yaml",
+      "source_blob_sha1": "639f4224cec80875f7d505706bfcca8d3a7c9dee",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/native-contracts.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-309",
+      "source": "tests/native-readonly.yaml",
+      "source_blob_sha1": "f0b0c5204d0ce1a113fe521cda9e8a6860ea20e5",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/native-readonly.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-310",
+      "source": "tests/native-runtime.yaml",
+      "source_blob_sha1": "b722d3895ac5cd96d2a56d1dd75df4ae39601523",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/native-runtime.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-311",
+      "source": "tests/networkd-fixture-stage.yaml",
+      "source_blob_sha1": "589cddcbbec0c4493f3a4d7f0a72a566053b9643",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/networkd-fixture-stage.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-312",
+      "source": "tests/networkd-vm-checks.yaml",
+      "source_blob_sha1": "d7373d4281b069389d1703faa5cad5a02208996d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/networkd-vm-checks.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-313",
+      "source": "tests/networkd-vm-handover.yaml",
+      "source_blob_sha1": "1d401af98fc99cc27ad3c25a66435bff59615603",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/networkd-vm-handover.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-314",
+      "source": "tests/networkd-vm-live-drift.yaml",
+      "source_blob_sha1": "4ef0abbaaab45ebe6a983f6b1ca0035a4db51b7a",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/networkd-vm-live-drift.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-315",
+      "source": "tests/networkd-vm.yaml",
+      "source_blob_sha1": "8ee31bca008f76f8dbb553b9c52fba644b61919d",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/networkd-vm.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-316",
+      "source": "tests/offline.yaml",
+      "source_blob_sha1": "8f0da0030f52b686e52d8bca2ce536dd417c0fdb",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/offline.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-317",
+      "source": "tests/prod-certs-inputs.yaml",
+      "source_blob_sha1": "851abbd564f33450f6ff3552c8bba588e7899ce4",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/prod-certs-inputs.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-318",
+      "source": "tests/prod-certs-selection.yaml",
+      "source_blob_sha1": "e4ced8a86e68c2072242ba1db755c59830705be9",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/prod-certs-selection.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-319",
+      "source": "tests/prod-certs-shared.yaml",
+      "source_blob_sha1": "ffef3c198871a379e0841fdb5b7517d60b072285",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/prod-certs-shared.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-320",
+      "source": "tests/prod-certs.yaml",
+      "source_blob_sha1": "2864d9809530cd8cfea22fa9afa53dcfcdf9f3bf",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/prod-certs.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-321",
+      "source": "tests/r4-dns.yaml",
+      "source_blob_sha1": "fc29b786930e06013a05076a8503cbae780b68ad",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/r4-dns.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-322",
+      "source": "tests/r4-k3s.yaml",
+      "source_blob_sha1": "230e895ca59901858ade3cf4546a0a722f818362",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/r4-k3s.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-323",
+      "source": "tests/r4-sdk-vm-checks.yaml",
+      "source_blob_sha1": "f1998ed38535a526571e971232470a97baea001f",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/r4-sdk-vm-checks.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-324",
+      "source": "tests/r4-sdk-vm.yaml",
+      "source_blob_sha1": "409ba67a3a0a09080d90719dc781503e10632179",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/r4-sdk-vm.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-325",
+      "source": "tests/reconcile-domains.yaml",
+      "source_blob_sha1": "8e1a597300e90d56214bb37c6db75e1be508dff0",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/reconcile-domains.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-326",
+      "source": "tests/sshsig-case.yaml",
+      "source_blob_sha1": "4757bc2d7bdd5e93678b8b36a579225bba5cbab6",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/sshsig-case.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-327",
+      "source": "tests/sshsig.yaml",
+      "source_blob_sha1": "9fcb231989de6582147df0ad208b869bb45300d9",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/sshsig.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    },
+    {
+      "source_id": "yaml-328",
+      "source": "tests/ubuntu-postboot.yaml",
+      "source_blob_sha1": "6711208529dfaa8accad37887d35964968b5710c",
+      "disposition": "public-source",
+      "public_targets": [
+        "platform/tests/ubuntu-postboot.yaml"
+      ],
+      "note": "Published source and dependency/syntax coverage; execution claims are limited to the named portable suites in COVERAGE.md."
+    }
+  ]
+}

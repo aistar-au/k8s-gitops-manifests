@@ -1,0 +1,247 @@
+---
+- name: Verify the production planner and Ansible effect boundaries offline
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    locks: "{{ lookup('ansible.builtin.file', '../kvm/toolchain.lock.json') | from_json }}"
+    topology:
+      policy:
+        installation: fixture
+        require: [k8s_lan]
+        layout: {debian: [lab-one, lab-two], tart: lab-tart}
+        limits: {clusters: [3, 3], workers_per_cluster: [2, 2], vms_total: 9}
+        resources:
+          host_reserve: {memory_percent: 15, minimum_memory_mib: 2048, vcpus: 1}
+          memory_increment_mib: 512
+          minimum_memory_mib: {control-plane: 2048, worker: 1024}
+          preferred_profiles:
+            control-plane: {vcpus: 2, memory_mib: 4096, disk_gib: 16}
+            worker: {vcpus: 1, memory_mib: 2048, disk_gib: 12}
+      network:
+        clusters:
+          lab-one: {pods: 172.18.0.0/16, services: 10.96.0.0/16}
+          lab-two: {pods: 172.19.0.0/16, services: 10.97.0.0/16}
+          lab-tart: {pods: 172.20.0.0/16, services: 10.98.0.0/16}
+    estate:
+      host: {memory_mib: 15518, available_memory_mib: 14318, vcpus: 12}
+      pool: {filesystem: /home, available_bytes: 408021893120, reserve_bytes: 8589934592}
+      owned: []
+      protected: []
+      tart_slots: 3
+      tart_complete: true
+      libvirt_complete: true
+      external_cidrs: [192.0.2.0/24]
+    original: "{{ topology | combine({'policy': {'limits': {'workers_per_cluster': [1, 1]}}}, recursive=true) }}"
+    before: "{{ original | homelab_solve(estate, [], locks) }}"
+    charged: {filesystem: /home, allocated_bytes: 0}
+    owners: "{{ before.nodes | map('combine', charged) | list }}"
+    retained: "{{ owners[:-1] + [owners[-1] | combine({'memory_mib': 1024})] }}"
+    projected: "{{ retained[:1] + [retained[1] | combine({'memory_mib': 1024})] + retained[2:] }}"
+    compact_profiles:
+      - {control-plane: {vcpus: 2, memory_mib: 4096, disk_gib: 16}, worker: {vcpus: 1, memory_mib: 1024, disk_gib: 12}}
+      - {control-plane: {vcpus: 2, memory_mib: 3072, disk_gib: 16}, worker: {vcpus: 1, memory_mib: 1536, disk_gib: 12}}
+      - {control-plane: {vcpus: 2, memory_mib: 2048, disk_gib: 16}, worker: {vcpus: 1, memory_mib: 2048, disk_gib: 12}}
+  tasks:
+    - name: Verify pinned source, archive transport and Python read-only boundaries
+      ansible.builtin.include_tasks: native-contracts.yaml
+    - ansible.builtin.import_tasks: ../ansible/verify_core.yaml
+    - name: Bind the plan to capacity and ledger evidence
+      ansible.builtin.assert:
+        that:
+          - before.reserve_mib == 2328 and before.creates | length == 4
+          - before.nodes | map(attribute='memory_mib') | list == [4096, 2048, 4096, 2048]
+          - before == original | homelab_solve(estate, [], locks)
+          - before.sha256 != changed_ledger.sha256
+      vars:
+        changed_ledger: "{{ original | homelab_solve(estate, [{'event': 'recorded'}], locks) }}"
+
+    - name: Refuse invalid sizing, incomplete inventory and insufficient resources
+      block:
+        - name: Attempt each inadmissible placement
+          ansible.builtin.set_fact:
+            forbidden: "{{ desired | homelab_solve(observed, [], locks) }}"
+          vars:
+            sizing: "{{ topology.policy.resources.preferred_profiles | combine(item.sizing, recursive=true) if item.sizing is defined else {} }}"
+            desired: "{{ (topology if item.two_workers | default(false) else original)
+              | combine({'policy': {'guest_profiles': sizing}} if sizing else {}, recursive=true) }}"
+            observed: "{{ estate | combine(item.estate | default({}), recursive=true)
+              | combine({'validated_profiles': sizing} if sizing else {}) }}"
+            invalid_size: role minimum or violates memory increments
+          loop:
+            - {estate: {host: {memory_mib: 8192, available_memory_mib: 6992}}, error: shortfall}
+            - {estate: {pool: {available_bytes: 21474836480}}, error: shortfall}
+            - {estate: {tart_slots: 6}, error: remaining VM slots}
+            - {estate: {tart_complete: false}, error: complete inventories}
+            - {estate: {libvirt_complete: false}, error: complete inventories}
+            - {estate: {owned: "{{ retained }}"}, two_workers: true, error: "'memory_mib': 122"}
+            - {sizing: {worker: {memory_mib: 512}}, error: "{{ invalid_size }}"}
+            - {sizing: {worker: {memory_mib: 1280}}, error: "{{ invalid_size }}"}
+            - {sizing: {control-plane: {memory_mib: 1536}}, error: "{{ invalid_size }}"}
+            - {sizing: {control-plane: {memory_mib: 2304}}, error: "{{ invalid_size }}"}
+        - ansible.builtin.fail: {msg: An inadmissible placement was accepted}
+      rescue:
+        - ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Attempt each inadmissible placement'
+              - item.failed | default(false)
+              - item.item.error in item.msg
+          loop: "{{ ansible_failed_result.results }}"
+
+    - name: Fit two workers on each cluster at the configured memory increments
+      ansible.builtin.assert:
+        that:
+          - workers | map(attribute='memory_mib') | list == [item[1]] * 4
+          - plan.creates | length == 6
+          - plan.sha256 == (plan | dict2items | rejectattr('key', 'equalto', 'sha256') | items2dict | homelab_digest)
+      vars:
+        plan: "{{ topology | homelab_solve(estate | combine({'host': {'memory_mib': item[0], 'available_memory_mib': item[0] - 1200}}, recursive=true), [], locks) }}"
+        workers: "{{ plan.nodes | selectattr('role', 'equalto', 'worker') | list }}"
+      loop: [[15518, 1024], [17268, 1536], [20480, 2048]]
+
+    - name: Verify the candidate plan after the authorized resize is observed
+      ansible.builtin.assert:
+        that:
+          - after.creates | sort == ['lab-one-w2', 'lab-two-w2']
+          - after.nodes | selectattr('role', 'equalto', 'worker') | map(attribute='memory_mib') | list == [1024] * 4
+          - after.nodes | rejectattr('name', 'in', after.creates) | list == projected
+          - after.remaining.memory_mib == 902
+      vars:
+        after: "{{ topology | homelab_solve(estate | combine({'owned': projected}), [], locks) }}"
+
+    - name: Fit and seal one to three complete managed clusters
+      ansible.builtin.assert:
+        that:
+          - plan.nodes | length == 2 * item
+          - plan.nodes | map(attribute='cluster') | unique | sort == candidate_names | sort
+          - plan.sha256 == (plan | dict2items | rejectattr('key', 'equalto', 'sha256') | items2dict | homelab_digest)
+      loop: [1, 2, 3]
+      vars:
+        candidate_names: "{{ ['lab-one', 'lab-two', 'lab-three'][:item] }}"
+        networks: "{{ topology.network.clusters | combine({'lab-three': {'pods': '172.21.0.0/16', 'services': '10.99.0.0/16'}}) }}"
+        desired: "{{ topology | combine({'policy': {'layout': {'debian': candidate_names},
+          'limits': {'clusters': [item + 1, item + 1], 'workers_per_cluster': [1, 1]}}}, recursive=true)
+          | combine({'network': {'clusters': networks | dict2items | selectattr('key', 'in', candidate_names + ['lab-tart']) | items2dict}}) }}"
+        plan: "{{ desired | homelab_solve(estate | combine({'host': {'memory_mib': 32768, 'available_memory_mib': 31000}}, recursive=true), [], locks) }}"
+
+    - name: Fit compact topology using the exact workload evidence
+      ansible.builtin.assert:
+        that:
+          - plan.creates | length == 6
+          - plan.nodes | map(attribute='memory_mib') | sum == 12288
+          - plan.remaining.memory_mib == 902
+          - plan == desired | homelab_solve(observed, [], locks)
+          - plan.nodes | selectattr('role', 'equalto', 'worker') | map(attribute='memory_mib') | unique | list == [item.worker.memory_mib]
+          - plan.nodes | selectattr('role', 'equalto', 'control-plane') | map(attribute='memory_mib') | unique | list == [item['control-plane'].memory_mib]
+          - optional_plan.nodes == owners and optional_plan.creates == []
+      vars:
+        desired: "{{ topology | combine({'policy': {'guest_profiles': item}}, recursive=true) }}"
+        observed: "{{ estate | combine({'validated_profiles': item}) }}"
+        plan: "{{ desired | homelab_solve(observed, [], locks) }}"
+        optional: "{{ desired | combine({'policy': {'limits': {'workers_per_cluster': [1, 2]}}}, recursive=true) }}"
+        optional_plan: "{{ optional | homelab_solve(observed | combine({'owned': owners}), [], locks) }}"
+      loop: "{{ compact_profiles }}"
+
+    - name: Refuse compact profiles without evidence and refuse to replace owned allocations
+      block:
+        - name: Check each unsupported compact allocation
+          ansible.builtin.set_fact:
+            forbidden_compact: "{{ desired | homelab_solve(observed, [], locks) }}"
+          vars:
+            profile: "{{ compact_profiles[item[0]] }}"
+            desired: "{{ topology | combine({'policy': {'guest_profiles': profile}}, recursive=true) }}"
+            observed: "{{ estate | combine({'validated_profiles': profile, 'owned': owners} if item[1] else {}) }}"
+          loop: [[1, false], [2, false], [0, true], [1, true], [2, true]]
+        - ansible.builtin.fail: {msg: An unsupported compact allocation was accepted}
+      rescue:
+        - ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Check each unsupported compact allocation'
+              - ansible_failed_result.results | selectattr('failed', 'equalto', true) | length == 5
+              - ansible_failed_result.results | selectattr('msg', 'search', 'workload evidence') | length == 2
+              - ansible_failed_result.results | selectattr('msg', 'search', 'shortfall') | length == 3
+
+    - name: Check that existing Tart reservations count against VM capacity
+      ansible.builtin.assert:
+        that: reserved_plan.creates | length == 9 - item
+      vars:
+        desired: "{{ topology | combine({'policy': {'limits': {'workers_per_cluster': [1, 2]}}}, recursive=true) }}"
+        reserved_plan: "{{ desired | homelab_solve(estate | combine({'tart_slots': item,
+          'host': {'memory_mib': 32768, 'available_memory_mib': 31000}}, recursive=true), [], locks) }}"
+      loop: [3, 4, 5]
+
+    - name: Confirm retained identities when available capacity contracts
+      ansible.builtin.assert:
+        that:
+          - current.creates == []
+          - current.nodes == owners
+      vars:
+        policy: "{{ topology | combine({'policy': {'limits': {'workers_per_cluster': [1, 2]}}}, recursive=true) }}"
+        current: "{{ policy | homelab_solve(estate | combine({'owned': owners, 'host': {'available_memory_mib': 500}}, recursive=true), [], locks) }}"
+
+    - name: Refuse direct effect role execution before any host operation
+      block:
+        - name: Attempt to invoke an unadmitted bridge effect
+          ansible.builtin.include_role: {name: bridge_apply}
+        - ansible.builtin.fail: {msg: The bridge role accepted an unsigned effect}
+      rescue:
+        - ansible.builtin.assert:
+            that: ansible_failed_task.action == 'homelab_stage'
+
+    - name: Refuse direct worker resizing before any host operation
+      block:
+        - name: Attempt to invoke an unadmitted VM resize
+          ansible.builtin.include_role: {name: kvm_guest, tasks_from: resize}
+        - ansible.builtin.fail: {msg: The guest role accepted an unsigned resize}
+      rescue:
+        - ansible.builtin.assert:
+            that: ansible_failed_task.action == 'homelab_stage'
+
+    - name: Verify production artifact caching in private scratch storage
+      ansible.builtin.include_tasks: artifact-cache.yaml
+
+    - name: Verify R4 API DNS publication over Python-free SSH commands
+      ansible.builtin.include_tasks: r4-dns.yaml
+
+    - name: Verify LAN forwarding through the production CoreDNS task
+      ansible.builtin.include_tasks: coredns-lan.yaml
+
+    - name: Verify fresh guest-account seed and bounded enrollment recovery
+      ansible.builtin.include_tasks: guest-account.yaml
+
+    - name: Verify direct Debian cloud image download and cache reuse
+      ansible.builtin.include_tasks: debian-image.yaml
+
+    - name: Verify 6-VM worker floor, 4-VM 2 GiB reconciliation, domains and distributions
+      ansible.builtin.include_tasks: reconcile-domains.yaml
+
+    - name: Verify declared provider selection on all controller platforms
+      ansible.builtin.include_tasks: controller-selection.yaml
+
+    - name: Verify management DNS response binding and fragmented TCP frames
+      ansible.builtin.include_tasks: management-dns.yaml
+
+    - name: Verify Ubuntu reboot witnesses on fresh, resumed and repeated runs
+      ansible.builtin.include_tasks: ubuntu-postboot.yaml
+
+    - name: Verify native libvirt override archival planning and ownership refusals
+      ansible.builtin.include_tasks: libvirt-units.yaml
+
+    - name: Verify production certificate selection and shared resource boundaries
+      ansible.builtin.include_tasks: prod-certs-inputs.yaml
+
+    - name: Verify historical lock resolution and isolation across reruns
+      ansible.builtin.include_tasks: historical-locks.yaml
+
+    - name: Verify bridge-only ownership does not imply an installed guest image
+      ansible.builtin.include_tasks: guest-image-allocation.yaml
+
+    - name: Verify bounded completed-bridge continuation, interruptions and refusals
+      ansible.builtin.include_tasks: bridge-continuation.yaml
+
+    - name: Verify exact dpkg status spacing and signed checkpoint drift refusal
+      ansible.builtin.include_tasks: host-package-check.yaml
+
+    - name: Verify root deploy.yml entrypoint, section tags, CLI guards and OS flock exclusion
+      ansible.builtin.include_tasks: invocation.yaml

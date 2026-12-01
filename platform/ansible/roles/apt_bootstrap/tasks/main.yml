@@ -1,0 +1,8 @@
+---
+- homelab_stage: {expected_roles: [apt_bootstrap]}
+  no_log: true
+- ansible.builtin.set_fact:
+    apt_bootstrap_machine_id: "{{ stage.machine_id }}"
+    apt_probe: {stdout_lines: "{{ stage.apt_probe }}"}
+- ansible.builtin.include_tasks: repair.yml
+- ansible.builtin.set_fact: {homelab_result: {python_apt: present, machine_id: "{{ stage.machine_id }}"}}

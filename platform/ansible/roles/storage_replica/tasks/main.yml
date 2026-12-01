@@ -1,0 +1,73 @@
+---
+- name: Recheck scoped controller authorization at role entry
+  homelab_stage:
+    expected_roles: [storage_replica]
+  no_log: true
+  tags: [always]
+
+- name: Pin the admitted NFS server name on the enrolled guest
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} HOMELAB SITE NFS"
+    block: "{{ stage.server_address }} {{ stage.server }}"
+  when: stage.server_address is defined
+
+- name: Require the enrolled guest to resolve NFS to the admitted origin
+  ansible.builtin.command: {argv: [/usr/bin/getent, ahostsv4, "{{ stage.server }}"]}
+  register: verified_replica
+  changed_when: false
+  failed_when: verified_replica.rc != 0 or verified_replica.stdout_lines | map('split') | map('first')
+    | unique | list != [stage.server_address]
+  when: stage.server_address is defined
+
+- name: Observe NFS replica from the owned guest's LAN attachment
+  ansible.builtin.wait_for:
+    host: "{{ stage.server }}"
+    port: 2049
+    timeout: 10
+
+- name: Verify exact content from the read-only NFS replica using an isolated mount namespace
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/unshare
+      - --mount
+      - --propagation
+      - private
+      - /bin/bash
+      - -euc
+      - |
+        set -o pipefail
+        target=$(/usr/bin/mktemp -d /run/homelab-nfs.XXXXXX)
+        trap 'cd /; /usr/bin/umount "$target" 2>/dev/null || :; /usr/bin/rmdir "$target"' EXIT
+        /usr/bin/timeout 12 /usr/bin/mount -t nfs -o ro,nosuid,nodev,noexec,vers=4,soft,timeo=10,retrans=2 "$1" "$target"
+        /usr/bin/findmnt --noheadings -o OPTIONS --mountpoint "$target"
+        /usr/bin/timeout 30 /usr/bin/sha256sum -- "$target$2"
+        /usr/bin/timeout 15 /usr/bin/head -c "$3" -- "$target$2" | /usr/bin/sha256sum
+        if [[ "$4" =~ ^[0-9a-f]{64}$ ]]; then
+          cd "$target"
+          export LC_ALL=C
+          /usr/bin/find . -type f -print0 | /usr/bin/sort -z |
+            /usr/bin/xargs -0 -- /usr/bin/timeout 120 /usr/bin/sha256sum -- | /usr/bin/sha256sum
+        fi
+      - verify
+      - "{{ stage.server }}:{{ stage.export }}"
+      - "{{ stage.probe_path }}"
+      - "{{ stage.range_bytes | string }}"
+      - "{{ stage.generation }}"
+  changed_when: false
+  register: media_snapshot
+  failed_when: >
+    media_snapshot.rc != 0 or 'ro' not in media_snapshot.stdout_lines[0].split(',')
+    or not (media_snapshot.stdout_lines[1] is match('^' + stage.file_sha256 + ' '))
+    or not (media_snapshot.stdout_lines[2] is match('^' + stage.range_sha256 + ' '))
+    or (stage.generation is match('^[0-9a-f]{64}$')
+        and not (media_snapshot.stdout_lines[3] is match('^' + stage.generation + ' ')))
+  no_log: true
+
+- name: Record the verified media generation
+  ansible.builtin.set_fact:
+    homelab_result:
+      read_only: true
+      file_sha256: "{{ stage.file_sha256 }}"
+      range_sha256: "{{ stage.range_sha256 }}"
+      generation: "{{ stage.generation }}"

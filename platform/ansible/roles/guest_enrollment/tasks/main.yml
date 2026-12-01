@@ -1,0 +1,95 @@
+---
+- name: Verify the guest enrollment transaction authority
+  homelab_stage:
+    expected_roles: [guest_enrollment]
+  no_log: true
+  tags: [always]
+
+- name: Wait for cloud-init to complete
+  ansible.builtin.command:
+    argv: [/usr/bin/cloud-init, status, --wait, --format, json]
+  register: cloud
+  timeout: 180
+  changed_when: false
+  failed_when: false
+
+- name: Require completion or the exact recorded guest-account recovery
+  ansible.builtin.assert:
+    that:
+      - >-
+        (cloud.rc == 0 and doc.status == 'done') or
+        (cloud.rc == 2 and doc.status == 'done' and doc.extended_status == 'degraded done'
+         and doc.stage | default(none) is none and doc.recoverable_errors.WARNING | default([]) | length > 0) or
+        missing_primary_group or
+        (cloud.rc == 1 and doc.extended_status == 'error - done' and errors | length == 2
+         and errors | select('search', 'users-groups') | select('search', 'group operator exists') | list | length > 0
+         and errors | select('search', 'ssh-authkey-fingerprints') | select('search', "'operator'") | list | length > 0)
+  vars:
+    doc: "{{ cloud.stdout | from_json }}"
+    errors: "{{ doc.errors | default([]) }}"
+    login: "{{ stage.operator_user | default('operator') }}"
+    quoted_login: "'{{ login }}'"
+    missing_group: "{{ 'useradd: group ' + quoted_login + ' does not exist' }}"
+    missing_user: "{{ 'getpwnam(): name not found: ' + quoted_login }}"
+    missing_primary_group: >-
+      {{ cloud.rc == 1 and doc.status == 'error' and doc.extended_status == 'error - done'
+         and doc.stage is none and doc.datasource == 'nocloud' and errors | length == 2
+         and errors | select('search', 'users-groups') | select('in', doc.init.errors) | select('search', missing_group | regex_escape) | list | length == 1
+         and errors | select('search', 'ssh-authkey-fingerprints') | select('in', doc['modules-final'].errors)
+           | select('search', missing_user | regex_escape) | list | length == 1
+         and doc['init-local'].errors == [] and doc['modules-config'].errors == [] }}
+  no_log: true
+  register: cloud_verification
+  ignore_errors: true
+
+- name: Report failed cloud-init admission without including guest data
+  ansible.builtin.fail:
+    msg: Cloud-init reported an error outside the supported guest account recovery. Inspect cloud-init status on the pinned guest.
+  when: cloud_verification is failed
+
+- name: Reject unrelated warnings or errors during degraded cloud-init
+  ansible.builtin.assert:
+    that:
+      - item is mapping and item.errors == [] and item.recoverable_errors is mapping
+      - item.recoverable_errors.keys() | difference(['WARNING']) | length == 0
+      - warnings is sequence and warnings is not string and warnings is not mapping
+      - warnings | difference(["Skipping creation of existing group 'operator'"]) | length == 0
+  vars:
+    doc: "{{ cloud.stdout | from_json }}"
+    warnings: "{{ item.recoverable_errors.WARNING | default([]) }}"
+  loop: "{{ [doc, doc['init-local'], doc.init, doc['modules-config'], doc['modules-final']] if cloud.rc == 2 else [] }}"
+  no_log: true
+
+- name: Inspect the existing or missing cloud-init operator account
+  ansible.builtin.command:
+    argv: [/usr/bin/getent, passwd, "{{ stage.operator_user | default('operator') }}"]
+  register: operator_account
+  changed_when: false
+  failed_when: operator_account.rc not in [0, 2]
+
+- name: Create the missing reviewed guest account
+  ansible.builtin.user:
+    name: "{{ stage.operator_user | default('operator') }}"
+    group: "{{ 'operator' if stage.operator_user | default('operator') == 'operator' else omit }}"
+    shell: /bin/bash
+    create_home: true
+    password_lock: true
+  when: operator_account.rc == 2 and (cloud.rc in [1, 2] or stage.operator_user is defined)
+
+- ansible.builtin.import_tasks: key.yml
+  vars: {enrollment_key: "{{ stage.operator_key }}", enrollment_user: "{{ stage.operator_user | default('operator') }}"}
+
+- name: Verify that the reviewed guest account has unattended sudo
+  ansible.builtin.command:
+    argv: [/usr/sbin/runuser, -u, "{{ stage.operator_user }}", --, /usr/bin/sudo, -n, /usr/bin/id, -u]
+  become: true
+  register: operator_sudo
+  changed_when: false
+  failed_when: operator_sudo.rc != 0 or operator_sudo.stdout != '0'
+  when: stage.operator_sudo | default(false)
+
+- name: Record independently verified guest enrollment
+  ansible.builtin.set_fact:
+    homelab_result:
+      cloud_init: "{{ 'done' if cloud.rc == 0 else 'operator-enrollment-recovery' }}"
+      operator_key_enrolled: true

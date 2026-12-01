@@ -1,0 +1,127 @@
+name: Disposable application integration
+on:
+  push:
+    branches: [main, 'release/**']
+    paths:
+      - '.github/workflows/application-integration.yml'
+      - 'kubernetes/apps/jellyfin/**'
+      - 'kubernetes/apps/transmission/**'
+      - 'kubernetes/namespaces/**'
+      - 'kubernetes/images.lock.json'
+      - 'tests/kubernetes/applications/**'
+      - 'kvm/*.lock.json'
+  pull_request:
+    paths:
+      - '.github/workflows/application-integration.yml'
+      - 'kubernetes/apps/jellyfin/**'
+      - 'kubernetes/apps/transmission/**'
+      - 'kubernetes/namespaces/**'
+      - 'kubernetes/images.lock.json'
+      - 'tests/kubernetes/applications/**'
+      - 'kvm/*.lock.json'
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: application-integration-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  jellyfin-transmission:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI_CLUSTER: gitops-kit-applications
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Configure disposable paths
+        run: |
+          printf 'KUBECONFIG=%s/applications-kind-kubeconfig\nCI_EVIDENCE=%s/application-evidence\nCI_CREDENTIAL_DIR=%s/application-credentials\n' "$RUNNER_TEMP" "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Install exact kind, kubectl and yq binaries
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/application-bin" "$CI_EVIDENCE"
+          bin="$RUNNER_TEMP/application-bin"
+          fetch() {
+            local url="$1" digest="$2" name="$3"
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+            curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 --max-time 180 "$url" -o "$bin/$name"
+            printf '%s  %s\n' "$digest" "$bin/$name" | sha256sum --strict -c -
+            chmod 0700 "$bin/$name"
+          }
+          fetch https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d kind
+          kubectl_pin=$(jq -ce '.kubernetes | to_entries | if length == 1 then .[0].value.amd64.kubectl else error("ambiguous Kubernetes pin") end' kvm/releases.lock.json)
+          fetch "$(jq -er '.url' <<< "$kubectl_pin")" "$(jq -er '.sha256' <<< "$kubectl_pin")" kubectl
+          yq_pin=$(jq -ce '.yq' kvm/toolchain.lock.json)
+          fetch "https://github.com/mikefarah/yq/releases/download/$(jq -er '.version' <<< "$yq_pin")/yq_linux_amd64" "$(jq -er '.linux_amd64' <<< "$yq_pin")" yq
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: Render actual application bases and verify immutable fixture images
+        run: |
+          set -euo pipefail
+          kubectl kustomize tests/kubernetes/applications > "$RUNNER_TEMP/application-fixture.yaml"
+          test "$(yq -rN 'select(.kind == "Pod" and .metadata.name == "application-fixture-client") | .spec.containers[0].image' "$RUNNER_TEMP/application-fixture.yaml")" = "$(jq -er '.deployment_images["docker.io/curlimages/curl:8.20.0"]' kvm/releases.lock.json)"
+          test "$(yq -rN 'select(.kind == "Deployment" and .metadata.name == "transmission") | .spec.template.spec.initContainers[0].image' "$RUNNER_TEMP/application-fixture.yaml")" = "$(jq -er '.verification_image' kvm/releases.lock.json)"
+          for app in jellyfin transmission; do
+            actual=$(APP_NAME="$app" yq -rN 'select(.kind == "Deployment" and .metadata.name == strenv(APP_NAME)) | .spec.template.spec.containers[0].image' "$RUNNER_TEMP/application-fixture.yaml")
+            expected=$(jq -er --arg name "$app" '.applications[] | select(.name == $name) | .image' kubernetes/images.lock.json)
+            test "$actual" = "$expected"
+            [[ "$actual" =~ @sha256:[0-9a-f]{64}$ ]]
+          done
+          test -z "$(yq -rN 'select(.kind == "Secret" or .kind == "PersistentVolume" or .kind == "PersistentVolumeClaim") | .kind' "$RUNNER_TEMP/application-fixture.yaml")"
+          bash -n tests/kubernetes/applications/verify.sh
+      - name: Create one-node kind and synthetic runtime credentials
+        run: |
+          set -euo pipefail
+          set +x
+          kind create cluster --name "$CI_CLUSTER" --kubeconfig "$KUBECONFIG" \
+            --config tests/kubernetes/applications/kind.yaml \
+            --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5 --wait 180s
+          test "$(kubectl config current-context)" = "kind-$CI_CLUSTER"
+          test "$(kubectl get nodes -o name | wc -l)" -eq 1
+          git rev-parse HEAD > "$CI_EVIDENCE/revision"
+          kubectl version -o json > "$CI_EVIDENCE/kubernetes-version.json"
+          kind version > "$CI_EVIDENCE/kind-version"
+          kubectl apply --server-side --field-manager=ci-applications -k kubernetes/namespaces
+          umask 077
+          mkdir -p "$CI_CREDENTIAL_DIR"
+          printf 'kitci%s' "$(openssl rand -hex 8)" > "$CI_CREDENTIAL_DIR/username"
+          printf '%s' "$(openssl rand -hex 24)" > "$CI_CREDENTIAL_DIR/password"
+          kubectl -n kit-apps create secret generic transmission-rpc-auth \
+            --from-file=username="$CI_CREDENTIAL_DIR/username" --from-file=password="$CI_CREDENTIAL_DIR/password"
+          kubectl apply --server-side --field-manager=ci-applications -f "$RUNNER_TEMP/application-fixture.yaml"
+      - name: Verify Jellyfin readiness and authenticated read-only Transmission RPC
+        run: bash tests/kubernetes/applications/verify.sh
+      - name: Preserve scoped observations and remove the disposable cluster
+        if: always()
+        run: |
+          set -euo pipefail
+          set +x
+          mkdir -p "$CI_EVIDENCE"
+          delete_failed=false
+          printf '%s\n' 'One-node disposable kind using actual pinned Jellyfin and LinuxServer Transmission bases. CI-only emptyDir storage and synthetic runtime credentials; Jellyfin /health and public API; Transmission HTTP 401/401/409, JSON-RPC 2.0 session_get, empty torrent_get and idle session_stats. DHT/PEX/LPD/UPnP and automatic torrent starts disabled. No torrents added, downloads, media playback, NFS, durable data, production authentication, ingress/TLS or live estate claims.' > "$CI_EVIDENCE/scope.txt"
+          if command -v kind >/dev/null && kind get clusters | grep -Fxq "$CI_CLUSTER"; then
+            if command -v kubectl >/dev/null && [[ "$(kubectl config current-context 2>/dev/null)" == "kind-$CI_CLUSTER" ]]; then
+              kubectl get events -A --sort-by=.lastTimestamp > "$CI_EVIDENCE/events.txt" 2>&1 || true
+              kubectl get pods -A -o wide > "$CI_EVIDENCE/pods.txt" 2>&1 || true
+              kubectl -n kit-apps get deployments,services -o json |
+                jq '{items:[.items[] | {kind,metadata:{name:.metadata.name,generation:.metadata.generation},status}]}' > "$CI_EVIDENCE/application-status.json" 2>/dev/null || true
+              kubectl -n kit-apps logs deployment/jellyfin --tail=200 > "$CI_EVIDENCE/jellyfin.log" 2>&1 || true
+              # Do not export Secrets, client temporary files, RPC headers, or
+              # Transmission configuration/daemon logs that could hold auth data.
+            fi
+            kind delete cluster --name "$CI_CLUSTER" || delete_failed=true
+          fi
+          rm -f -- "$KUBECONFIG" "$CI_CREDENTIAL_DIR/username" "$CI_CREDENTIAL_DIR/password"
+          rmdir "$CI_CREDENTIAL_DIR" 2>/dev/null || true
+          (cd "$CI_EVIDENCE"; find . -maxdepth 1 -type f ! -name CHECKSUMS -print0 | sort -z | xargs -0 sha256sum > CHECKSUMS)
+          test "$delete_failed" = false
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: application-integration-${{ github.sha }}
+          path: ${{ env.CI_EVIDENCE }}
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,68 @@
+---
+- name: Read the current kernel boot identity
+  ansible.builtin.slurp: {src: /proc/sys/kernel/random/boot_id}
+  register: libvirt_boot_before
+
+- name: Inspect the source migration reboot witness
+  ansible.builtin.stat: {path: "{{ libvirt_recovery }}/reboot.json", follow: false}
+  register: libvirt_reboot_stat
+
+- name: Read a previously published reboot intent or result
+  ansible.builtin.slurp: {src: "{{ libvirt_recovery }}/reboot.json"}
+  register: libvirt_reboot_blob
+  when: libvirt_reboot_stat.stat.exists
+
+- name: Retain the original pre-reboot identity across controller interruption
+  ansible.builtin.set_fact:
+    libvirt_reboot_record: "{{ libvirt_reboot_blob.content | b64decode | from_json if libvirt_reboot_stat.stat.exists else
+      {'before': libvirt_boot_before.content | b64decode | trim, 'contract': libvirt_contract.sha256} }}"
+
+- name: Publish reboot intent before requesting a reboot
+  ansible.builtin.copy:
+    dest: "{{ libvirt_recovery }}/reboot.json"
+    content: "{{ libvirt_reboot_record | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0600'
+    force: false
+
+- name: Recheck guest quiescence before an outstanding reboot
+  ansible.builtin.command:
+    argv: ["{{ libvirt_prefix }}/bin/virsh", --readonly, -c, 'qemu:///system', list, --uuid]
+  register: libvirt_reboot_guests
+  changed_when: false
+  failed_when: libvirt_reboot_guests.rc != 0 or libvirt_reboot_guests.stdout | trim != ''
+  when: libvirt_reboot_record.before == libvirt_boot_before.content | b64decode | trim
+
+- name: Reboot only while the admitted migration has no QEMU writers
+  ansible.builtin.include_tasks: "{{ homelab_checkout }}/ansible/target_reboot.yaml"
+  when:
+    - target_admission is defined
+    - libvirt_reboot_record.before == libvirt_boot_before.content | b64decode | trim
+
+- name: Reboot an authenticated controller-connected target
+  ansible.builtin.reboot:
+    reboot_timeout: 300
+    connect_timeout: 5
+    post_reboot_delay: 3
+  when:
+    - target_admission is not defined
+    - libvirt_reboot_record.before == libvirt_boot_before.content | b64decode | trim
+
+- name: Read the post-reboot kernel identity
+  ansible.builtin.slurp: {src: /proc/sys/kernel/random/boot_id}
+  register: libvirt_boot_after
+
+- ansible.builtin.assert:
+    that:
+      - libvirt_reboot_record.contract == libvirt_contract.sha256
+      - libvirt_reboot_record.before != libvirt_boot_after.content | b64decode | trim
+
+- name: Verify resolver persistence before any post-reboot package or bridge work
+  ansible.builtin.command:
+    argv: [/usr/bin/timeout, '8', /usr/bin/getent, ahostsv4, "{{ item }}"]
+  loop: "{{ stage.dns_names + ['deb.debian.org', 'download.libvirt.org'] }}"
+  changed_when: false
+
+- ansible.builtin.include_tasks: verify_kvm_device.yml
+- ansible.builtin.include_tasks: source_verify.yml

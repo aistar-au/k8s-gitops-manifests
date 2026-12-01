@@ -1,0 +1,162 @@
+---
+- name: Read the R4 API record independently of completed stage journals
+  ansible.builtin.include_tasks: observe_dns_record.yaml
+  vars:
+    dns_record: {resolver: "{{ launch.data.api_dns.resolver }}", fqdn: "{{ kubernetes_api }}", address: "{{ guest_evidence[cp].address }}"}
+  when: launch.data.api_dns | default(none) is not none
+
+- name: Publish the authenticated API lease on R4
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job:
+      role: r4_api_dns
+      name: "api-dns-{{ cluster }}"
+      targets: "{{ launch.data.api_dns.targets }}"
+      phase: "{{ phase }}"
+      observation: {needs_apply: "{{ not r4_dns_current.converged }}"}
+      args: {cluster: "{{ cluster }}", fqdn: "{{ kubernetes_api }}", address: "{{ guest_evidence[cp].address }}",
+             resolver: "{{ launch.data.api_dns.resolver }}"}
+  when: launch.data.api_dns | default(none) is not none
+
+- name: Publish optional extra public-domain API SAN records on R4
+  ansible.builtin.include_tasks: extra_api_dns.yaml
+  loop: "{{ extra_domain_api_records | default([]) }}"
+  loop_control: {loop_var: extra_api_item, label: "{{ extra_api_item.fqdn }}"}
+  when: launch.data.api_dns | default(none) is not none
+
+- name: Verify every DNS name in the Kubernetes API certificate
+  ansible.builtin.include_tasks: cluster_dns.yaml
+  loop: "{{ api_certificate_names | reject('equalto', guests[cp].ansible_host) | list }}"
+  loop_control: {loop_var: api_dns_name}
+
+- name: Preserve the API address already used by owned Kubernetes state
+  homelab_record_owner: {kind: api-endpoint, key: "{{ cluster }}", value: "{{ kubernetes_api }}"}
+  register: ownership_update
+  no_log: true
+
+- ansible.builtin.include_tasks: publish_checkpoint.yaml
+  vars: {checkpoint: "{{ ownership_update }}"}
+  when: ownership_update.documents | length > 0
+
+- name: Acquire and verify the pinned controller kubectl client
+  ansible.builtin.include_tasks: assets.yaml
+  vars:
+    controller_arch: "{{ 'arm64' if context.mac_facts.architecture in ['arm64', 'aarch64'] else 'amd64' }}"
+    controller_kubectl: "{{ releases.controller_clients[kube_version]['darwin_' + controller_arch]
+      if context.mac_facts.os == 'Darwin' else releases.kubernetes[kube_version][controller_arch].kubectl }}"
+    asset_pins:
+      kubectl: "{{ controller_kubectl | combine({'executable': true}) }}"
+
+- name: Read the checked-in native Calico manifest and verify its SHA-256
+  ansible.builtin.command:
+    argv: [/usr/bin/gzip, -dc, "{{ homelab_checkout | default(playbook_dir + '/..') }}/{{ context.calico_manifest_path }}"]
+    strip_empty_ends: false
+  vars:
+    calico_pin: "{{ (releases.calico.values() | first).calico }}"
+  register: calico_source
+  changed_when: false
+  failed_when: calico_source.rc != 0 or (calico_source.stdout | hash('sha256')) != calico_pin.sha256
+  when: (phase | homelab_journal_stage('kubeadm-' + cluster)).state | default('') != 'done'
+  no_log: true
+
+- name: Reconcile the admitted control plane and native Calico BGP
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job:
+      role: control_plane
+      name: "kubeadm-{{ cluster }}"
+      targets: "{{ {cp: guests[cp]} }}"
+      phase: "{{ phase }}"
+      timeout: 500
+      args:
+        config: "{{ lookup('ansible.builtin.template', 'templates/kubeadm.yaml.j2') }}"
+        lan_dns: "{{ {'zones': launch.data.api_dns.coredns_zones, 'resolver': launch.data.api_dns.resolver}
+          if launch.data.api_dns is not none else none }}"
+        manifests:
+          calico: "{{ lookup('ansible.builtin.template', 'templates/calico.yaml.j2') }}"
+          verifier: "{{ lookup('ansible.builtin.file', 'templates/verifier.yaml', rstrip=false) }}"
+  when: (phase | homelab_journal_stage('kubeadm-' + cluster)).state | default('') != 'done'
+
+- name: Verify the preserved private Kubernetes read credential on repeat
+  when: (phase | homelab_journal_stage('kubeadm-' + cluster)).state | default('') == 'done'
+  block:
+    - name: Observe kubeconfig bytes and permissions
+      ansible.builtin.stat:
+        path: "{{ verifier_config | homelab_trusted_file(true) }}"
+        checksum_algorithm: sha256
+      register: client
+      no_log: true
+    - name: Require the credential identity recorded at the admitted API endpoint
+      ansible.builtin.assert:
+        that: >-
+          (phase | homelab_journal_stage('kubeadm-' + cluster)).evidence == ({'api': kubernetes_api, 'client': client.stat.checksum} | homelab_digest)
+      no_log: true
+
+- name: Join each sealed worker to the admitted control plane
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: workers, name: "join-{{ worker }}", targets: "{{ {worker: guests[worker]} }}", phase: "{{ phase }}", timeout: 320,
+          delegates: "{{ {cp: guests[cp]} }}",
+          args: "{{ {'control_plane': cp, 'api': kubernetes_api} | combine({'node_name': worker + node_suffix} if node_domain else {}) }}"}
+  loop: "{{ members | selectattr('role', 'equalto', 'worker') | map(attribute='name') | list }}"
+  loop_control: {loop_var: worker}
+
+- name: Reconcile and observe the sealed cluster witnesses
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: "{{ cluster_job | combine({'targets': {cp: guests[cp]}}) }}"
+  loop:
+    - {role: kubernetes_probe, name: "witness-{{ cluster }}", phase: "{{ phase }}", timeout: 500,
+       args: {manifest: "{{ lookup('ansible.builtin.template', 'templates/kubernetes-witness.yaml.j2') }}",
+              worker_nodes: "{{ members | selectattr('role', 'equalto', 'worker') | map(attribute='name')
+                | map('regex_replace', '$', node_suffix) | list }}"}}
+    - {role: cluster_observe, timeout: 220,
+       args: {lan_dns_name: "{{ host_id if lan.target_resolvers is defined else '' }}",
+              lan_dns_address: "{{ debian_lan_address }}"}}
+  loop_control: {loop_var: cluster_job, label: "{{ cluster_job.role }}"}
+
+- name: Require all enrolled Ready nodes, exact versions and native Calico BGP
+  ansible.builtin.assert:
+    that:
+      - live.readyz == 'ok' and live.peers == []
+      - live.mesh and live.bgp_ready == members | length
+      - (live.cross_node | sort) == (kubernetes_nodes | sort)
+      - live.pools | length == 1 and live.pools[0].spec.cidr == cidrs.pods
+      - live.pools[0].spec.ipipMode == 'Never' and live.pools[0].spec.vxlanMode == 'Never'
+      - live.nodes | map(attribute='metadata.name') | sort == kubernetes_nodes | sort
+      - live.nodes | rejectattr('status.nodeInfo.kubeletVersion', 'equalto', kube_version) | list | length == 0
+      - live.nodes | rejectattr('status.nodeInfo.containerRuntimeVersion', 'equalto', 'containerd://' + runtime_version) | list | length == 0
+      - live.ca != live.etcd_ca
+      - live.ca not in previous_cas and live.etcd_ca not in previous_cas
+  vars:
+    live: "{{ role_result.data[cp] }}"
+    previous_cas: "{{ (cluster_evidence.values() | map(attribute='cluster_ca') | list) +
+      (cluster_evidence.values() | map(attribute='etcd_ca') | list) }}"
+  no_log: true
+
+- name: Require a Ready condition on each owned node
+  ansible.builtin.assert:
+    that: item.status.conditions | selectattr('type', 'equalto', 'Ready') | selectattr('status', 'equalto', 'True') | list | length == 1
+  loop: "{{ role_result.data[cp].nodes }}"
+  no_log: true
+
+- name: Retain guest-local Kubernetes health and PKI evidence
+  ansible.builtin.set_fact:
+    cluster_evidence: "{{ cluster_evidence | combine({cluster: {'nodes': members | length, 'calico_bgp': true,
+      'cluster_ca': role_result.data[cp].ca, 'etcd_ca': role_result.data[cp].etcd_ca}}) }}"
+    controls: "{{ (controls | default({})) | combine({cluster: cp}) }}"
+  no_log: true
+
+- name: Observe the API independently from the Mac with read-only credentials
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    kubectl: ["{{ asset_files.kubectl.path }}", "--kubeconfig={{ verifier_config }}", "--cache-dir={{ context.state }}/kubectl-cache", --request-timeout=8s]
+    job: {role: local_probe, targets: "{{ verifier }}",
+          args: {commands: "{{ [kubectl + ['get', '--raw', '/readyz'], kubectl + ['get', 'nodes', '-o', 'json']] }}"}}
+
+- name: Require the independently observed API readiness and node identities
+  ansible.builtin.assert:
+    that:
+      - role_result.data[mac_id].stdout[0] == 'ok'
+      - (role_result.data[mac_id].stdout[1] | from_json)['items'] | map(attribute='metadata.name') | sort == kubernetes_nodes | sort
+  no_log: true

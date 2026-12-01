@@ -1,0 +1,100 @@
+---
+- name: Read immutable host keys from the ledger
+  homelab_record_owner: {kind: server-key}
+  register: host_keys
+  no_log: true
+
+- name: Compose the private pins from the immutable guest key records
+  ansible.builtin.copy:
+    dest: "{{ context.state }}/guest-known-hosts"
+    mode: '0600'
+    content: |-
+      {% for name, key in host_keys.data | dictsort %}
+      {{ name }} {{ key | homelab_key_line }}
+      {% endfor %}
+  check_mode: "{{ context.verification_only }}"
+  register: pins
+  no_log: true
+
+- ansible.builtin.assert:
+    that: not pins.changed
+    fail_msg: The existing guest SSH pins differ from the owned identities
+  when: context.verification_only
+
+- name: Select upstream leases and immutable API endpoints for the admitted guests
+  ansible.builtin.set_fact:
+    leases: "{{ prior_dhcp.leases | default({}) | combine(captured.data[host_id] if missing_macs else {}) }}"
+    guest_inventory: {}
+  no_log: true
+
+- name: Require sealed MAC, enrolled DHCP provider, reserved endpoints and unique IPv4 leases
+  ansible.builtin.assert:
+    that:
+      - item.mac in leases and item.name in host_keys.data
+      - leases[item.mac].mac == item.mac and leases[item.mac].name == item.name and leases[item.mac].provider == lan.server
+      - leases[item.mac].address | homelab_in_lan(lan.cidr)
+      - leases[item.mac].address not in ([lan.server, lan.gateway, lan.verifier] + (([lan.dhcp_cidr] + lan.static) | map('split', '/') | map('first') | list))
+      - (leases.values() | selectattr('address', 'equalto', leases[item.mac].address) | list | length) == 1
+  loop: "{{ nodes }}"
+  no_log: true
+
+- name: Build explicit pinned inventory without using discovery aliases
+  ansible.builtin.set_fact:
+    guest_inventory: "{{ guest_inventory | combine({item.name: guest_transport}) }}"
+  vars:
+    guest_transport:
+      ansible_connection: ssh
+      ansible_host: "{{ leases[item.mac].address }}"
+      ansible_user: homelab
+      ansible_become: true
+      ansible_python_interpreter: /usr/bin/python3
+      ansible_ssh_private_key_file: "{{ guest_identity }}"
+      ansible_ssh_common_args: >-
+        -o IdentitiesOnly=yes -o HostKeyAlias={{ item.name }} -o UserKnownHostsFile="{{ context.state }}/guest-known-hosts"
+        -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no
+  loop: "{{ nodes }}"
+  no_log: true
+
+- name: Publish derived node FQDNs through the enrolled R4 authority
+  ansible.builtin.include_tasks: node_dns.yaml
+  loop: "{{ nodes }}"
+  loop_control: {loop_var: dns_node, label: "{{ dns_node.name }}"}
+  when: node_domain | length > 0 and launch.data.api_dns | default(none) is not none
+
+- name: Resolve the configured guest FQDNs from Debian
+  ansible.builtin.command:
+    argv: "{{ ['/bin/sh', '-c', dns_probe, 'guest-dns'] + (nodes | map(attribute='name')
+      | map('regex_replace', '$', '.' + guest_dns_domain) | list) }}"
+  vars:
+    dns_probe: |
+      for name do
+        getent ahostsv4 "$name" | awk -v name="$name" '{print name, $1}'
+      done
+  delegate_to: "{{ host_id }}"
+  register: guest_dns
+  changed_when: false
+  when: not repeat_pass | default(false) and guest_dns_domain | length > 0
+
+- name: Require every configured Kubernetes node FQDN to match its authenticated lease
+  ansible.builtin.assert:
+    that:
+      - guest_name | length <= 63 and guest_name is match(fqdn_pattern)
+      - guest_dns.stdout_lines | select('match', '^' + (guest_name | regex_escape) + ' ') | unique | list == [guest_name + ' ' + lease_address]
+    fail_msg: "R4 node DNS for {{ guest_name }} does not match its authenticated lease {{ lease_address }}."
+  vars:
+    guest_name: "{{ item.name }}{{ node_suffix }}"
+    lease_address: "{{ leases[item.mac].address }}"
+  loop: "{{ nodes }}"
+  loop_control: {label: "{{ guest_name }}"}
+  when: node_domain | length > 0 and not repeat_pass | default(false)
+
+- name: Verify each pinned endpoint is directly reachable over the independent wired LAN
+  ansible.builtin.include_tasks: routes.yaml
+  vars:
+    route_addresses: "{{ guests.values() | map(attribute='ansible_host') | list }}"
+
+- ansible.builtin.include_tasks: bind_endpoints.yaml
+  vars:
+    job: {role: guest_observe, targets: "{{ guests }}"}
+    endpoint_group: homelab_guests
+  when: parallel_guest_boot | default(false)

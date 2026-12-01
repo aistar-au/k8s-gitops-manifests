@@ -1,0 +1,56 @@
+---
+- name: Wait for authenticated guest SSH readiness when convergence requires it
+  ansible.builtin.wait_for_connection:
+    timeout: 90
+    connect_timeout: 5
+    sleep: 3
+  when: stage.wait_for_ready | default(false)
+  changed_when: false
+
+- name: Check persistent Homelab guest instance identity before cloud-init fallback
+  ansible.builtin.stat:
+    path: /etc/homelab/instance-id
+    follow: false
+  register: homelab_instance_marker
+  changed_when: false
+  no_log: true
+
+- name: Read guest boot, instance identity, addresses, routes and DHCP lease
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop:
+    - [/usr/bin/cat, /proc/sys/kernel/random/boot_id]
+    - [/usr/bin/cat, "{{ '/etc/homelab/instance-id' if homelab_instance_marker.stat.exists else '/var/lib/cloud/data/instance-id' }}"]
+    - [/usr/sbin/ip, -j, address, show, dev, lan0]
+    - [/usr/sbin/ip, -j, route, show]
+    - [/usr/bin/networkctl, --no-pager, --json=short, status, lan0]
+    - [/usr/bin/hostname]
+    - [/usr/bin/cat, /etc/machine-id]
+  register: guest_identity_check
+  until: guest_identity_check.rc == 0
+  retries: "{{ 5 if stage.wait_for_ready | default(false) else 1 }}"
+  delay: 2
+  changed_when: false
+  no_log: true
+
+- name: Read exact networkd lease table for the enrolled guest interface
+  ansible.builtin.command:
+    argv: [/usr/bin/cat, "/run/systemd/netif/leases/{{ (guest_identity_check.results[2].stdout | from_json)[0].ifindex }}"]
+  register: guest_lease
+  until: guest_lease.rc == 0
+  retries: "{{ 5 if stage.wait_for_ready | default(false) else 1 }}"
+  delay: 2
+  changed_when: false
+  no_log: true
+
+- name: Record authenticated guest observations
+  ansible.builtin.set_fact:
+    homelab_result:
+      boot_id: "{{ guest_identity_check.results[0].stdout }}"
+      instance: "{{ guest_identity_check.results[1].stdout }}"
+      interface: "{{ (guest_identity_check.results[2].stdout | from_json)[0] }}"
+      routes: "{{ guest_identity_check.results[3].stdout | from_json }}"
+      networkd: "{{ guest_identity_check.results[4].stdout | from_json }}"
+      name: "{{ guest_identity_check.results[5].stdout }}"
+      machine_id: "{{ guest_identity_check.results[6].stdout }}"
+      leases: "{{ guest_lease.stdout_lines }}"

@@ -1,0 +1,53 @@
+---
+- name: Select a distinct scheduled witness and its Service IP
+  ansible.builtin.set_fact:
+    peer_witness: "{{ (cluster_checks.results[5].stdout | from_json)['items'] |
+      rejectattr('spec.nodeName', 'eq', witness.spec.nodeName) | first }}"
+  no_log: true
+
+- name: Read Service IP of the different node's witness
+  ansible.builtin.set_fact:
+    peer_service: "{{ (cluster_checks.results[6].stdout | from_json)['items'] |
+      selectattr('metadata.name', 'eq', peer_witness.metadata.name) | first }}"
+  no_log: true
+
+- name: Verify explicit DNS and both peer payload paths in one read-only exec
+  ansible.builtin.command:
+    expand_argument_vars: false
+    argv:
+      - "{{ guest_bin }}/kubectl"
+      - "--kubeconfig={{ guest_admin }}"
+      - --request-timeout=24s
+      - exec
+      - -n
+      - homelab-verify
+      - "{{ witness.metadata.name }}"
+      - --
+      - /bin/sh
+      - -ec
+      - |
+        dns=$(nslookup "$1" "$2")
+        case "$dns" in *"$3"*) ;; *) exit 1 ;; esac
+        for ip in "$4" "$3"; do
+          payload=$(wget -T 4 -qO- "http://$ip:8080/identity")
+          [ "$payload" = "$5" ]
+        done
+        if [ -n "${6:-}" ]; then
+          reply=$(nslookup -type=A "$6" "$2")
+          address=$(printf '%s\n' "$reply" | awk '/^Name:/ { answer=1 } answer && /^Address:/ { print $2 }')
+          [ "$address" = "$7" ]
+        fi
+      - witness
+      - "{{ peer_witness.metadata.name }}.homelab-verify.svc.cluster.local"
+      - "{{ (cluster_checks.results[7].stdout | from_json).spec.clusterIP }}"
+      - "{{ peer_service.spec.clusterIP }}"
+      - "{{ peer_witness.status.podIP }}"
+      - "{{ peer_witness.spec.nodeName }}"
+      - "{{ stage.lan_dns_name | default('') }}"
+      - "{{ stage.lan_dns_address | default('') }}"
+  changed_when: false
+  no_log: true
+
+- name: Attribute the observed connectivity to the actual source node
+  ansible.builtin.set_fact:
+    witnessed_nodes: "{{ witnessed_nodes + [witness.spec.nodeName] }}"

@@ -1,0 +1,256 @@
+---
+- name: Observe the registered predecessor until its complete process scope drains
+  ansible.builtin.command: {argv: [/usr/bin/systemctl, is-active, homelab-effect.service]}
+  delegate_to: "{{ execution_target | default(stage_target) }}"
+  register: target_predecessor_running
+  changed_when: false
+  failed_when: false
+  until: target_predecessor_running.stdout not in ['active', 'activating', 'reloading', 'deactivating']
+  retries: "{{ ((job.timeout | default(300)) | int / 3) | int + 2 }}"
+  delay: 3
+
+- name: Observe target identity and current durable writer epoch
+  ansible.builtin.raw: |
+    set -eu
+    cat /etc/machine-id
+    cat /proc/sys/kernel/random/boot_id
+    if test -f /var/lib/homelab/writer/authority; then
+      cat /var/lib/homelab/writer/authority
+    else
+      printf '0 none\n'
+    fi
+  delegate_to: "{{ execution_target | default(stage_target) }}"
+  become: true
+  changed_when: false
+  register: target_epoch_read
+  no_log: true
+
+- name: Bind this native target job to machine, boot, epoch and signed operation
+  ansible.builtin.set_fact:
+    target_epoch: "{{ target_epoch_read.stdout_lines[2].split()[0] | int + 1 }}"
+    target_operation: "{{ {'nonce': stage_ticket.data.identity.nonce, 'stage': stage_ticket.data.stage,
+      'role': stage_ticket.data.role, 'inputs': stage_ticket.data.inputs | homelab_digest,
+      'target': execution_target | default(stage_target), 'step': execution_tasks | default('main')} | homelab_digest }}"
+    target_writer_root: /var/lib/homelab/writer
+    target_source_root: "/var/lib/homelab/execution/{{ stage_ticket.data.source }}"
+    target_role_variables: {}
+  no_log: true
+
+- ansible.builtin.set_fact:
+    target_job_directory: "{{ target_writer_root }}/jobs/{{ target_operation }}/{{ target_epoch }}"
+  no_log: true
+
+- name: Stage the private verified Ansible runtime and signed source without host configuration effects
+  ansible.builtin.include_role:
+    name: target_runtime
+    apply: {delegate_to: "{{ execution_target | default(stage_target) }}", become: false}
+
+- name: Capture the native role's declared data dependencies
+  ansible.builtin.set_fact:
+    target_role_variables: "{{ target_role_variables | combine({item: lookup('vars', item)}) }}"
+  vars:
+    early_dependencies:
+      debian_resolver: [context, job]
+      apt_bootstrap: [context, job]
+      host_packages: [context, job, bridge_directory]
+      libvirt_services: [context, job]
+      bridge_apply: [context, job, bridge_directory]
+      bridge_commit: [context, job, bridge_directory]
+      r4_api_dns: [context, job, launch]
+    later_dependencies:
+    - context
+    - profile
+    - job
+    - installation_id
+    - host_id
+    - mac_id
+    - guest_runtime_root
+    - guest_bin
+    - kubeadm_directory
+    - guest_admin
+    - bridge_directory
+    - kube_version
+    - runtime_version
+    - nodes
+    - lan
+    - pool
+    - owner
+    - repeat_pass
+    - libvirt_cli
+    - worker_bootstrap
+  loop: "{{ early_dependencies.get(stage_ticket.data.role, later_dependencies) }}"
+  when: lookup('vars', item, default='__HOMELAB_ABSENT__') != '__HOMELAB_ABSENT__'
+  no_log: true
+
+- name: Seal the target job and its artifact path projection
+  ansible.builtin.set_fact:
+    target_job_document:
+      ticket: "{{ stage_ticket.data }}"
+      authority: "{{ stage_ticket.authority }}"
+      machine_id: "{{ target_epoch_read.stdout_lines[0] }}"
+      boot_id: "{{ target_epoch_read.stdout_lines[1] }}"
+      root: "{{ target_writer_root }}"
+      epoch: "{{ target_epoch | int }}"
+      operation: "{{ target_operation }}"
+      target: "{{ execution_target | default(stage_target) }}"
+      tasks_from: "{{ execution_tasks | default('main') }}"
+      result: "{{ target_job_directory }}/result.json"
+      inputs_sha256: "{{ stage_ticket.data.inputs | homelab_digest }}"
+      files: "{{ target_input_files }}"
+      path_map: "{{ target_input_map }}"
+      variables: "{{ target_role_variables }}"
+  no_log: true
+
+- name: Transfer the sealed native job into incoming storage
+  ansible.builtin.copy:
+    dest: "{{ target_incoming.path }}/job.json"
+    content: "{{ target_job_document | to_nice_json }}\n"
+    mode: '0600'
+  delegate_to: "{{ execution_target | default(stage_target) }}"
+  no_log: true
+
+- name: Register the exact native Ansible job under target-local admission
+  ansible.builtin.raw: |
+    set -eu
+    umask 077
+    test "$(cat /etc/machine-id)" = {{ target_epoch_read.stdout_lines[0] | quote }}
+    test "$(cat /proc/sys/kernel/random/boot_id)" = {{ target_epoch_read.stdout_lines[1] | quote }}
+    test ! -L /var/lib/homelab
+    install -d -m 0700 {{ target_writer_root | quote }}
+    test ! -L {{ (target_writer_root + '/admission.lock') | quote }}
+    exec 9>>{{ (target_writer_root + '/admission.lock') | quote }}
+    flock -x -w 15 9
+    if test -f {{ (target_writer_root + '/authority') | quote }}; then
+      read -r old_epoch old_operation < {{ (target_writer_root + '/authority') | quote }}
+    else
+      old_epoch=0 old_operation=none
+    fi
+    test "$old_epoch" = {{ (target_epoch | int - 1) | string | quote }}
+    active=$(systemctl list-units --all --plain --no-legend --no-pager --state=active,activating,reloading,deactivating 'homelab-effect*' 'homelab-reboot-*' 'homelab-bridge-dispatch*' 'homelab-bridge-emergency*' 'homelab-bridge-commit*' 'homelab-bridge-boot*')
+    test -z "$active" || { printf 'UNRESOLVED_TRANSACTION: target effect remains active\n' >&2; exit 75; }
+    queued=$(systemctl list-jobs --plain --no-legend --no-pager)
+    if printf '%s\n' "$queued" | grep -Eq 'homelab-(effect|reboot-|bridge-(dispatch|emergency|commit|boot))'; then exit 75; fi
+    if test -f /var/lib/homelab/bridge/state && grep -Eq '^(pending|rollback-pending)$' /var/lib/homelab/bridge/state; then
+      case {{ stage_ticket.data.role | quote }} in
+        bridge_apply|bridge_commit) ;;
+        *) printf 'UNRESOLVED_TRANSACTION: NIC ownership awaits confirmation or rollback\n' >&2; exit 75 ;;
+      esac
+    fi
+    if test -f {{ (target_writer_root + '/pending') | quote }}; then
+      read -r pending_operation pending_result < {{ (target_writer_root + '/pending') | quote }}
+      if test "$pending_operation" != {{ target_operation | quote }}; then
+        test -f "$pending_result.terminal" && test "$(cat "$pending_result.terminal")" = done || {
+          printf 'UNRESOLVED_TRANSACTION: predecessor has no authenticated completion\n' >&2
+          exit 75
+        }
+      fi
+    fi
+    test -z "$(dpkg --audit)" || { printf 'UNRESOLVED_TRANSACTION: package database requires read-back\n' >&2; exit 75; }
+    printf '%s  %s\n' {{ target_source_bundle.stat.checksum | quote }} {{ (target_incoming.path + '/source.tar.gz') | quote }} | sha256sum -c -
+    if test ! -d {{ target_runtime_root | quote }}; then
+      install -d -m 0700 {{ (target_runtime_root | dirname) | quote }}
+      cp -a -- {{ (target_incoming.path + '/runtime') | quote }} {{ target_runtime_root | quote }}
+      chown -R root:root {{ target_runtime_root | quote }}
+      chmod -R go-rwx {{ target_runtime_root | quote }}
+    fi
+    if test ! -d {{ target_source_root | quote }}; then
+      install -d -m 0700 {{ target_source_root | quote }}
+      tar -xzf {{ (target_incoming.path + '/source.tar.gz') | quote }} -C {{ target_source_root | quote }}
+      chown -R root:root {{ target_source_root | quote }}
+      chmod -R go-rwx {{ target_source_root | quote }}
+    fi
+    test "$(stat -c %u:%a {{ target_source_root | quote }})" = 0:700
+    {{ (target_runtime_root + '/bin/python') | quote }} -IB {{ (target_source_root + '/ansible/runtime_bootstrap.py') | quote }} verify
+    install -d -m 0700 {{ target_job_directory | quote }}
+    cp -a -- {{ (target_incoming.path + '/artifacts') | quote }} {{ (target_job_directory + '/artifacts') | quote }}
+    chown -R root:root {{ (target_job_directory + '/artifacts') | quote }}
+    install -m 0600 {{ (target_incoming.path + '/job.json') | quote }} {{ (target_job_directory + '/job.json') | quote }}
+    printf '%s %s\n' {{ target_epoch | string | quote }} {{ target_operation | quote }} > {{ (target_writer_root + '/authority.next') | quote }}
+    sync -f {{ (target_writer_root + '/authority.next') | quote }}
+    mv -Tf {{ (target_writer_root + '/authority.next') | quote }} {{ (target_writer_root + '/authority') | quote }}
+    printf '%s %s\n' {{ target_operation | quote }} {{ (target_job_directory + '/result.json') | quote }} > {{ (target_writer_root + '/pending') | quote }}
+    sync -f {{ target_writer_root | quote }}
+    systemd-run --quiet --no-block --collect --unit=homelab-effect \
+      --property=Type=exec --property=ExitType=cgroup --property=KillMode=control-group \
+      --property=RuntimeMaxSec={{ job.timeout | default(300) }} \
+      /usr/bin/flock -x {{ (target_writer_root + '/execution.lock') | quote }} \
+      /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
+      ANSIBLE_CONFIG={{ target_source_root }}/ansible/target.cfg \
+      ANSIBLE_HOME={{ target_job_directory }}/ansible-home \
+      ANSIBLE_LOCAL_TEMP={{ target_job_directory }}/tmp \
+      HOMELAB_TARGET_JOB={{ target_job_directory }}/job.json \
+      {{ target_runtime_root }}/bin/python -IBm ansible.cli.playbook -i localhost, {{ target_source_root }}/ansible/target_job.yml
+    test "$(systemctl show --property=LoadState --value homelab-effect.service)" = loaded
+  delegate_to: "{{ execution_target | default(stage_target) }}"
+  become: true
+  register: target_registration
+  no_log: true
+
+- name: Wait for registered target work to finish without relying on the controller worker lifetime
+  ansible.builtin.command:
+    argv: [/usr/bin/systemctl, is-active, homelab-effect.service]
+  delegate_to: "{{ execution_target | default(stage_target) }}"
+  register: target_running
+  changed_when: false
+  failed_when: false
+  until: target_running.stdout not in ['active', 'activating', 'reloading', 'deactivating']
+  retries: "{{ ((job.timeout | default(300)) | int / 2) | int + 5 }}"
+  delay: 2
+  ignore_unreachable: true
+
+- name: Reconnect after a native networking transition
+  ansible.builtin.include_tasks: target_reconnect.yaml
+
+- name: Require the separately registered bridge dispatch to drain before another effect
+  ansible.builtin.command: {argv: [/usr/bin/systemctl, is-active, homelab-bridge-dispatch.service]}
+  delegate_to: "{{ execution_target | default(stage_target) }}"
+  register: target_bridge_dispatch
+  until: target_bridge_dispatch.stdout not in ['active', 'activating', 'deactivating', 'reloading']
+  retries: 60
+  delay: 2
+  changed_when: false
+  failed_when: false
+  when: stage_ticket.data.role == 'bridge_apply'
+
+- name: Read the exact target result under authenticated transport
+  ansible.builtin.slurp:
+    src: "{{ target_job_directory }}/result.json"
+  delegate_to: "{{ execution_target | default(stage_target) }}"
+  become: true
+  register: target_result
+  no_log: true
+
+- name: Require a terminal result for the admitted epoch and operation
+  ansible.builtin.assert:
+    that:
+      - (target_result.content | b64decode | from_json).epoch == target_epoch | int
+      - (target_result.content | b64decode | from_json).operation == target_operation
+      - (target_result.content | b64decode | from_json).state in ['done', 'reboot-requested']
+    fail_msg: UNRESOLVED_TRANSACTION target work needs authenticated recovery through the same playbook.
+
+- ansible.builtin.set_fact:
+    homelab_result: "{{ (target_result.content | b64decode | from_json).result }}"
+  no_log: true
+  when: (target_result.content | b64decode | from_json).state == 'done'
+
+- name: Resume the same signed operation after its registered reboot
+  when: (target_result.content | b64decode | from_json).state == 'reboot-requested'
+  block:
+    - name: Require bounded reboot succession
+      ansible.builtin.assert:
+        that: target_reboot_count | default(0) | int < 3
+    - ansible.builtin.set_fact:
+        target_reboot_count: "{{ target_reboot_count | default(0) | int + 1 }}"
+        target_reboot_before: "{{ (target_result.content | b64decode | from_json).boot_id }}"
+    - name: Wait for a new kernel identity through the pinned SSH transport
+      ansible.builtin.command: {argv: [/usr/bin/cat, /proc/sys/kernel/random/boot_id]}
+      delegate_to: "{{ execution_target | default(stage_target) }}"
+      register: target_reboot_after
+      until: target_reboot_after.rc | default(1) == 0 and target_reboot_after.stdout != target_reboot_before
+      retries: 90
+      delay: 3
+      ignore_unreachable: true
+      changed_when: false
+    - ansible.builtin.wait_for_connection: {timeout: 300, connect_timeout: 5, sleep: 2}
+      delegate_to: "{{ execution_target | default(stage_target) }}"
+    - ansible.builtin.include_tasks: target_execute.yaml

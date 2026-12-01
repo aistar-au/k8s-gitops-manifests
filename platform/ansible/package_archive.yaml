@@ -1,0 +1,35 @@
+---
+- name: Bind the archive transport to the complete authenticated package closure
+  ansible.builtin.set_fact:
+    package_archive_directory: "{{ asset_root }}/package-bundles/{{ package_closure | homelab_digest }}"
+- ansible.builtin.file:
+    path: "{{ package_archive_directory }}/members"
+    state: directory
+    mode: '0700'
+- name: Stage only the verified package members under their closed names
+  ansible.builtin.copy:
+    src: "{{ package_files[item.key].path }}"
+    dest: "{{ package_archive_directory }}/members/{{ item.key }}.deb"
+    remote_src: true
+    mode: '0600'
+  loop: "{{ package_closure.packages | dict2items }}"
+- ansible.builtin.copy:
+    dest: "{{ package_archive_directory }}/members.list"
+    content: "{{ package_closure.packages.keys() | sort | map('regex_replace', '$', '.deb') | join('\n') }}\n"
+    mode: '0600'
+- name: Create the self-contained package transport once
+  ansible.builtin.command:
+    argv: [/usr/bin/tar, -czf, "{{ package_archive_directory }}/packages.tar.gz", -C,
+           "{{ package_archive_directory }}/members", -T, "{{ package_archive_directory }}/members.list"]
+    creates: "{{ package_archive_directory }}/packages.tar.gz"
+  environment: {COPYFILE_DISABLE: '1'}
+- name: Validate archive members against the cryptographic package closure
+  ansible.builtin.assert:
+    that: (package_archive_directory + '/packages.tar.gz') | homelab_package_archive(package_closure)
+- ansible.builtin.stat:
+    path: "{{ package_archive_directory }}/packages.tar.gz"
+    checksum_algorithm: sha256
+    follow: false
+  register: package_archive_stat
+- ansible.builtin.set_fact:
+    package_tarball: {path: "{{ package_archive_directory }}/packages.tar.gz", sha256: "{{ package_archive_stat.stat.checksum }}"}

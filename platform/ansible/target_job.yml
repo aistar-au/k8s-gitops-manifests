@@ -1,0 +1,54 @@
+---
+- name: Execute one authenticated native Ansible target stage under its OS writer lease
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Validate target authority before loading role inputs
+      homelab_target_admission:
+      register: target_admission
+      no_log: true
+    - name: Bind only the variables emitted by the admitted controller stage
+      ansible.builtin.include_tasks: target_bind_variables.yaml
+    - ansible.builtin.set_fact:
+        stage_ticket: {data: "{{ target_admission.job.ticket }}"}
+        stage_target: "{{ target_admission.job.ticket.targets | first }}"
+        stage: "{{ target_admission.job.ticket.inputs | homelab_target_projection(target_admission.job.path_map) }}"
+        homelab_checkout: "{{ playbook_dir }}/.."
+        bridge_directory: /var/lib/homelab/bridge
+        token_root: "/var/lib/homelab/bootstrap-tokens/{{ target_admission.job.ticket.identity.nonce }}/{{ target_admission.job.ticket.stage | hash('sha256') }}"
+      no_log: true
+    - name: Run the authorized native role and publish its target read-back
+      block:
+        - ansible.builtin.include_role:
+            name: "{{ target_admission.job.ticket.role }}"
+            tasks_from: "{{ target_admission.job.tasks_from | default('main') }}"
+        - ansible.builtin.copy:
+            dest: "{{ target_admission.job.result }}"
+            content: "{{ {'state': 'done', 'epoch': target_admission.job.epoch,
+              'operation': target_admission.job.operation, 'result': homelab_result} | to_nice_json }}\n"
+            owner: root
+            group: root
+            mode: '0600'
+          no_log: true
+        - ansible.builtin.command: {argv: [/usr/bin/sync, -f, "{{ target_admission.job.result }}"]}
+          changed_when: false
+        - name: Publish target completion only after its read-back is durable
+          ansible.builtin.copy:
+            dest: "{{ target_admission.job.result }}.terminal"
+            content: "done\n"
+            owner: root
+            group: root
+            mode: '0600'
+        - ansible.builtin.command: {argv: [/usr/bin/sync, -f, "{{ target_admission.job.result }}.terminal"]}
+          changed_when: false
+      rescue:
+        - ansible.builtin.copy:
+            dest: "{{ target_admission.job.result }}"
+            content: "{{ {'state': 'failed', 'epoch': target_admission.job.epoch,
+              'operation': target_admission.job.operation} | to_nice_json }}\n"
+            owner: root
+            group: root
+            mode: '0600'
+          no_log: true
+        - ansible.builtin.fail: {msg: The authenticated target stage requires recovery through deploy.yml.}

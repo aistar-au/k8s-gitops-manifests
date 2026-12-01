@@ -1,0 +1,10 @@
+---
+- name: Publish the bridge transition after its native effects
+  ansible.builtin.copy:
+    dest: "{{ bridge_directory }}/state"
+    content: "{{ bridge_next_state }}\n"
+    owner: root
+    group: root
+    mode: '0600'
+- ansible.builtin.command: {argv: [/usr/bin/sync, -f, "{{ bridge_directory }}/state"]}
+  changed_when: false

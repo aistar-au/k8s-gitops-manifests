@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cluster-vars
+  namespace: flux-system
+# OFFLINE FIXTURE ONLY. Never include in a cluster bootstrap or Flux resource
+# root. Documentation-only addresses/ASNs; no site values or credentials.
+data:
+  CLUSTER_NAME: debian-a
+  POD_SUBNET: 172.16.0.0/16
+  GATEWAY_IP: 192.0.2.1
+  INGRESS_NODE_IP: 192.0.2.2
+  PUBLIC_PRIMARY_DOMAIN: example.test
+  PUBLIC_CANARY_DOMAIN: second.example.test
+  PUBLIC_OPS_DOMAIN: third.example.test
+  BGP_CLUSTER_ASN: "64496"
+  BGP_PEER_IP: 192.0.2.1
+  BGP_PEER_ASN: "64497"
+  BGP_CLIENT_CIDR: 203.0.113.0/24
+  GATEWAY_VIP: 198.51.100.10
+  MEDIA_NFS_SERVER: nfs.example.invalid
+  MEDIA_NFS_EXPORT: /exports/media

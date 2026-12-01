@@ -1,0 +1,15 @@
+---
+- ansible.builtin.include_tasks: sdk_effect.yml
+  vars:
+    r4_effect_kind: commit
+    r4_effect_command: |
+      SUDO_EDITOR='/bin/sh -s' /usr/bin/sudo -kn -e /etc/hosts <<'HOMELAB_DNS_COMMIT'
+      set -eu
+      test "$#" -eq 1
+      test "$(sed -n '/^# HOMELAB-DNS-WRITER /p' "$1")" = {{ r4_fence_data.line | quote }}
+      temporary=$(mktemp)
+      trap 'rm -f -- "$temporary"' EXIT
+      awk -v previous={{ r4_fence_data.line | quote }} -v committed={{ r4_fence_data.committed | quote }} \
+        '{ if ($0 == previous) print committed; else print }' "$1" > "$temporary"
+      cat "$temporary" > "$1"
+      HOMELAB_DNS_COMMIT

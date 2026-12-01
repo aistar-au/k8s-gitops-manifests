@@ -1,0 +1,37 @@
+---
+- name: Recheck scoped controller authorization at role entry
+  homelab_stage:
+    expected_roles: [guest_reboot]
+  no_log: true
+  tags: [always]
+
+- name: Observe a durable reboot witness for the owned new guest
+  ansible.builtin.slurp: {src: /var/lib/homelab/guest-reboot.json}
+  register: guest_reboot_witness
+  failed_when: false
+- ansible.builtin.slurp: {src: /proc/sys/kernel/random/boot_id}
+  register: guest_reboot_kernel
+- ansible.builtin.set_fact:
+    guest_reboot_before: "{{ (guest_reboot_witness.content | b64decode | from_json).before
+      if guest_reboot_witness.content is defined else guest_reboot_kernel.content | b64decode | trim }}"
+- ansible.builtin.copy:
+    dest: /var/lib/homelab/guest-reboot.json
+    content: "{{ {'before': guest_reboot_before, 'nonce': stage_ticket.data.identity.nonce} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0600'
+    force: false
+- name: Reboot the owned new guest through registered target admission
+  ansible.builtin.include_tasks: "{{ homelab_checkout }}/ansible/target_reboot.yaml"
+  when: target_admission is defined and guest_reboot_before == guest_reboot_kernel.content | b64decode | trim
+- name: Reboot through authenticated controller transport
+  ansible.builtin.reboot:
+    reboot_timeout: 90
+    connect_timeout: 5
+    post_reboot_delay: 0
+  when: target_admission is not defined and guest_reboot_before == guest_reboot_kernel.content | b64decode | trim
+
+- name: Record authenticated reconnection
+  ansible.builtin.set_fact:
+    homelab_result:
+      reconnected: true

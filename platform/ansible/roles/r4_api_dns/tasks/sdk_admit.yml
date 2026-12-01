@@ -1,0 +1,20 @@
+---
+- ansible.builtin.include_tasks: sdk_effect.yml
+  vars:
+    r4_effect_kind: admit
+    r4_effect_command: |
+      digest=$(sha256sum /etc/hosts)
+      SUDO_EDITOR="/bin/sh -s ${digest%% *}" /usr/bin/sudo -kn -e /etc/hosts <<'HOMELAB_DNS_AUTHORITY'
+      set -eu
+      test "$#" -eq 2
+      digest=$(sha256sum < "$2")
+      test "${digest%% *}" = "$1"
+      authority=$(sed -n '/^# HOMELAB-DNS-WRITER /p' "$2")
+      if test -z "$authority"; then authority=-; fi
+      test "$authority" = {{ r4_fence_data.previous | quote }}
+      temporary=$(mktemp)
+      trap 'rm -f -- "$temporary"' EXIT
+      sed '/^# HOMELAB-DNS-WRITER /d' "$2" > "$temporary"
+      printf '\n%s\n' {{ r4_fence_data.line | quote }} >> "$temporary"
+      cat "$temporary" > "$2"
+      HOMELAB_DNS_AUTHORITY

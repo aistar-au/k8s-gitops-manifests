@@ -1,0 +1,36 @@
+---
+- name: Verify the pinned manifest bytes and requested Flux resource
+  ansible.builtin.assert:
+    that:
+      - config.path | homelab_trusted_file(true) == config.path
+      - lookup('file', config.path, rstrip=false) | hash('sha256') == config.sha256
+  no_log: true
+
+- name: Require manifest-only Flux resources and exact Git revisions
+  ansible.builtin.assert:
+    that:
+      - records | length > 0
+      - item is mapping and item.kind | default('') not in ['HelmRelease', 'HelmChart', 'Secret', 'List']
+      - item.apiVersion | default('') != 'kustomize.config.k8s.io/v1beta1'
+      - "'helm.toolkit.fluxcd.io' not in item.apiVersion | default('')"
+      - "'helm-controller' not in item.metadata.name | default('')"
+      - item.kind | default('') != 'GitRepository' or item.spec.ref.commit | default('') is match('^[a-f0-9]{40}$')
+    fail_msg: Flux input must contain rendered Kubernetes resources; build and review Kustomize inputs before admission.
+  vars:
+    records: "{{ lookup('file', config.path, rstrip=false) | from_yaml_all | reject('none') | list }}"
+  loop: "{{ records | default([none], true) }}"
+  no_log: true
+
+- name: Reconcile the exact Flux manifest
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: flux_apply, name: "flux-{{ cluster }}", targets: "{{ {controls[cluster]: guests[controls[cluster]]} }}",
+          args: "{{ config | combine({'manifest': lookup('file', config.path, rstrip=false)}) }}",
+          timeout: 310, phase: "{{ phase }}"}
+
+- name: Reobserve Flux readiness without applying manifests
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: local_probe, targets: "{{ {controls[cluster]: guests[controls[cluster]]} }}",
+          args: {commands: [["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", -n,
+                  "{{ config.namespace }}", wait, --for=condition=Ready, --timeout=15s, "kustomization/{{ config.name }}"]]}}

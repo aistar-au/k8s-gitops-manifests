@@ -1,0 +1,91 @@
+---
+- name: Allocate isolated cache storage
+  ansible.builtin.tempfile: {state: directory, prefix: homelab-assets-}
+  register: asset_test
+
+- name: Exercise cache hits and refusals through the production tasks
+  vars:
+    work: "{{ asset_test.path }}"
+    asset_root: "{{ work }}/artifacts"
+    context: {uid: "{{ lookup('ansible.builtin.pipe', 'id -u') | int }}"}
+    binary: fixture executable
+    archive: fixture image
+    binary_hash: "{{ binary | hash('sha256') }}"
+    archive_hash: "{{ archive | hash('sha512') }}"
+    binary_path: "{{ asset_root }}/sha256/{{ binary_hash }}"
+    archive_path: "{{ asset_root }}/sha512/{{ archive_hash }}"
+    directories: ["{{ asset_root }}", "{{ asset_root }}/sha256", "{{ asset_root }}/sha512"]
+    # An absent hostname fails before DNS. Cache hits never need the URL.
+    asset_pins:
+      binary: {url: 'https://', sha256: "{{ binary_hash }}", executable: true}
+      archive: {url: 'https://', sha512: "{{ archive_hash }}"}
+  block:
+    - name: Seed owned cache directories and a separate link target
+      ansible.builtin.file: {path: "{{ item }}", state: directory, mode: '0755'}
+      loop: "{{ directories + [work + '/link-target', work + '/.incoming'] }}"
+
+    - name: Seed matching artifacts with the opposite private file modes
+      ansible.builtin.copy: {dest: "{{ item.path }}", content: "{{ item.content }}", mode: "{{ item.mode }}"}
+      loop:
+        - {path: "{{ binary_path }}", content: "{{ binary }}", mode: '0600'}
+        - {path: "{{ archive_path }}", content: "{{ archive }}", mode: '0700'}
+
+    - name: Reconcile the cached artifact modes without contacting the source
+      ansible.builtin.include_tasks: ../ansible/assets.yaml
+
+    - name: Read the cache permissions
+      ansible.builtin.stat: {path: "{{ item }}", follow: false}
+      loop: "{{ directories + [binary_path, archive_path] }}"
+      register: cache_modes
+
+    - name: Verify the selected paths, checksums and private modes
+      ansible.builtin.assert:
+        that:
+          - cache_modes.results | map(attribute='stat.mode') | list == ['0700', '0700', '0700', '0700', '0600']
+          - cache_modes.results[3].stat.checksum == (binary | hash('sha1'))
+          - cache_modes.results[4].stat.checksum == (archive | hash('sha1'))
+          - "asset_files.binary == {'path': binary_path, 'sha256': binary_hash}"
+          - "asset_files.archive == {'path': archive_path, 'sha256': none}"
+
+    - name: Seed wrong bytes at the expected digest path
+      ansible.builtin.copy: {dest: "{{ binary_path }}", content: wrong artifact, mode: '0700'}
+
+    - name: Refuse a cached artifact whose bytes differ from the pin
+      block:
+        - ansible.builtin.include_tasks: ../ansible/assets.yaml
+        - ansible.builtin.fail: {msg: Wrong artifact bytes were accepted}
+      rescue:
+        - ansible.builtin.assert:
+            that: ansible_failed_task.name == 'Refuse symbolic links and foreign artifacts'
+
+    - name: Remove the scratch artifact to exercise a missing cache entry
+      ansible.builtin.file: {path: "{{ binary_path }}", state: absent}
+
+    - name: Refuse a missing artifact when the source cannot supply its bytes
+      block:
+        - ansible.builtin.include_tasks: ../ansible/assets.yaml
+        - ansible.builtin.fail: {msg: Missing artifact bytes were accepted}
+      rescue:
+        - ansible.builtin.assert:
+            that: ansible_failed_task.name == 'Acquire each HTTPS artifact by its exact pinned digest'
+
+    - name: Substitute a symlink for the SHA-256 cache directory
+      ansible.builtin.file: {path: "{{ asset_root }}/sha256", state: absent}
+
+    - name: Link the detached scratch directory into the cache
+      ansible.builtin.file: {path: "{{ asset_root }}/sha256", src: "{{ work }}/link-target", state: link}
+
+    - name: Refuse a symlinked cache directory before changing the target
+      block:
+        - ansible.builtin.include_tasks: ../ansible/assets.yaml
+        - ansible.builtin.fail: {msg: A symlinked cache directory was accepted}
+      rescue:
+        - ansible.builtin.stat: {path: "{{ work }}/link-target", follow: false}
+          register: cache_link_target
+        - ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Refuse linked or foreign cache directories'
+              - cache_link_target.stat.mode == '0755'
+  always:
+    - name: Remove the isolated cache test directory
+      ansible.builtin.file: {path: "{{ asset_test.path }}", state: absent}

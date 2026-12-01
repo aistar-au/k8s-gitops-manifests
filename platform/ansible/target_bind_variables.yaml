@@ -1,0 +1,7 @@
+---
+- name: Bind each admitted native role dependency by its exact variable name
+  ansible.builtin.set_fact:
+    "{{ native_dependency.key }}": "{{ native_dependency.value }}"
+  loop: "{{ target_admission.job.variables | dict2items }}"
+  loop_control: {loop_var: native_dependency}
+  no_log: true

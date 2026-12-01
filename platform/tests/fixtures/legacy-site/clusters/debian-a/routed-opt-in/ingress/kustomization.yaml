@@ -1,0 +1,24 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Add the separate Envoy VIP without removing the existing NGINX ingress.
+# NGINX CRDs are installed in Stage 1 (routed-opt-in/controllers) so upstream
+# CRD descriptions with literal ${} do not run through Stage 4 postBuild envsubst.
+# Keep Transmission and existing DNS/traffic unchanged until acceptance.
+resources:
+  - ../../../../k8s-yaml-manifest-init/manifests/upstream/nginx-ingress/ns-and-sa.yaml
+  - ../../../../k8s-yaml-manifest-init/manifests/upstream/nginx-ingress/rbac.yaml
+  - ../../infrastructure/ingress/nginx-ingress-hostnet.yaml
+  - ../../infrastructure/envoy-gateway
+patches:
+  # Namespace now belongs only to infrastructure-controllers, which has
+  # already protected it from pruning before this stage may reconcile.
+  - target:
+      version: v1
+      kind: Namespace
+      name: nginx-ingress
+    patch: |-
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: nginx-ingress
+      $patch: delete

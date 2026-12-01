@@ -1,0 +1,244 @@
+---
+- ansible.builtin.tempfile: {state: directory, prefix: homelab-invocation-test.}
+  register: inv_fixture
+
+- name: Exercise the root deploy.yml entrypoint, section tags, CLI refusal guards and flock exclusion
+  vars:
+    repo_root: "{{ (playbook_dir + '/..') | realpath }}"
+    empty_home: "{{ inv_fixture.path }}/empty-home"
+    disc_home: "{{ inv_fixture.path }}/disc-home"
+    bad_home: "{{ inv_fixture.path }}/bad-home"
+    lock_home: "{{ inv_fixture.path }}/lock-home"
+  block:
+    - ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0700'
+      loop: ["{{ empty_home }}", "{{ disc_home }}", "{{ bad_home }}", "{{ lock_home }}"]
+
+    - name: Verify deploy.yml exposes every section tag
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -IB, -m, ansible.cli.playbook, -i, inventory.ini, deploy.yml, --list-tags]
+        chdir: "{{ repo_root }}"
+      register: tag_list
+      changed_when: false
+
+    - ansible.builtin.assert:
+        that:
+          - "'discover' in tag_list.stdout"
+          - "'prerequisites' in tag_list.stdout"
+          - "'host' in tag_list.stdout"
+          - "'bridge' in tag_list.stdout"
+          - "'vms' in tag_list.stdout"
+          - "'k8s' in tag_list.stdout"
+          - "'reconcile' in tag_list.stdout"
+          - "'site' in tag_list.stdout"
+          - "'verify' in tag_list.stdout"
+
+    - name: Verify unsafe CLI flags are refused before creating controller state
+      ansible.builtin.command:
+        argv: "{{ [ansible_playbook_python, '-IB', '-m', 'ansible.cli.playbook', '-i', 'inventory.ini', 'deploy.yml'] + item }}"
+        chdir: "{{ repo_root }}"
+      environment:
+        HOME: "{{ bad_home }}"
+      register: bad_flag
+      failed_when: false
+      changed_when: false
+      loop:
+        - [--tags, bogus]
+        - [--skip-tags, discover]
+        - [--skip-tags, always]
+        - [--skip-tags, tagged]
+        - [--check]
+        - [--limit, localhost]
+        - [-e, fixture_value=1]
+
+    - ansible.builtin.stat: {path: "{{ bad_home }}/.local/state/homelab"}
+      register: bad_state
+
+    - ansible.builtin.assert:
+        that:
+          - item.rc != 0
+          - "(item.stdout + item.stderr) is search('INVALID_ADMISSION')"
+      loop: "{{ bad_flag.results }}"
+      loop_control: {label: "{{ item.item | join(' ') }}"}
+
+    - ansible.builtin.assert:
+        that: not bad_state.stat.exists
+
+    - name: Verify inherited Ansible plugin and role overrides are refused without creating state
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -IB, -m, ansible.cli.playbook, -i, inventory.ini, deploy.yml]
+        chdir: "{{ repo_root }}"
+      environment: "{{ {'HOME': bad_home} | combine({item: '/tmp/override'}) }}"
+      register: bad_env
+      failed_when: false
+      changed_when: false
+      loop: [ANSIBLE_ROLES_PATH, ANSIBLE_ACTION_PLUGINS, ANSIBLE_FILTER_PLUGINS, ANSIBLE_CALLBACK_PLUGINS]
+
+    - ansible.builtin.stat: {path: "{{ bad_home }}/.local/state/homelab"}
+      register: bad_env_state
+
+    - ansible.builtin.assert:
+        that:
+          - item.rc != 0
+          - "(item.stdout + item.stderr) is search('INVALID_ADMISSION')"
+      loop: "{{ bad_env.results }}"
+      loop_control: {label: "{{ item.item }}"}
+
+    - ansible.builtin.assert:
+        that: not bad_env_state.stat.exists
+
+    - name: Verify HOMELAB_FIXTURE_LEASE cannot bypass CLI refusal guards
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -IB, -m, ansible.cli.playbook, -i, inventory.ini, deploy.yml, -e, fixture_value=1]
+        chdir: "{{ repo_root }}"
+      environment:
+        HOME: "{{ bad_home }}"
+        HOMELAB_FIXTURE_LEASE: '1'
+      register: bad_fixture_env
+      failed_when: false
+      changed_when: false
+
+    - ansible.builtin.stat: {path: "{{ bad_home }}/.local/state/homelab"}
+      register: bad_fixture_state
+
+    - ansible.builtin.assert:
+        that:
+          - bad_fixture_env.rc != 0
+          - "(bad_fixture_env.stdout + bad_fixture_env.stderr) is search('INVALID_ADMISSION')"
+          - not bad_fixture_state.stat.exists
+
+    - name: Verify first-run proposal and repeat without a USER environment variable
+      ansible.builtin.command:
+        argv: [/usr/bin/env, -u, USER, "{{ ansible_playbook_python }}", -IB, -m, ansible.cli.playbook, -i, inventory.ini, deploy.yml, --tags, discover]
+        chdir: "{{ repo_root }}"
+      environment:
+        HOME: "{{ empty_home }}"
+        HOMELAB_PROPOSAL_ROOT: "{{ empty_home }}/.config/homelab"
+      loop: [1, 2]
+      register: proposal_attempts
+      changed_when: false
+      failed_when: proposal_attempts.rc != 2 or 'ansible-playbook -i inventory.ini deploy.yml' not in proposal_attempts.stdout
+
+    - ansible.builtin.stat: {path: "{{ empty_home }}/.config/homelab/homelab.yaml.proposed"}
+      register: proposed_stat
+
+    - ansible.builtin.assert:
+        that:
+          - proposed_stat.stat.isreg and proposed_stat.stat.mode == '0600'
+          - (lookup('file', empty_home + '/.local/state/homelab/discovery/discovery.json') | from_json).status == 'PENDING_APPROVAL'
+
+    - name: Create incomplete enrollment to exercise refusal before profile publication
+      ansible.builtin.file:
+        path: "{{ disc_home }}/.ssh"
+        state: directory
+        mode: '0700'
+
+    - ansible.builtin.copy:
+        dest: "{{ disc_home }}/.ssh/id_ed25519"
+        content: "fixture-ssh-key\n"
+        mode: '0600'
+
+    - name: Require physical enrollment before publishing an FQDN-derived profile
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -IB, -m, ansible.cli.playbook, -i, inventory.ini, deploy.yml, --tags, discover]
+        chdir: "{{ repo_root }}"
+      environment:
+        HOME: "{{ disc_home }}"
+      register: seeded_run
+      failed_when: false
+      changed_when: false
+
+    - ansible.builtin.stat: {path: "{{ disc_home }}/.config/homelab/homelab.yaml"}
+      register: seeded_stat
+
+    - ansible.builtin.assert:
+        that:
+          - seeded_run.rc != 0
+          - not seeded_stat.stat.exists
+
+    - name: Verify read-only OS flock contention refuses concurrent deploy.yml runs
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0700'
+      loop:
+        - "{{ lock_home }}/.local/state/homelab"
+        - "{{ lock_home }}/.local/state/homelab/reconcile.lock.d"
+
+    - ansible.builtin.copy:
+        dest: "{{ lock_home }}/.local/state/homelab/reconcile.lock.d/pid"
+        content: "contender-test\n"
+        mode: '0600'
+
+    - name: Hold an existing read-only lock descriptor without launching a Python subprocess
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -IB
+          - -c
+          - |
+            import fcntl, os, pathlib, sys, time
+            fd = os.open(sys.argv[1], os.O_RDONLY)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            deadline = time.monotonic() + 120
+            while not pathlib.Path(sys.argv[2]).exists() and time.monotonic() < deadline:
+                time.sleep(0.1)
+          - "{{ lock_home }}/.local/state/homelab/reconcile.lock.d/pid"
+          - "{{ lock_home }}/release"
+      async: 130
+      poll: 0
+      register: held_lock
+      changed_when: false
+
+    - name: Observe that the real OS lock is held before starting a contender
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -IB
+          - -c
+          - |
+            import fcntl, os, sys
+            fd = os.open(sys.argv[1], os.O_RDONLY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                sys.exit(0)
+            sys.exit(1)
+          - "{{ lock_home }}/.local/state/homelab/reconcile.lock.d/pid"
+      register: lock_ready
+      until: lock_ready.rc == 0
+      retries: 20
+      delay: 1
+      changed_when: false
+
+    - name: Invoke the contender through a native Ansible command task
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -IB, -m, ansible.cli.playbook, -i, inventory.ini, deploy.yml]
+        chdir: "{{ repo_root }}"
+      environment:
+        HOME: "{{ lock_home }}"
+      register: contender
+      failed_when: contender.rc != 2
+      changed_when: false
+
+    - name: Release the fixture holder with a native Ansible file task
+      ansible.builtin.copy:
+        dest: "{{ lock_home }}/release"
+        content: release
+        mode: '0600'
+
+    - name: Drain the fixture lock holder before cleanup
+      ansible.builtin.async_status: {jid: "{{ held_lock.ansible_job_id }}"}
+      register: lock_drained
+      until: lock_drained.finished
+      retries: 20
+      delay: 1
+      changed_when: false
+
+    - ansible.builtin.assert:
+        that:
+          - (lookup('file', lock_home + '/.local/state/homelab/activation-result.json') | from_json).refusal_class == 'UNRESOLVED_TRANSACTION'
+  always:
+    - ansible.builtin.file: {path: "{{ inv_fixture.path }}", state: absent}

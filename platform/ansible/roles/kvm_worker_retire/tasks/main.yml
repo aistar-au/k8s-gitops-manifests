@@ -1,0 +1,152 @@
+---
+- name: Recheck exact signed worker retirement stage at role entry
+  homelab_stage:
+    expected_roles: [kvm_worker_retire]
+  register: retire_context
+  no_log: true
+  tags: [always]
+
+- name: Drain and remove the retired worker from Kubernetes via its control plane
+  delegate_to: "{{ stage.retire.control_plane }}"
+  become: true
+  vars:
+    kubectl: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=15s]
+  block:
+    - name: Remove verification witness Pod and Service pinned to retired worker
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['delete', 'pod,svc', '-n', 'homelab-verify', stage.retire.name, '--ignore-not-found=true'] }}"
+      register: witness_delete
+      changed_when: "'deleted' in witness_delete.stdout"
+
+    - name: Check whether the worker node is registered in Kubernetes
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['get', 'node', stage.worker_node_name, '--ignore-not-found=true', '-o', 'name'] }}"
+      register: k8s_worker_node
+      changed_when: false
+
+    - name: Cordon and drain workloads onto remaining cluster workers
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['drain', stage.worker_node_name, '--ignore-daemonsets', '--delete-emptydir-data', '--force', '--timeout=90s'] }}"
+      when: k8s_worker_node.stdout | trim != ''
+
+    - name: Delete retired worker Node object from Kubernetes
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['delete', 'node', stage.worker_node_name, '--ignore-not-found=true'] }}"
+      when: k8s_worker_node.stdout | trim != ''
+
+    - name: Verify retired worker Node is absent from Kubernetes
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['get', 'node', stage.worker_node_name, '--ignore-not-found=true', '-o', 'name'] }}"
+      register: k8s_worker_after
+      changed_when: false
+      failed_when: k8s_worker_after.rc != 0 or (k8s_worker_after.stdout | trim != '')
+
+- name: Require no shadow UUID in the enrolled account session
+  ansible.builtin.command:
+    argv: ["{{ libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh') }}", --readonly, -c, 'qemu:///session', list, --all, --uuid]
+  register: session_domains
+  changed_when: false
+  become: false
+
+- name: Refuse a session-domain UUID conflict
+  ansible.builtin.assert:
+    that: stage.retire.uuid not in session_domains.stdout_lines
+  no_log: true
+
+- name: Stop, undefine and remove the owned worker VM and storage directory
+  become: true
+  vars:
+    cli: ["{{ libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh') }}", -c, 'qemu:///system']
+    read_cli: ["{{ libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh') }}", --readonly, -c, 'qemu:///system']
+    target_uuid: "{{ stage.retire.uuid }}"
+    guest_dir: "{{ stage.pool_path }}/{{ stage.retire.name }}"
+  block:
+    - name: Verify exact physical host identity before removing VM
+      ansible.builtin.slurp:
+        src: /etc/machine-id
+      register: machine_file
+      no_log: true
+
+    - ansible.builtin.assert:
+        that: (machine_file.content | b64decode | trim) == stage.machine_id
+      no_log: true
+
+    - name: Inspect active and persistent system domains
+      ansible.builtin.command:
+        argv: "{{ read_cli + item }}"
+      loop:
+        - [list, --uuid]
+        - [list, --all, --uuid]
+      register: domain_lists
+      changed_when: false
+
+    - name: Verify domain ownership metadata before removal
+      when: target_uuid in domain_lists.results[1].stdout_lines
+      block:
+        - ansible.builtin.command:
+            argv: "{{ read_cli + ['dumpxml', '--inactive', target_uuid] }}"
+          register: existing_xml
+          changed_when: false
+          no_log: true
+        - ansible.builtin.assert:
+            that:
+              - (existing_xml.stdout | homelab_domain).uuid == target_uuid
+              - (existing_xml.stdout | homelab_domain).name == stage.retire.name
+              - (existing_xml.stdout | homelab_domain).owner == stage.owner_sha256
+            fail_msg: Domain ownership metadata does not match the signed installation
+
+    - name: Request graceful ACPI shutdown of running worker VM
+      when: target_uuid in domain_lists.results[0].stdout_lines
+      block:
+        - ansible.builtin.command:
+            argv: "{{ cli + ['shutdown', '--mode', 'acpi', target_uuid] }}"
+          failed_when: false
+
+        - name: Wait up to 30 seconds for graceful ACPI shutdown
+          ansible.builtin.command:
+            argv: "{{ read_cli + ['domstate', target_uuid] }}"
+          register: retired_domstate
+          changed_when: false
+          failed_when: false
+          until: retired_domstate.stdout | default('') | trim == 'shut off'
+          retries: 10
+          delay: 3
+
+        - name: Force-stop worker VM if ACPI shutdown did not finish in time
+          ansible.builtin.command:
+            argv: "{{ cli + ['destroy', target_uuid] }}"
+          when: retired_domstate.stdout | default('') | trim != 'shut off'
+
+    - name: Undefine persistent worker VM definition
+      ansible.builtin.command:
+        argv: "{{ cli + ['undefine', '--nvram', target_uuid] }}"
+      when: target_uuid in domain_lists.results[1].stdout_lines
+
+    - name: Remove retired worker disk and seed directory under the owned pool
+      ansible.builtin.file:
+        path: "{{ guest_dir }}"
+        state: absent
+
+    - name: Reobserve system domains and directory absence
+      ansible.builtin.command:
+        argv: "{{ read_cli + ['list', '--all', '--uuid'] }}"
+      register: domains_after
+      changed_when: false
+
+    - ansible.builtin.stat:
+        path: "{{ guest_dir }}"
+        follow: false
+      register: guest_dir_after
+
+    - ansible.builtin.assert:
+        that:
+          - target_uuid not in domains_after.stdout_lines
+          - not guest_dir_after.stat.exists
+
+    - name: Return verified retirement evidence
+      ansible.builtin.set_fact:
+        homelab_result:
+          uuid: "{{ target_uuid }}"
+          node_absent: true
+          domain_absent: true
+          dir_absent: true

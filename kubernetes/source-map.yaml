@@ -1,0 +1,62 @@
+schema_version: 1
+scope: Reusable nonprivate Kubernetes resources; examples are not existing deployment state.
+source_revision: a132f1eed99d521176e5f1112dd9dc91f231c1bb
+components:
+  - component: Calico BGP and service allocation
+    source_paths:
+      - clusters/debian-a/infrastructure/calico/bgp-opt-in
+    kit_paths: [kubernetes/config/calico]
+    changes: Explicit documentation prefixes and private-use ASNs; no operator Installation path.
+  - component: Envoy Gateway
+    source_paths:
+      - clusters/debian-a/infrastructure/envoy-gateway
+      - clusters/debian-a/routed-opt-in
+    kit_paths: [kubernetes/gateway]
+    changes: Sole supported ingress; independent certificate namespace; no legacy coexistence resources.
+  - component: TLS and certificate ownership
+    source_paths:
+      - domains
+      - clusters/debian-a/infrastructure/cert-manager
+      - k8s-yaml-manifest-init/manifests/templates/03-cert-manager-selfsigned.yaml.in
+      - k8s-yaml-manifest-init/manifests/templates/10-letsencrypt-cloudflare.yaml.in
+    kit_paths: [kubernetes/config/tls, kubernetes/domains]
+    changes: Three documentation domains, generated fixture CA, optional staging DNS-01 issuer; only external Secret references.
+  - component: Static NGINX media and NFS
+    source_paths:
+      - clusters/debian-a/apps/media-static
+      - k8s-yaml-manifest-init/manifests/templates/08-nginx-static-media.yaml.in
+    kit_paths: [kubernetes/apps/static-media, kubernetes/apps/storage]
+    changes: Retained immutable media image, read-only library, explicit example exports; no host storage lifecycle.
+  - component: Jellyfin, Prometheus and Blackbox
+    source_paths:
+      - k8s-yaml-manifest-init/manifests/templates/06-jellyfin-and-health.yaml.in
+    kit_paths: [kubernetes/apps/jellyfin, kubernetes/apps/monitoring]
+    changes: Verified public fixture image digests, PVC-backed Jellyfin configuration, internal probe target; no private hostPath or legacy ingress scrape target.
+  - component: Transmission
+    source_paths:
+      - k8s-yaml-manifest-init/manifests/templates/09-transmission.yaml.in
+    kit_paths: [kubernetes/apps/transmission, kubernetes/apps/storage]
+    changes: Verified publisher fixture digest, separate writable exports, externally supplied RPC credentials; removed init write to read-only library.
+  - component: Application routes
+    source_paths:
+      - clusters/debian-a/apps/media
+      - clusters/debian-a/apps/transmission
+      - clusters/debian-a/apps/media-static/httproutes.yaml
+      - k8s-yaml-manifest-init/manifests/templates/11-public-app-ingresses.yaml.in
+    kit_paths: [kubernetes/apps/routes]
+    changes: Gateway API routes replace F5 Ingress objects; media path split and long request timeouts retained.
+  - component: CoreDNS
+    source_paths:
+      - k8s-yaml-manifest-init/manifests/templates/04-coredns-split.yaml.in
+    kit_paths: [kubernetes/dns]
+    changes: Optional separately named ConfigMap with documentation-only DNS and gateway inputs.
+  - component: Flux ownership
+    source_paths:
+      - clusters/debian-a/flux-system
+      - clusters/debian-a/routed-opt-in/flux-system
+    kit_paths: [kubernetes/flux]
+    changes: Public-source suspended example; explicit namespace stage and one owner per independent stage.
+  - component: K3s data-plane choices
+    source_paths: [clusters/r4/k3s-config.yaml]
+    kit_paths: [kubernetes/bootstrap/k3s-config.example.yaml]
+    changes: No site identity; explicit Calico-owned networking and example cluster/service ranges.

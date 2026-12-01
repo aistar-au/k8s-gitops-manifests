@@ -1,0 +1,61 @@
+---
+- name: Select service names and the resolver from the canonical configuration
+  ansible.builtin.set_fact:
+    dns_canonical: "{{ site.production.canonical if site_revision is not none else site.origin.canonical | default(site.fqdn) }}"
+    service_resolver: "{{ (site.production.resolver | default('')) if site_revision is not none else
+      profile.policy.service_dns | default(site.origin.dns.router | default('')) }}"
+
+- name: Require fully qualified names for all published routes
+  ansible.builtin.assert:
+    that: dns_names | reject('match', fqdn_pattern) | list | length == 0
+  vars:
+    dns_names: "{{ [dns_canonical, site.fqdn] + (site.origin.checks | default({}) | list) }}"
+
+- name: Tell the operator which DNS records the site requires
+  ansible.builtin.debug:
+    msg:
+      - "DNS server: {{ service_resolver or 'system resolver (OpenWrt on this LAN)' }}."
+      - "Publish one on-link A record for {{ dns_canonical }} outside the DHCP pool."
+      - "Point these CNAMEs at {{ dns_canonical }}: {{ dns_names | reject('equalto', dns_canonical) | join(', ') or '(none)' }}."
+  vars:
+    dns_names: "{{ ([dns_canonical, site.fqdn] + (site.origin.checks | default({}) | list)) | unique }}"
+  when: discovered_service_address is not defined
+
+- name: Read the canonical service and application names from DNS
+  ansible.builtin.command:
+    argv: "{{ ['/usr/bin/dig', '+short', '+time=3', '+tries=1'] + (['@' + service_resolver] if service_resolver else []) + ['A', item] }}"
+  loop: "{{ ([dns_canonical, site.fqdn] + (site.origin.checks | default({}) | list)) | unique }}"
+  register: service_dns
+  changed_when: false
+  until: service_dns.rc == 0 and service_dns.stdout_lines | select('match', ipv4_line) | list | length > 0
+  retries: 3
+  delay: 2
+  vars:
+    ipv4_line: '^(?:[0-9]+\.){3}[0-9]+$'
+
+- name: Record the on-link address discovered for the canonical name
+  ansible.builtin.set_fact:
+    discovered_service_address: "{{ service_dns.results[0].stdout_lines | select('match', ipv4_line) | first | default('') }}"
+  vars:
+    ipv4_line: '^(?:[0-9]+\.){3}[0-9]+$'
+  when: site_revision is not none and discovered_service_address is not defined
+
+- name: Require one on-link A record and aliases pointing to the same service
+  ansible.builtin.assert:
+    that:
+      - dns_address | length > 0 and dns_address | homelab_in_lan(lan.cidr)
+      - item.stdout_lines | select('match', ipv4_line) | list == [dns_address]
+      - item.item == dns_canonical or dns_canonical + '.' in item.stdout_lines
+    quiet: true
+    fail_msg: "Correct the record for {{ item.item }} on {{ service_resolver or 'the configured DNS server' }}.
+      It must resolve to the single on-link address of {{ dns_canonical }}."
+  vars:
+    ipv4_line: '^(?:[0-9]+\.){3}[0-9]+$'
+    dns_address: "{{ discovered_service_address if site_revision is not none else vip.address }}"
+  loop: "{{ service_dns.results }}"
+  loop_control: {label: "{{ item.item }}"}
+
+- name: Retain successful independent DNS and distribution checks
+  ansible.builtin.set_fact:
+    site_proof: "{{ site_proof | combine({'dns': 'PASS', 'backend_distribution': 'PASS'}) }}"
+  when: site_proof is defined and (site_revision is none or restore_published_vip)

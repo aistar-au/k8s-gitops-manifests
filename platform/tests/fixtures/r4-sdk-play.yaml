@@ -1,0 +1,320 @@
+---
+- name: Exercise the scoped R4 DNS adapter through real controller and target authority
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    sdk_home: "{{ lookup('env', 'HOME') }}"
+    sdk_endpoint: "{{ lookup('file', sdk_home + '/endpoint.json') | from_json }}"
+    stage_target: r4-fixture.internal
+    stage: {cluster: fixture, fqdn: api.fixture.internal, address: 192.0.2.33, resolver: 10.0.2.15}
+    launch: {data: {api_dns: {}}}
+  tasks:
+    - ansible.builtin.file: {path: "{{ item }}", state: directory, mode: '0700'}
+      loop: ["{{ sdk_home }}/.local/state/homelab", "{{ sdk_home }}/.local/state/homelab/reconcile.lock.d"]
+    - name: Acquire the real OS controller lease
+      ansible.builtin.copy:
+        dest: "{{ sdk_home }}/.local/state/homelab/reconcile.lock.d/pid"
+        content: ''
+        mode: '0600'
+        force: false
+      vars: {_homelab_lease_hook: acquire}
+    - name: Bind the controller's private workspace
+      ansible.builtin.tempfile: {state: directory, path: "{{ sdk_home }}", prefix: .controller.}
+      register: sdk_work
+      vars: {_homelab_lease_hook: bind_workspace}
+    - ansible.builtin.assert:
+        that: ('' | homelab_lease_status).acquired and ('' | homelab_lease_status).workspace_bound
+    - ansible.builtin.add_host:
+        name: "{{ stage_target }}"
+        ansible_connection: "{{ sdk_endpoint.ansible_connection }}"
+        ansible_host: "{{ sdk_endpoint.ansible_host }}"
+        ansible_port: "{{ sdk_endpoint.ansible_port }}"
+        ansible_user: "{{ sdk_endpoint.ansible_user }}"
+        ansible_python_interpreter: "{{ sdk_endpoint.ansible_python_interpreter }}"
+        ansible_ssh_private_key_file: "{{ sdk_endpoint.ansible_ssh_private_key_file }}"
+        ansible_ssh_common_args: "{{ sdk_endpoint.ansible_ssh_common_args }}"
+    - ansible.builtin.set_fact:
+        sdk_binding:
+          installation: sdk-fixture
+          source_sha256: "{{ playbook_dir | homelab_source_digest }}"
+          inputs_sha256: "{{ stage | homelab_digest }}"
+    - ansible.builtin.copy:
+        dest: "{{ sdk_work.path }}/receipt.json"
+        content: "{{ sdk_binding | combine({'nonce': '1' * 32, 'effects': ['lan-dns'],
+          'expires': now(utc=true, fmt='%Y-%m-%dT23:59:59+00:00')}) | to_nice_json }}\n"
+        mode: '0600'
+    - ansible.builtin.command:
+        argv: [/usr/bin/ssh-keygen, -Y, sign, -f, "{{ sdk_home }}/.config/homelab/fixture-signing-key",
+               -n, homelab-deploy, "{{ sdk_work.path }}/receipt.json"]
+    - ansible.builtin.set_fact:
+        stage_ticket:
+          data:
+            role: r4_api_dns
+            stage: sdk-dns
+            source: "{{ sdk_binding.source_sha256 }}"
+            inputs: "{{ stage }}"
+            targets: ["{{ stage_target }}"]
+            endpoints: "{{ {stage_target: sdk_endpoint} }}"
+            receipt: "{{ sdk_work.path }}/receipt.json"
+            journal: "{{ sdk_work.path }}/journal.json"
+            lock: "{{ sdk_home }}/.local/state/homelab/reconcile.lock.d"
+            lock_pid: "{{ ('' | homelab_lease_status).owner_pid }}"
+            identity:
+              binding: "{{ sdk_binding }}"
+              nonce: "{{ '1' * 32 }}"
+              receipt_sha256: "{{ lookup('file', sdk_work.path + '/receipt.json', rstrip=false) | hash('sha256') }}"
+          authority:
+            document: "{{ lookup('file', sdk_work.path + '/receipt.json', rstrip=false) }}"
+            signature: "{{ lookup('file', sdk_work.path + '/receipt.json.sig', rstrip=false) }}"
+            signers: "{{ lookup('file', sdk_home + '/.config/homelab/approval-signers', rstrip=false) }}"
+            principal: homelab-operator
+    - ansible.builtin.copy:
+        dest: "{{ sdk_work.path }}/journal.json"
+        content: "{{ stage_ticket.data.identity | combine({'stages': {'sdk-dns':
+          {'state': 'pending', 'call': stage_ticket.data | homelab_stage_call}}}) | to_nice_json }}\n"
+        mode: '0600'
+    - name: Invoke the production scoped role with its signed pending transaction
+      ansible.builtin.include_role:
+        name: r4_api_dns
+        apply: {delegate_to: "{{ stage_target }}"}
+    - ansible.builtin.assert: {that: 'homelab_result == {"fqdn": stage.fqdn, "address": stage.address}'}
+    - ansible.builtin.set_fact: {sdk_first_fence: "{{ r4_fence_data }}"}
+    - ansible.builtin.raw: /usr/bin/sha256sum /etc/hosts; /usr/bin/stat -c %Y /etc/hosts
+      delegate_to: "{{ stage_target }}"
+      register: sdk_before_repeat
+      changed_when: false
+    - name: Reconcile the same DNS request with zero target changes
+      ansible.builtin.include_role:
+        name: r4_api_dns
+        apply: {delegate_to: "{{ stage_target }}"}
+    - ansible.builtin.raw: /usr/bin/sha256sum /etc/hosts; /usr/bin/stat -c %Y /etc/hosts
+      delegate_to: "{{ stage_target }}"
+      register: sdk_after_repeat
+      changed_when: false
+    - ansible.builtin.assert: {that: sdk_before_repeat.stdout == sdk_after_repeat.stdout}
+    - name: Inject loss of only this fixture's owned DNS record while preserving its root writer authority
+      ansible.builtin.raw: |
+        SUDO_EDITOR='/bin/sh -s' /usr/bin/sudo -kn -e /etc/hosts <<'SDK_FIXTURE_DRIFT'
+        set -eu
+        test "$#" -eq 1
+        temporary=$(mktemp)
+        trap 'rm -f -- "$temporary"' EXIT
+        sed '/^# BEGIN HOMELAB API api.fixture.internal$/,/^# END HOMELAB API api.fixture.internal$/d' "$1" > "$temporary"
+        cat "$temporary" > "$1"
+        SDK_FIXTURE_DRIFT
+        /usr/bin/sudo -kn /usr/bin/resolvectl flush-caches
+      delegate_to: "{{ stage_target }}"
+    - name: Repair live DNS drift under the same bounded authority and a new target epoch
+      ansible.builtin.include_role:
+        name: r4_dns_observe
+        apply: {delegate_to: "{{ stage_target }}"}
+    - ansible.builtin.assert: {that: not homelab_result.converged}
+    - name: Repair the missing durable record through the production writer
+      ansible.builtin.include_role:
+        name: r4_api_dns
+        apply: {delegate_to: "{{ stage_target }}"}
+    - ansible.builtin.assert: {that: r4_fence_data.epoch > sdk_first_fence.epoch}
+    - ansible.builtin.raw: /usr/bin/sha256sum /etc/hosts; /usr/bin/stat -c %Y /etc/hosts
+      delegate_to: "{{ stage_target }}"
+      register: sdk_after_repair
+      changed_when: false
+    - name: Refuse an old target epoch even while its controller receipt remains valid
+      block:
+        - ansible.builtin.include_role:
+            name: r4_api_dns
+            tasks_from: sdk_effect
+            apply: {delegate_to: "{{ stage_target }}"}
+          vars:
+            r4_fence_data: "{{ sdk_first_fence }}"
+            r4_effect_kind: flush
+            r4_effect_command: /usr/bin/false
+        - ansible.builtin.fail: {msg: The stale target epoch was accepted.}
+      rescue:
+        - ansible.builtin.assert:
+            that:
+              - ansible_failed_task.action == 'ansible.builtin.assert'
+              - "'R4 scoped effect failed' in ansible_failed_result.msg"
+    - ansible.builtin.raw: /usr/bin/sha256sum /etc/hosts; /usr/bin/stat -c %Y /etc/hosts
+      delegate_to: "{{ stage_target }}"
+      register: sdk_after_stale
+      changed_when: false
+    - ansible.builtin.assert: {that: sdk_after_stale.stdout == sdk_after_repair.stdout}
+    - ansible.builtin.debug:
+        msg: PASS scoped R4 authority, DNS publication, unchanged repeat and stale-epoch refusal without target Python.
+    - name: Read the current completed owner before a transport-interruption fixture
+      ansible.builtin.include_role:
+        name: r4_api_dns
+        apply: {delegate_to: "{{ stage_target }}"}
+    - name: Admit an exact pending operation for native interruption testing
+      ansible.builtin.include_role:
+        name: r4_api_dns
+        tasks_from: sdk_admit
+        apply: {delegate_to: "{{ stage_target }}"}
+    - ansible.builtin.set_fact: {sdk_interrupted_fence: "{{ r4_fence_data }}"}
+    - name: Freeze the signed fixture ticket before sharing it across controller actors
+      ansible.builtin.set_fact:
+        sdk_shared_ticket: "{{ stage_ticket | to_json | from_json }}"
+    - ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: sdk_actors
+        ansible_connection: local
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      loop: [sdk-writer, sdk-contender]
+
+- name: Verify target exclusion after the native registrar loses its SSH session
+  hosts: sdk_actors
+  connection: local
+  gather_facts: false
+  strategy: free
+  vars:
+    stage_target: r4-fixture.internal
+    stage_ticket: "{{ hostvars.localhost.sdk_shared_ticket }}"
+    stage: "{{ stage_ticket.data.inputs }}"
+    r4_fence_data: "{{ hostvars.localhost.sdk_interrupted_fence }}"
+  tasks:
+    - name: Start read-only target work that must outlive its registrar
+      when: inventory_hostname == 'sdk-writer'
+      block:
+        - name: Verify the fixture actor uses the production controller admission boundary
+          homelab_stage: {expected_roles: [r4_api_dns]}
+          delegate_to: "{{ stage_target }}"
+        - ansible.builtin.include_role:
+            name: r4_api_dns
+            tasks_from: sdk_effect
+            apply: {delegate_to: "{{ stage_target }}", ignore_unreachable: true}
+          vars:
+            r4_effect_kind: flush
+            r4_effect_command: |
+              /usr/bin/sleep 30
+              printf 'done\n' > /home/dnsfixture/sdk-survived
+        - ansible.builtin.fail: {msg: The intended registrar interruption was not observed.}
+      rescue:
+        - ansible.builtin.assert:
+            that: r4_registered_effect.unreachable | default(false) or r4_registered_effect.rc | default(0) != 0
+        - ansible.builtin.set_fact: {sdk_transport_interrupted: true}
+
+    - name: Refuse a contender while target work remains active after registrar death
+      when: inventory_hostname == 'sdk-contender'
+      block:
+        - ansible.builtin.raw: systemctl --user show --property=Environment --value homelab-dns-effect.service
+          delegate_to: "{{ stage_target }}"
+          register: sdk_service_environment
+          until: sdk_service_environment.stdout is search('HOMELAB_DNS_REGISTRAR_PID=[0-9]+')
+          retries: 30
+          delay: 1
+          changed_when: false
+          failed_when: false
+        - name: Kill only the owned registrar identified by its registered target service
+          ansible.builtin.raw: |
+            set -eu
+            target_pid={{ (sdk_service_environment.stdout | regex_findall('HOMELAB_DNS_REGISTRAR_PID=([0-9]+)') | first) | quote }}
+            test "$target_pid" -gt 1
+            test "$(stat -c %u "/proc/$target_pid")" = "$(id -u)"
+            if grep -F '/homelab-dns-effect.service' "/proc/$target_pid/cgroup"; then exit 77; fi
+            # The SSH registrar wait client is outside the registered target unit.
+            # Close that client as well so its inherited SSH descriptors cannot
+            # keep the failed transport open until the target unit finishes.
+            children=$(cat "/proc/$target_pid/task/$target_pid/children")
+            test -n "$children"
+            for child in $children; do
+              test "$(cat "/proc/$child/comm")" = systemd-run
+              test "$(stat -c %u "/proc/$child")" = "$(id -u)"
+              if grep -F '/homelab-dns-effect.service' "/proc/$child/cgroup"; then exit 77; fi
+            done
+            kill -KILL $children
+            kill -KILL "$target_pid"
+          delegate_to: "{{ stage_target }}"
+        - ansible.builtin.raw: systemctl --user is-active homelab-dns-effect.service
+          delegate_to: "{{ stage_target }}"
+          register: sdk_surviving_scope
+          changed_when: false
+          failed_when: sdk_surviving_scope.stdout | trim != 'active'
+        - ansible.builtin.raw: sha256sum /etc/hosts; stat -c %Y /etc/hosts
+          delegate_to: "{{ stage_target }}"
+          register: sdk_before_contender
+          changed_when: false
+        - name: Attempt a distinct target effect while the predecessor is still running
+          block:
+            - ansible.builtin.include_role:
+                name: r4_api_dns
+                tasks_from: sdk_effect
+                apply: {delegate_to: "{{ stage_target }}"}
+              vars:
+                r4_effect_kind: flush
+                r4_effect_command: printf 'unexpected\n' > /home/dnsfixture/sdk-unexpected
+            - ansible.builtin.fail: {msg: The overlapping R4 target effect was accepted.}
+          rescue:
+            - ansible.builtin.assert:
+                that:
+                  - ansible_failed_task.action == 'ansible.builtin.assert'
+                  - "'R4 scoped effect failed' in ansible_failed_result.msg"
+        - ansible.builtin.raw: test ! -e /home/dnsfixture/sdk-unexpected; sha256sum /etc/hosts; stat -c %Y /etc/hosts
+          delegate_to: "{{ stage_target }}"
+          register: sdk_after_contender
+          changed_when: false
+        - ansible.builtin.assert: {that: sdk_before_contender.stdout == sdk_after_contender.stdout}
+        - ansible.builtin.raw: systemctl --user is-active homelab-dns-effect.service
+          delegate_to: "{{ stage_target }}"
+          register: sdk_target_drained
+          until: sdk_target_drained.stdout | trim not in ['active', 'activating', 'deactivating']
+          retries: 40
+          delay: 1
+          failed_when: false
+          changed_when: false
+        - ansible.builtin.raw: cat /home/dnsfixture/sdk-survived
+          delegate_to: "{{ stage_target }}"
+          register: sdk_completion
+          changed_when: false
+          failed_when: sdk_completion.stdout | trim != 'done'
+        - ansible.builtin.set_fact: {sdk_contender_refused: true}
+
+- name: Recover the same signed R4 request after a real pending-state reboot
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    sdk_home: "{{ lookup('env', 'HOME') }}"
+    sdk_admin: "{{ lookup('file', sdk_home + '/admin-endpoint.json') | from_json }}"
+    stage_target: r4-fixture.internal
+    stage: "{{ stage_ticket.data.inputs }}"
+    launch: {data: {api_dns: {}}}
+  tasks:
+    - ansible.builtin.assert:
+        that: hostvars['sdk-writer'].sdk_transport_interrupted and hostvars['sdk-contender'].sdk_contender_refused
+    - name: Bind only this disposable VM's separate test-owner reboot credential
+      ansible.builtin.add_host:
+        name: sdk-fixture-admin
+        ansible_connection: ssh
+        ansible_host: "{{ sdk_admin.ansible_host }}"
+        ansible_port: "{{ sdk_admin.ansible_port }}"
+        ansible_user: "{{ sdk_admin.ansible_user }}"
+        ansible_python_interpreter: "{{ sdk_admin.ansible_python_interpreter }}"
+        ansible_ssh_private_key_file: "{{ sdk_admin.ansible_ssh_private_key_file }}"
+        ansible_ssh_common_args: "{{ sdk_admin.ansible_ssh_common_args }}"
+    - ansible.builtin.reboot: {reboot_timeout: 120}
+      delegate_to: sdk-fixture-admin
+      become: true
+    - name: Resume through the production role with the same signed pending request
+      ansible.builtin.include_role:
+        name: r4_api_dns
+        apply: {delegate_to: "{{ stage_target }}"}
+    - ansible.builtin.assert:
+        that:
+          - r4_fence_data.epoch > sdk_interrupted_fence.epoch
+          - r4_fence_data.BOOT != sdk_interrupted_fence.BOOT
+          - homelab_result.address == stage.address
+    - ansible.builtin.raw: sha256sum /etc/hosts; stat -c %Y /etc/hosts
+      delegate_to: "{{ stage_target }}"
+      register: sdk_recovered_before
+      changed_when: false
+    - ansible.builtin.include_role:
+        name: r4_api_dns
+        apply: {delegate_to: "{{ stage_target }}"}
+    - ansible.builtin.raw: sha256sum /etc/hosts; stat -c %Y /etc/hosts
+      delegate_to: "{{ stage_target }}"
+      register: sdk_recovered_after
+      changed_when: false
+    - ansible.builtin.assert: {that: sdk_recovered_before.stdout == sdk_recovered_after.stdout}
+    - ansible.builtin.debug:
+        msg: PASS scoped R4 transport-loss exclusion, complete cgroup drain, pending reboot recovery and identical repeat.

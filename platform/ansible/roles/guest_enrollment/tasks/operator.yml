@@ -1,0 +1,69 @@
+---
+- ansible.builtin.import_tasks: key.yml
+
+- name: Use Bash for the existing operator account
+  ansible.builtin.user: {name: operator, shell: /bin/bash, create_home: false}
+  check_mode: "{{ enrollment_read_only }}"
+  register: operator_shell
+
+- name: Install read-only kubectl access on the control plane
+  when: operator_node.role == 'control-plane'
+  block:
+    - name: Install the scoped verifier credential as the unprivileged operator
+      ansible.builtin.command:
+        argv: [/usr/sbin/runuser, -u, operator, --, /bin/sh, -ec, "{{ install_verifier }}", kubeconfig,
+               "{{ verifier_content | hash('sha256') }}", "{{ enrollment_read_only | ternary('check', 'apply') }}"]
+        stdin: "{{ verifier_content }}"
+        stdin_add_newline: false
+        expand_argument_vars: false
+      vars:
+        verifier_content: "{{ lookup('ansible.builtin.file', operator_verifier_config, rstrip=false) }}"
+        install_verifier: |
+          umask 077
+          cd "$HOME"
+          test ! -L .kube
+          if [ ! -d .kube ]; then
+            test "$2" = apply
+            mkdir -m 0700 .kube
+          fi
+          test "$(stat -c '%u:%a' .kube)" = "$(id -u):700"
+          test ! -L .kube/config
+          if [ -e .kube/config ]; then
+            test -f .kube/config && test "$(stat -c '%u:%a' .kube/config)" = "$(id -u):600" || exit 1
+            sha256sum -c --status <<EOF
+          $1  .kube/config
+          EOF
+            exit 0
+          fi
+          test "$2" = apply
+          temp=$(mktemp .kube/.config.XXXXXX)
+          trap 'rm -f -- "$temp"' EXIT
+          cat > "$temp"
+          sha256sum -c --status <<EOF
+          $1  $temp
+          EOF
+          ln "$temp" .kube/config
+          printf 'installed\n'
+      register: operator_kubeconfig
+      changed_when: operator_kubeconfig.stdout == 'installed'
+      no_log: true
+    - ansible.builtin.stat: {path: /usr/local/bin/kubectl, follow: false}
+      register: existing_operator_kubectl
+    - ansible.builtin.assert:
+        that: not existing_operator_kubectl.stat.exists or
+          (existing_operator_kubectl.stat.islnk and existing_operator_kubectl.stat.lnk_target == guest_bin + '/kubectl')
+    - ansible.builtin.file:
+        path: /usr/local/bin/kubectl
+        src: "{{ guest_bin }}/kubectl"
+        state: link
+      check_mode: "{{ enrollment_read_only }}"
+      register: operator_kubectl
+
+- name: Record any change and require a zero-change repeat
+  vars:
+    access_changed: "{{ operator_shell.changed or operator_kubeconfig.changed | default(false) or operator_kubectl.changed | default(false) }}"
+  ansible.builtin.set_fact:
+    operator_key_changed: "{{ operator_key_changed or access_changed }}"
+
+- ansible.builtin.assert:
+    that: not enrollment_read_only or not operator_key_changed

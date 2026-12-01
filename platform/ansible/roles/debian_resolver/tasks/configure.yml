@@ -1,0 +1,105 @@
+---
+- name: Require a scoped known resolver object before ownership transfer
+  ansible.builtin.assert:
+    that:
+      - not resolver_paths.results[0].stat.exists or resolver_paths.results[0].stat.isreg | default(false)
+        or resolver_paths.results[0].stat.lnk_source | default('') in
+          ['/run/systemd/resolve/stub-resolv.conf', '/run/systemd/resolve/resolv.conf',
+           '/run/resolvconf/resolv.conf', '/run/dhcpcd/resolv.conf']
+      - not resolver_paths.results[0].stat.exists or resolver_paths.results[0].stat.uid == 0
+    fail_msg: Resolver ownership is unresolved for an unexpected file type, link destination or owner.
+
+- name: Create private resolver transaction storage
+  ansible.builtin.file:
+    path: "{{ resolver_state }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+- name: Preserve the initial resolver object metadata exactly once
+  ansible.builtin.copy:
+    dest: "{{ resolver_state }}/before.json"
+    content: "{{ {'object': resolver_paths.results[0].stat, 'content': resolver_contents.content | default(none)} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0600'
+    force: false
+
+- name: Observe NetworkManager configuration directory
+  ansible.builtin.stat: {path: /etc/NetworkManager/conf.d, follow: false}
+  register: resolver_nm_directory
+
+- name: Make NetworkManager relinquish resolver file ownership
+  ansible.builtin.copy:
+    dest: /etc/NetworkManager/conf.d/90-homelab-dns.conf
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Resolver file owned by the native Ansible debian_resolver role.
+      [main]
+      dns=none
+      rc-manager=unmanaged
+  when: resolver_nm_directory.stat.isdir | default(false)
+  register: resolver_nm_policy
+
+- name: Read active NetworkManager state without changing interfaces
+  ansible.builtin.command: {argv: [/usr/bin/systemctl, is-active, NetworkManager.service]}
+  register: resolver_nm_active
+  changed_when: false
+  failed_when: false
+
+- name: Reload only NetworkManager configuration after resolver ownership transfer
+  ansible.builtin.command: {argv: [/usr/bin/nmcli, general, reload, conf]}
+  when: resolver_nm_policy.changed | default(false) and resolver_nm_active.rc == 0
+
+- name: Remove an admitted generated resolver symlink before publishing the owned regular file
+  ansible.builtin.file:
+    path: "{{ resolver_file }}"
+    state: absent
+  when: resolver_paths.results[0].stat.islnk | default(false)
+
+- name: Publish the sole persistent resolver configuration atomically
+  ansible.builtin.copy:
+    dest: "{{ resolver_file }}"
+    content: "{{ resolver_desired }}"
+    owner: root
+    group: root
+    mode: '0644'
+    follow: false
+
+- name: Disable only the dhcpcd resolver-writing hook when its configuration exists
+  ansible.builtin.lineinfile:
+    path: /etc/dhcpcd.conf
+    regexp: '^nohook resolv.conf$'
+    line: nohook resolv.conf
+  when: resolver_owner_paths.results[2].stat.isreg | default(false)
+
+- name: Make an independent dhclient relinquish resolver-file writes
+  ansible.builtin.copy:
+    dest: /etc/dhcp/dhclient-enter-hooks.d/90-homelab-resolver
+    content: "# Managed by homelab debian_resolver\nmake_resolv_conf() { :; }\n"
+    owner: root
+    group: root
+    mode: '0644'
+  when: resolver_owner_paths.results[3].stat.isdir | default(false)
+
+- name: Select file-based DNS lookup while preserving unrelated NSS modules
+  ansible.builtin.lineinfile:
+    path: /etc/nsswitch.conf
+    regexp: '^hosts:'
+    line: "{{ nss_hosts | regex_replace('\\bresolve(?:\\s+\\[[^]]*\\])?', '') | regex_replace('\\s+', ' ') }}{{ ' dns' if 'dns' not in nss_hosts.split() else '' }}"
+  vars:
+    nss_hosts: "{{ (resolver_owner_content.results | selectattr('item.item', 'equalto', '/etc/nsswitch.conf')
+      | map(attribute='content') | map('b64decode') | join('')).splitlines() | select('match', '^hosts:') | first }}"
+  when: resolver_owner_paths.results[5].stat.isreg | default(false)
+
+- name: Record the persistent resolver owner and desired generation
+  ansible.builtin.copy:
+    dest: "{{ resolver_state }}/owner.json"
+    content: "{{ {'owner': 'debian_resolver', 'machine_id': resolver_machine,
+      'servers': resolver_servers, 'sha256': resolver_desired | hash('sha256')} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0600'

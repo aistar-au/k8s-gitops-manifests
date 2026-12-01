@@ -1,0 +1,57 @@
+---
+- name: Refuse retired VRRP and F5 gateway effects in the public export
+  ansible.builtin.fail:
+    msg: >-
+      RETIRED_GATEWAY: this retained source is syntax and regression coverage only.
+      The current gateway contract uses Calico BGP, FRR/ECMP and Envoy Gateway.
+- ansible.builtin.include_tasks: vip_preflight.yaml
+
+- name: Reconcile forwarding and VRRP membership on each existing ingress cluster
+  ansible.builtin.include_tasks: vip_cluster.yaml
+  loop: "{{ observed_clusters }}"
+  loop_control: {loop_var: cluster}
+
+- name: Verify each bounded failover and restore eligibility
+  ansible.builtin.include_tasks: vip_drill.yaml
+  loop: "{{ observed_clusters }}"
+  loop_control: {loop_var: cluster}
+  when: vip_failover
+
+- name: Verify exclusive preferred ownership and the recovered HTTPS service
+  ansible.builtin.include_tasks: vip_owner.yaml
+  vars:
+    expected_owner: "{{ vip.preferred }}"
+
+- name: Retain the preferred owner's authenticated HTTPS evidence
+  ansible.builtin.set_fact:
+    site_proof: "{{ site_proof | combine({'https': https_proof, 'failover': 'PASS' if vip_failover else 'NOT_TESTED'}) }}"
+    production_proof: "{{ {'existing_dns': 'PASS', 'existing_https': https_proof} if restore_published_vip else {} }}"
+  no_log: true
+
+- name: Sample distinct TCP connections independently from the Mac
+  ansible.builtin.command:
+    argv: "{{ curl_base + ['--http1.1', '--header', 'Connection: close', '--resolve', site.fqdn + ':443:' + vip.address,
+      '--fail', '--output', '/dev/null', '--write-out', '%{local_port}', 'https://' + site.fqdn + (site.http_prefix | default('')) + site.probe_path] }}"
+  loop: "{{ range(sample_count) | list }}"
+  register: sample
+  changed_when: false
+  no_log: true
+
+- name: Observe accepted TCP forwarding at the actual VIP owner
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: gateway_observe, targets: "{{ {controls[vip.preferred]: guests[controls[vip.preferred]]} }}"}
+
+- name: Require connections from the independent client at each healthy backend
+  ansible.builtin.assert:
+    that:
+      - ports | unique | length == sample_count and rows | map(attribute='1') | unique | length == sample_count
+      - rows | map(attribute='2') | map('regex_replace', ':443$', '') | unique | sort == direct_owners.keys() | sort
+  vars:
+    ports: "{{ sample.results | map(attribute='stdout') | list }}"
+    rows: "{{ role_result.data[controls[vip.preferred]].connections | map('split') | selectattr('3', 'defined')
+      | selectattr('0', 'equalto', lan.verifier) | selectattr('1', 'in', ports) | selectattr('3', 'equalto', '200') | list }}"
+  no_log: true
+
+- name: Verify the DNS mapping after observing the VIP owner
+  ansible.builtin.include_tasks: vip_dns.yaml

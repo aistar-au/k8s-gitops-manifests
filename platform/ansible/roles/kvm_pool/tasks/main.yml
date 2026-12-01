@@ -1,0 +1,133 @@
+---
+- name: Recheck scoped controller authorization at role entry
+  homelab_stage:
+    expected_roles: [kvm_pool]
+  no_log: true
+  tags: [always]
+
+- name: Reconcile the exact admitted volume pool
+  become: true
+  vars:
+    pool_identity: "{{ {'name': stage.name, 'uuid': stage.uuid, 'path': stage.path, 'type': 'dir'} }}"
+    pool_config: |
+      <pool type="dir"><name>{{ stage.name }}</name><uuid>{{ stage.uuid }}</uuid>
+      <target><path>{{ stage.path }}</path></target></pool>
+  block:
+    - name: Recheck pool filesystem mount and canonical directory
+      ansible.builtin.command:
+        argv: [/usr/bin/findmnt, --noheadings, --mountpoint, "{{ stage.filesystem }}", --output, SOURCE]
+      changed_when: false
+      register: volume_filesystem
+      failed_when: volume_filesystem.rc != 0 or volume_filesystem.stdout != stage.source
+
+    - name: Inspect any existing pool directory without changing owner
+      ansible.builtin.stat:
+        path: "{{ stage.path }}"
+        follow: false
+      register: volume_path
+
+    - name: Read existing marker in a previously begun transaction
+      ansible.builtin.slurp:
+        src: "{{ stage.path }}/.homelab-owner"
+      when: volume_path.stat.exists
+      register: volume_owner
+      no_log: true
+
+    - name: Require receipt ownership for a pre-existing pool path
+      ansible.builtin.assert:
+        that:
+          - volume_path.stat.isdir | default(false)
+          - volume_path.stat.uid == 0
+          - "(volume_owner.content | b64decode | trim) == stage.uuid"
+      when: volume_path.stat.exists
+
+    - name: Read existing pool UUIDs
+      ansible.builtin.command:
+        argv: ["{{ libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh') }}", --readonly, -c, 'qemu:///system', pool-list, --all, --uuid]
+      register: all_pools
+      changed_when: false
+
+    - name: Verify a registered pool before changing its disk or activation
+      when: stage.uuid in all_pools.stdout_lines
+      block:
+        - ansible.builtin.command:
+            argv: ["{{ libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh') }}", --readonly, -c, 'qemu:///system', pool-dumpxml, "{{ stage.uuid }}"]
+          register: existing_pool
+          changed_when: false
+        - ansible.builtin.assert:
+            that: existing_pool.stdout | homelab_pool_definition == pool_identity
+            fail_msg: The registered pool identity differs from the sealed stage.
+
+    - name: Atomically claim the new pool directory
+      ansible.builtin.command:
+        argv: [/usr/bin/mkdir, --mode=0711, --, "{{ stage.path }}"]
+      when: not volume_path.stat.exists
+
+    - name: Record immutable owner marker
+      ansible.builtin.copy:
+        content: "{{ stage.uuid }}\n"
+        dest: "{{ stage.path }}/.homelab-owner"
+        mode: '0600'
+        force: false
+
+    - name: Stage native directory pool definition
+      ansible.builtin.copy:
+        dest: "{{ stage.path }}/pool.xml"
+        mode: '0600'
+        force: false
+        content: "{{ pool_config }}"
+
+    - name: Verify the staged pool definition before handing it to libvirt
+      ansible.builtin.slurp:
+        src: "{{ stage.path }}/pool.xml"
+      register: staged_pool
+
+    - ansible.builtin.assert:
+        that: staged_pool.content | b64decode == pool_config
+        fail_msg: The staged pool definition differs from the sealed stage.
+
+    - name: Define exact new libvirt pool
+      ansible.builtin.command:
+        argv: ["{{ libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh') }}", -c, 'qemu:///system', pool-define, "{{ stage.path }}/pool.xml"]
+      when: stage.uuid not in all_pools.stdout_lines
+
+    - name: Inspect currently active pools
+      ansible.builtin.command:
+        argv: ["{{ libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh') }}", --readonly, -c, 'qemu:///system', pool-list, --uuid]
+      changed_when: false
+      register: active_storage_pools
+
+    - name: Start this pool
+      ansible.builtin.command:
+        argv: ["{{ libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh') }}", -c, 'qemu:///system', pool-start, "{{ stage.uuid }}"]
+      when: stage.uuid not in active_storage_pools.stdout_lines
+
+    - name: Inspect automatic pool activation
+      ansible.builtin.command:
+        argv: ["{{ libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh') }}", --readonly, -c, 'qemu:///system', pool-list, --all, --autostart, --uuid]
+      changed_when: false
+      register: autostart_storage_pools
+
+    - name: Enable persistent pool activation
+      ansible.builtin.command:
+        argv: ["{{ libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh') }}", -c, 'qemu:///system', pool-autostart, "{{ stage.uuid }}"]
+      when: stage.uuid not in autostart_storage_pools.stdout_lines
+
+    - name: Verify active and automatic pool activation
+      ansible.builtin.command:
+        argv: "{{ [libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh'), '--readonly', '-c', 'qemu:///system', 'pool-list'] + item }}"
+      loop: [['--uuid'], ['--all', '--autostart', '--uuid']]
+      register: pool_status
+      failed_when: pool_status.rc != 0 or stage.uuid not in pool_status.stdout_lines
+      changed_when: false
+
+    - name: Read final pool definition
+      ansible.builtin.command:
+        argv: ["{{ libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh') }}", --readonly, -c, 'qemu:///system', pool-dumpxml, "{{ stage.uuid }}"]
+      register: registered_pool
+      changed_when: false
+
+    - name: Record declared pool identity
+      ansible.builtin.set_fact:
+        homelab_result:
+          pool_xml: "{{ registered_pool.stdout }}"

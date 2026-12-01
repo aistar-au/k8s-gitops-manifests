@@ -1,0 +1,16 @@
+[Match]
+MACAddress={{ stage.node_mac }}
+Name=lan0
+
+[Network]
+DHCP=ipv4
+IPv6AcceptRA=no
+{% if stage.resolvers is defined %}
+{% for resolver in stage.resolvers %}
+DNS={{ resolver }}
+{% endfor %}
+{% endif %}
+
+[DHCPv4]
+ClientIdentifier=mac
+UseDNS={{ 'false' if stage.resolvers is defined else 'true' }}

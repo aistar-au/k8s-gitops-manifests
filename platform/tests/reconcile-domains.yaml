@@ -1,0 +1,388 @@
+---
+- name: Verify 6-VM worker floor, 4-VM 2 GiB reconciliation, multi-domain CoreDNS and host distributions
+  vars:
+    base_profile:
+      schema_version: 2
+      policy:
+        installation: debian-sixvm
+        unattended: true
+        require: [k8s_lan]
+        limits: {clusters: [2, 3], workers_per_cluster: [2, 2], vms_total: 9}
+        scale: {up: auto, down: declared-only, cooldown: 30m}
+        layout: {debian: [debian-a, debian-b], tart: mac-tart}
+        distributions: {debian: kubeadm, tart: kubeadm, r4: k3s}
+      hosts:
+        - {id: controller.example.test, address: self, roles: [vm, verifier], authorize: [discover, verify-lan], wipe: []}
+        - {id: provider.example.test, address: provider.example.test, roles: [vm], authorize: [discover, prerequisites, bridge, pool, vm, kubernetes, lan-dns], wipe: []}
+      domains:
+        - {key: primary, name: example.test, role: primary, clusters: [debian-a, debian-b], lan_dns: true, api_san: false, distribution: kubeadm}
+        - {key: canary, name: second.example.test, role: canary, clusters: [debian-a], lan_dns: true, api_san: true, distribution: kubeadm}
+        - {key: ops, name: third.example.test, role: ops, lan_dns: true, api_san: false, distribution: k3s}
+      network:
+        public_domain: example.test
+        clusters:
+          debian-a: {pods: 172.16.0.0/16, services: 10.96.0.0/16}
+          debian-b: {pods: 172.17.0.0/16, services: 10.97.0.0/16}
+          mac-tart: {pods: 172.18.0.0/16, services: 10.98.0.0/16}
+      refs: {}
+    six_vm_estate:
+      host: {memory_mib: 15518, available_memory_mib: 14318, vcpus: 12}
+      pool: {filesystem: /home, available_bytes: 408021893120, reserve_bytes: 8589934592}
+      owned: []
+      protected: []
+      tart_slots: 0
+      tart_complete: true
+      libvirt_complete: true
+      external_cidrs: [192.0.2.0/24]
+    six_vm_plan: "{{ base_profile | homelab_solve(six_vm_estate, [], locks) }}"
+    reconcile_policy: "{{ base_profile.policy | combine({'worker_per_cluster': 1, 'worker_memory_mib': 2048, 'worker_vcpus': 2}) }}"
+    reconcile_targets: "{{ reconcile_policy | homelab_worker_resource_targets }}"
+    retire_records:
+      - name: debian-a-w2
+        uuid: "{{ ('debian-sixvm' | homelab_node_identity('debian-a', 'worker', 2)).uuid }}"
+        cluster: debian-a
+        control_plane: debian-a-cp
+        role: worker
+        before_memory_mib: 1024
+        before_vcpus: 1
+      - name: debian-b-w2
+        uuid: "{{ ('debian-sixvm' | homelab_node_identity('debian-b', 'worker', 2)).uuid }}"
+        cluster: debian-b
+        control_plane: debian-b-cp
+        role: worker
+        before_memory_mib: 1024
+        before_vcpus: 1
+    resize_records:
+      - name: debian-a-w1
+        uuid: "{{ ('debian-sixvm' | homelab_node_identity('debian-a', 'worker', 1)).uuid }}"
+        cluster: debian-a
+        role: worker
+        mode: serial-cold-restart
+        control_plane_api_outage: false
+        guest_stop_start_required: true
+        workload_disruption_possible: true
+        before_memory_mib: 1024
+        after_memory_mib: 2048
+        before_vcpus: 1
+        after_vcpus: 2
+      - name: debian-b-w1
+        uuid: "{{ ('debian-sixvm' | homelab_node_identity('debian-b', 'worker', 1)).uuid }}"
+        cluster: debian-b
+        role: worker
+        mode: serial-cold-restart
+        control_plane_api_outage: false
+        guest_stop_start_required: true
+        workload_disruption_possible: true
+        before_memory_mib: 1024
+        after_memory_mib: 2048
+        before_vcpus: 1
+        after_vcpus: 2
+    four_vm_nodes: "{{ six_vm_plan.nodes | homelab_compact_targets(resize_records, 1024, growth=reconcile_targets, retires=retire_records) }}"
+  block:
+    - name: Verify 6-VM two-cluster greenfield plan keeps the 1024 MiB worker floor
+      ansible.builtin.assert:
+        that:
+          - six_vm_plan.nodes | length == 6
+          - six_vm_plan.nodes | selectattr('role', 'equalto', 'control-plane') | map(attribute='memory_mib') | list == [4096, 4096]
+          - six_vm_plan.nodes | selectattr('role', 'equalto', 'worker') | map(attribute='memory_mib') | list == [1024, 1024, 1024, 1024]
+          - six_vm_plan.nodes | map(attribute='memory_mib') | sum == 12288
+
+    - name: Verify reconcile.yaml transitions 6 VMs into 4 VMs with 2048 MiB and 2 vCPU workers
+      ansible.builtin.assert:
+        that:
+          - "reconcile_targets == {'per_cluster': 1, 'memory_mib': 2048, 'vcpus': 2}"
+          - four_vm_nodes | map(attribute='name') | list == ['debian-a-cp', 'debian-a-w1', 'debian-b-cp', 'debian-b-w1']
+          - four_vm_nodes | selectattr('role', 'equalto', 'worker') | map(attribute='memory_mib') | list == [2048, 2048]
+          - four_vm_nodes | selectattr('role', 'equalto', 'worker') | map(attribute='vcpus') | list == [2, 2]
+
+    - name: Verify multi-domain validation, API SAN derivation and provider distributions
+      ansible.builtin.assert:
+        that:
+          - "(base_profile | homelab_validate_domains) | length == 3"
+          - "(base_profile | homelab_domain_api_fqdns)['debian-a'] == [{'key': 'canary', 'fqdn': 'api.debian-a.second.example.test'}]"
+          - "'debian-b' not in (base_profile | homelab_domain_api_fqdns)"
+
+    - name: Verify inventory.ini seeds ~/ profile with FQDNs and example.test without hardcoded paths
+      vars:
+        seed_launcher_fqdn: controller.example.test
+        seed_operator_user: d
+        homelab_kvm_fqdn: provider.example.test
+        homelab_r4_fqdn: router.example.test
+        homelab_r4_wan_fqdn: router-upstream.example.test
+        homelab_dns_fqdn: dns.internal
+        homelab_public_domain: example.test
+        homelab_ssh_identity: ~/.ssh/id_ed25519
+        inv_seed_yaml: "{{ lookup('template', '../ansible/templates/inventory_seed.yaml.j2') }}"
+        inv_seed: "{{ inv_seed_yaml | from_yaml }}"
+        define_tasks: "{{ lookup('file', '../ansible/roles/kvm_guest/tasks/define.yml') | from_yaml }}"
+        check_base_task: "{{ define_tasks | selectattr('name', 'defined') | selectattr('name', 'equalto', 'Check for the verified guest base image in the libvirt pool') | first }}"
+      ansible.builtin.assert:
+        that:
+          - "('/' + 'Users' + '/') not in inv_seed_yaml"
+          - "'~/.ssh/id_ed25519' in inv_seed_yaml"
+          - inv_seed.policy.guest_image == 'ubuntu'
+          - inv_seed.network.public_domain == 'example.test'
+          - inv_seed.domains | map(attribute='name') | list == ['example.test']
+          - "'libvirt-qemu' in check_base_task.failed_when"
+
+    - name: Verify kubeadm API SANs and site manifests render cleanly on the single Ansible path
+      vars:
+        cluster: debian-a
+        cp: debian-a-cp
+        guests: {debian-a-cp: {ansible_host: 192.0.2.101}}
+        kubernetes_api: api.debian-a.provider.example.test
+        node_domain: internal
+        node_suffix: .internal
+        kube_version: "{{ locks.releases.kubernetes | first if locks.releases is defined else 'v1.36.2' }}"
+        kubeadm_directory: /etc/kubernetes
+        cidrs: {pods: 172.16.0.0/16, services: 10.96.0.0/16}
+        profile: "{{ base_profile }}"
+        verify_vars: "{{ (lookup('file', '../ansible/verify_clusters.yaml') | from_yaml)[0].vars }}"
+        api_certificate_names: "{{ ([kubernetes_api, guests[cp].ansible_host]
+          + ([cp + node_suffix] if node_domain else [])
+          + (((profile | homelab_domain_api_fqdns)[cluster] | default([])) | map(attribute='fqdn') | list)) | unique | list }}"
+        kubeadm_docs: "{{ lookup('template', '../ansible/templates/kubeadm.yaml.j2') | from_yaml_all | list }}"
+      ansible.builtin.assert:
+        that:
+          - "'homelab_domain_api_fqdns' in verify_vars.api_certificate_names"
+          - "'api.debian-a.provider.example.test' in kubeadm_docs[1].apiServer.certSANs"
+          - "'api.debian-a.second.example.test' in kubeadm_docs[1].apiServer.certSANs"
+          - "'192.0.2.101' in kubeadm_docs[1].apiServer.certSANs"
+
+    - name: Refuse invalid provider distributions, duplicate domains and sub-1GiB worker targets
+      block:
+        - name: Check inadmissible domain, distribution and reconcile cases
+          ansible.builtin.set_fact:
+            rejected_case: "{{ item.data | homelab_load_intent }}"
+          loop:
+            - label: r4_kubeadm
+              data: "{{ base_profile | combine({'policy': {'distributions': {'r4': 'kubeadm'}}}, recursive=true) }}"
+            - label: debian_k3s
+              data: "{{ base_profile | combine({'policy': {'distributions': {'debian': 'k3s'}}}, recursive=true) }}"
+            - label: worker_below_1gib_floor
+              data: "{{ base_profile | combine({'policy': {'worker_memory_mib': 512}}, recursive=true) }}"
+            - label: zero_workers_per_cluster
+              data: "{{ base_profile | combine({'policy': {'worker_per_cluster': 0}}, recursive=true) }}"
+            - label: internal_in_public_domains
+              data: "{{ base_profile | combine({'domains': [{'key': 'bad', 'name': 'lab.internal'}]}) }}"
+        - ansible.builtin.fail: {msg: Accepted an invalid domain, distribution or reconcile configuration}
+      rescue:
+        - ansible.builtin.assert:
+            that:
+              - ansible_failed_result.results | selectattr('failed', 'equalto', true) | length == 5
+
+    - name: Verify repository and embedded Python contain no writes or subprocess calls
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -IB, "{{ playbook_dir }}/../ansible/readonly_python.py"]
+      changed_when: false
+
+    - name: Verify repository contains no hardcoded macOS home paths
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -IB
+          - -c
+          - |
+            import pathlib, sys
+            root = pathlib.Path(sys.argv[1])
+            needle = "/" + "Users" + "/"
+            hits = []
+            # docs/history/ archives are verbatim dated snapshots preserved under AGENTS.md.
+            for path in sorted(root.rglob("*")):
+                if ".git" in path.parts or not path.is_file():
+                    continue
+                rel_parts = path.relative_to(root).parts
+                if rel_parts[:2] == ("docs", "history"):
+                    continue
+                try:
+                    text = path.read_text(encoding="utf-8")
+                except (UnicodeDecodeError, OSError):
+                    continue
+                for lineno, line in enumerate(text.splitlines(), 1):
+                    if needle in line:
+                        hits.append(f"{path.relative_to(root).as_posix()}:{lineno}")
+            assert not hits, f"hardcoded macOS paths found: {hits}"
+          - "{{ playbook_dir }}/.."
+        expand_argument_vars: false
+      changed_when: false
+
+    - name: Verify the sanitized historical graph retains its regression contracts
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -IB
+          - -c
+          - |
+            import pathlib, sys, yaml
+            root = pathlib.Path(sys.argv[1])
+            certs = {}
+            found_ingress_ds = False
+            for base in (root / "tests/fixtures/legacy-site/clusters", root / "tests/fixtures/legacy-site/domains"):
+                for path in sorted(base.rglob("*.yaml")):
+                    docs = [d for d in yaml.safe_load_all(path.read_text(encoding="utf-8")) if d is not None]
+                    for doc in docs:
+                        kind = doc.get("kind")
+                        assert kind not in {"HelmRepository", "HelmRelease", "HelmChart"}, f"Helm kind forbidden: {path}"
+                        if kind == "Certificate":
+                            certs[doc["spec"]["secretName"]] = (doc["spec"]["issuerRef"]["name"], doc["spec"]["dnsNames"])
+                        if kind == "DaemonSet" and doc.get("metadata", {}).get("name") == "nginx-ingress":
+                            c = doc["spec"]["template"]["spec"]["containers"][0]
+                            assert c["resources"]["requests"]["memory"] and c["resources"]["limits"]["memory"]
+                            found_ingress_ds = True
+            # Verify staged Flux Kustomizations avoid CRD and ingress/TLS bootstrap deadlocks
+            flux_ks = {d["metadata"]["name"]: d for d in yaml.safe_load_all((root / "tests/fixtures/legacy-site/clusters/debian-a/flux-system/kustomizations.yaml").read_text(encoding="utf-8")) if d}
+            assert [d["name"] for d in flux_ks["infrastructure-config"]["spec"]["dependsOn"]] == ["infrastructure-controllers"]
+            assert [d["name"] for d in flux_ks["domains"]["spec"]["dependsOn"]] == ["infrastructure-config"]
+            assert [d["name"] for d in flux_ks["infrastructure-ingress"]["spec"]["dependsOn"]] == ["domains"]
+            assert [d["name"] for d in flux_ks["apps"]["spec"]["dependsOn"]] == ["infrastructure-ingress"]
+            # Verify every Ingress TLS secretName has a Certificate in the same namespace
+            cert_ns_secrets = set()
+            ingress_ns_secrets = set()
+            for base in (root / "tests/fixtures/legacy-site/clusters", root / "tests/fixtures/legacy-site/domains"):
+                for path in sorted(base.rglob("*.yaml")):
+                    for doc in yaml.safe_load_all(path.read_text(encoding="utf-8")):
+                        if not doc:
+                            continue
+                        if doc.get("kind") == "Certificate":
+                            cert_ns_secrets.add((doc["metadata"]["namespace"], doc["spec"]["secretName"]))
+                        elif doc.get("kind") == "Ingress":
+                            ns = doc["metadata"]["namespace"]
+                            for tls in doc.get("spec", {}).get("tls", []):
+                                if "secretName" in tls:
+                                    ingress_ns_secrets.add((ns, tls["secretName"]))
+            assert ingress_ns_secrets <= cert_ns_secrets, f"cross-namespace or missing Ingress TLS secrets: {ingress_ns_secrets - cert_ns_secrets}"
+            for expected_cert in (
+                ("nginx-ingress", "public-tls-primary"),
+                ("nginx-ingress", "public-tls-secondary"),
+                ("nginx-ingress", "public-tls-tertiary"),
+                ("homelab-media", "public-tls-primary"),
+                ("homelab-apps", "public-tls-primary"),
+            ):
+                assert expected_cert in cert_ns_secrets, f"missing Certificate: {expected_cert}"
+            git_repo = yaml.safe_load((root / "tests/fixtures/legacy-site/clusters/debian-a/flux-system/gitrepository.yaml").read_text(encoding="utf-8"))
+            commit_ref = git_repo["spec"]["ref"].get("commit", "")
+            assert len(commit_ref) == 40 and all(c in "0123456789abcdef" for c in commit_ref), f"GitRepository must pin a 40-char commit: {git_repo}"
+            assert git_repo["spec"].get("secretRef", {}).get("name") == "homelab-git-auth", "private Git source needs an explicit credential reference"
+            ctrl_ks = yaml.safe_load((root / "tests/fixtures/legacy-site/clusters/debian-a/infrastructure/controllers/kustomization.yaml").read_text(encoding="utf-8"))
+            assert all("tigera-operator" not in r for r in ctrl_ks.get("resources", [])), "Tigera operator conflicts with manifest-mode Calico"
+            assert found_ingress_ds, "missing hostNetwork nginx-ingress DaemonSet with resource requests/limits"
+            r4_cfg = yaml.safe_load((root / "tests/fixtures/legacy-site/clusters/r4/k3s-config.yaml").read_text(encoding="utf-8"))
+            assert r4_cfg["disable-helm-controller"] is True
+            assert r4_cfg["snapshotter"] == "overlayfs"
+            assert {"traefik", "servicelb"} <= set(r4_cfg["disable"])
+            prod_certs = yaml.safe_load((root / "tests/prod-certs.yaml").read_text(encoding="utf-8"))
+            assert isinstance(prod_certs, list) and len(prod_certs) == 1
+            prod_text = (root / "tests/prod-certs.yaml").read_text(encoding="utf-8")
+            for dom in ("example.test", "second.example.test", "third.example.test"):
+                assert f"tests/fixtures/legacy-site/domains/{dom}/certificate.yaml" in prod_text
+            assert "--field-manager=" in prod_text
+          - "{{ playbook_dir }}/.."
+        expand_argument_vars: false
+      changed_when: false
+
+    - name: Verify every sanitized legacy Flux root at an immutable disposable Git revision
+      ansible.builtin.include_tasks: legacy-git-roots.yaml
+
+    - name: Verify KVM domain performance tuning, role idempotency, and centralized lease constants
+      vars:
+        node:
+          name: debian-a-w1
+          uuid: 11111111-2222-4333-8444-555555555555
+          cluster: debian-a
+          mac: 52:54:00:11:22:33
+          vcpus: 2
+          memory_mib: 2048
+        directory: /home/homelab/debian-a-w1
+        owner: "{{ 'a' * 64 }}"
+        memory_kib: 2097152
+        rendered_domain: "{{ lookup('template', '../kvm/templates/domain-amd64.xml.j2') }}"
+        parsed_domain: "{{ rendered_domain | homelab_domain }}"
+        workers_tasks: "{{ lookup('file', '../ansible/roles/workers/tasks/main.yml') | from_yaml }}"
+        retire_tasks: "{{ lookup('file', '../ansible/roles/kvm_worker_retire/tasks/main.yml') | from_yaml }}"
+        lease_callback: "{{ lookup('file', '../ansible/callback_plugins/homelab_lease.py') }}"
+        kubeadm_template: "{{ lookup('file', '../ansible/templates/kubeadm.yaml.j2') }}"
+      ansible.builtin.assert:
+        that:
+          - "'<iothreads>1</iothreads>' in rendered_domain"
+          - "'io=\"native\"' in rendered_domain and 'iothread=\"1\"' in rendered_domain"
+          - "'<driver name=\"vhost\" queues=\"2\"/>' in rendered_domain"
+          - "'<timer name=\"kvmclock\" present=\"yes\"/>' in rendered_domain"
+          - parsed_domain.uuid == node.uuid and parsed_domain.vcpus == 2 and parsed_domain.memory_mib == 2048
+          - workers_tasks | selectattr('run_once', 'defined') | list | length == 0
+          - "'/usr/bin/cat' not in (workers_tasks | to_json)"
+          - "'/usr/bin/cat' not in (retire_tasks | to_json)"
+          - "'acpi' in (retire_tasks | to_json)"
+          - "'_homelab_lease_hook' in lease_callback"
+          - "'from lease import ALLOWED_ANSIBLE_ENV, ALLOWED_TAGS' in lease_callback"
+          - "'v2_playbook_on_task_start' in lease_callback"
+          - "'workspace_bound' in lookup('file', '../ansible/admission_begin.yaml')"
+          - "'containerLogMaxSize:' in kubeadm_template"
+          - "'mergeDefaultEvictionSettings: true' in kubeadm_template"
+          - "'--ignore-not-found=true' in (retire_tasks | to_json)"
+
+    - name: Verify two-image policy (ubuntu default, debian existing), x86-64-v3 gate, locks and Option B networkd units
+      vars:
+        ubuntu_plan: "{{ base_profile | homelab_solve(six_vm_estate, [], locks) }}"
+        debian_profile: "{{ base_profile | combine({'policy': {'guest_image': 'debian'}}, recursive=true) }}"
+        debian_plan: "{{ debian_profile | homelab_solve(six_vm_estate, [], locks) }}"
+        installed_estate: "{{ six_vm_estate | combine({'owned': [six_vm_plan.nodes[0] | combine({'filesystem': '/home', 'allocated_bytes': 0})]}) }}"
+        legacy_installed_plan: "{{ base_profile | homelab_solve(installed_estate, [], locks) }}"
+        releases_lock: "{{ lookup('file', '../kvm/releases.lock.json') | from_json }}"
+        ubuntu_index: "{{ lookup('file', '../ansible/ubuntu-index.json') | from_json }}"
+        stage:
+          node_mac: 52:54:00:aa:bb:cc
+          node_uuid: 11111111-2222-4333-8444-555555555555
+          resolvers: [192.0.2.92, 1.1.1.1]
+        rendered_link: "{{ lookup('template', '../ansible/roles/guest_runtime/templates/10-lan0.link.j2') }}"
+        rendered_network: "{{ lookup('template', '../ansible/roles/guest_runtime/templates/10-lan0.network.j2') }}"
+        hardening_text: "{{ lookup('file', '../ansible/roles/guest_runtime/tasks/ubuntu_hardening.yml') }}"
+        guest_observe_text: "{{ lookup('file', '../ansible/roles/guest_observe/tasks/main.yml') }}"
+      ansible.builtin.assert:
+        that:
+          - ubuntu_plan.guest_image == 'ubuntu'
+          - debian_plan.guest_image == 'debian'
+          - ubuntu_plan.sha256 != debian_plan.sha256
+          - legacy_installed_plan.guest_image == 'debian'
+          - releases_lock.greenfield_images.ubuntu.signer_fingerprint == 'D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81'
+          - releases_lock.greenfield_images.ubuntu.amd64.filename == 'ubuntu-26.04-minimal-cloudimg-amd64v3.img'
+          - releases_lock.greenfield_images.debian.amd64.sha512 is match('^[a-f0-9]{128}$')
+          - ubuntu_index.signer_fingerprint == 'F6ECB3762474EDA9D21B7022871920D1991BC93C'
+          - "ubuntu_index.pockets.keys() | sort == ['resolute', 'resolute-security', 'resolute-updates']"
+          - "'MACAddress=52:54:00:aa:bb:cc' in rendered_link and 'Name=lan0' in rendered_link"
+          - "'DHCP=ipv4' in rendered_network and 'ClientIdentifier=mac' in rendered_network"
+          - "'IPv6AcceptRA=no' in rendered_network and 'UseDNS=false' in rendered_network"
+          - "'DNS=192.0.2.92' in rendered_network and 'DNS=1.1.1.1' in rendered_network"
+          - "'Pin-Priority: -10' in hardening_text and 'serial-getty@ttyS0.service' in hardening_text"
+          - "'--auto-remove' not in hardening_text and 'apt-get, autoremove' not in hardening_text"
+          - "'/etc/homelab/instance-id' in guest_observe_text"
+
+    - name: Refuse unknown guest_image, changed guest_image on installed estate and Ubuntu without x86-64-v3
+      block:
+        - name: Attempt inadmissible guest_image selections
+          ansible.builtin.set_fact:
+            bad_guest_image: "{{ item.profile | homelab_solve(item.estate, [], locks) }}"
+          loop:
+            - label: unknown_distro
+              profile: "{{ base_profile | combine({'policy': {'guest_image': 'fedora'}}, recursive=true) }}"
+              estate: "{{ six_vm_estate }}"
+            - label: change_debian_to_ubuntu_on_installed
+              profile: "{{ base_profile | combine({'policy': {'guest_image': 'ubuntu'}}, recursive=true) }}"
+              estate: "{{ six_vm_estate | combine({'owned': [six_vm_plan.nodes[0] | combine({'filesystem': '/home', 'allocated_bytes': 0})]}) }}"
+            - label: change_ubuntu_to_debian_on_installed
+              profile: "{{ base_profile | combine({'policy': {'guest_image': 'debian'}}, recursive=true) }}"
+              estate: "{{ six_vm_estate | combine({'guest_image': 'ubuntu', 'owned': [six_vm_plan.nodes[0] | combine({'filesystem': '/home', 'allocated_bytes': 0})]}) }}"
+            - label: ubuntu_without_x86_64_v3
+              profile: "{{ base_profile | combine({'policy': {'guest_image': 'ubuntu'}}, recursive=true) }}"
+              estate: "{{ six_vm_estate | combine({'host': {'x86_64_v3': false}}, recursive=true) }}"
+        - ansible.builtin.fail: {msg: Accepted an invalid guest_image configuration}
+      rescue:
+        - ansible.builtin.assert:
+            that:
+              - ansible_failed_result.results | selectattr('failed', 'equalto', true) | length == 4
+              - "'ubuntu or debian' in ansible_failed_result.results[0].msg"
+              - "'cannot be changed on an installed estate' in ansible_failed_result.results[1].msg"
+              - "'cannot be changed on an installed estate' in ansible_failed_result.results[2].msg"
+              - "'x86-64-v3' in ansible_failed_result.results[3].msg"
+
+    - name: Verify SSHSIG interoperability with native signing and read-only Python verification
+      ansible.builtin.include_tasks: sshsig.yaml

@@ -1,0 +1,93 @@
+---
+- name: Verify source client and live daemon versions
+  ansible.builtin.command:
+    argv: ["{{ libvirt_prefix }}/bin/virsh", --readonly, -c, 'qemu:///system', version, --daemon]
+  register: libvirt_source_version
+  changed_when: false
+
+- name: Require the source-pinned library and daemon
+  ansible.builtin.assert:
+    that:
+      - "('Using library: libvirt ' + libvirt_contract.pin.version) in libvirt_source_version.stdout_lines"
+      - "('Running against daemon: ' + libvirt_contract.pin.version) in libvirt_source_version.stdout_lines"
+
+- name: Verify effective modular unit executable paths
+  ansible.builtin.command:
+    argv: [/usr/bin/systemctl, show, '--property=FragmentPath,ExecStart', "{{ item }}.service"]
+  loop: "{{ libvirt_contract.daemons }}"
+  register: libvirt_effective_unit
+  changed_when: false
+  failed_when: libvirt_effective_unit.rc != 0 or (libvirt_prefix + '/sbin/' + item) not in libvirt_effective_unit.stdout
+
+- name: Require the daemon and profile helper to enforce AppArmor
+  ansible.builtin.command:
+    argv: [/usr/bin/grep, -Fx, "{{ item }} (enforce)", /sys/kernel/security/apparmor/profiles]
+  loop: [virtqemud, virt-aa-helper]
+  changed_when: false
+
+- name: Verify the active QEMU driver security model
+  ansible.builtin.command:
+    argv: ["{{ libvirt_prefix }}/bin/virsh", --readonly, -c, 'qemu:///system', capabilities]
+  register: libvirt_source_capabilities
+  changed_when: false
+  failed_when: "libvirt_source_capabilities.rc != 0 or '<model>apparmor</model>' not in libvirt_source_capabilities.stdout"
+
+- name: Verify KVM access inside the effective QEMU driver mount namespace
+  ansible.builtin.command:
+    argv: [/usr/bin/systemctl, show, --property=MainPID, --value, virtqemud.service]
+  register: libvirt_qemud_pid
+  changed_when: false
+  failed_when: libvirt_qemud_pid.rc != 0 or libvirt_qemud_pid.stdout | int <= 1
+
+- name: Verify the KVM device is visible to the actual driver
+  ansible.builtin.command:
+    argv: [/usr/bin/nsenter, -t, "{{ libvirt_qemud_pid.stdout }}", -m, --,
+           /usr/sbin/runuser, -u, libvirt-qemu, --, /usr/bin/test, -r, /dev/kvm, -a, -w, /dev/kvm]
+  changed_when: false
+
+- name: Verify every running managed guest uses hardware acceleration
+  ansible.builtin.command:
+    argv: ["{{ libvirt_prefix }}/bin/virsh", --readonly, -c, 'qemu:///system', list, --uuid]
+  register: libvirt_running_read
+  changed_when: false
+
+- name: Verify every running guest uses hardware acceleration
+  ansible.builtin.command:
+    argv: ["{{ libvirt_prefix }}/bin/virsh", -c, 'qemu:///system', qemu-monitor-command,
+           "{{ item }}", '{"execute":"query-kvm"}']
+  loop: "{{ libvirt_running_read.stdout_lines }}"
+  register: libvirt_guest_kvm
+  changed_when: false
+  failed_when: libvirt_guest_kvm.rc != 0 or not (libvirt_guest_kvm.stdout | from_json).return.enabled or not (libvirt_guest_kvm.stdout | from_json).return.present
+
+- name: Verify every running QEMU guest has an enforced domain profile
+  ansible.builtin.command:
+    argv: [/usr/bin/grep, -Fx, "libvirt-{{ item }} (enforce)", /sys/kernel/security/apparmor/profiles]
+  loop: "{{ libvirt_running_read.stdout_lines }}"
+  changed_when: false
+
+- name: Hash promoted files and persistent security configuration
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    checksum_algorithm: sha256
+    follow: false
+  loop: "{{ (libvirt_payload.keys() | list) + ['/etc/libvirt/qemu.conf',
+    '/etc/apparmor.d/local/usr.sbin.virtqemud', '/etc/apparmor.d/local/usr.lib.libvirt.virt-aa-helper',
+    '/etc/udev/rules.d/99-homelab-kvm.rules', '/etc/modules-load.d/90-homelab-kvm.conf',
+    '/etc/systemd/system/virtqemud.service.d/90-homelab.conf'] }}"
+  register: libvirt_installed_stats
+
+- name: Build the installed payload witness from native observations
+  ansible.builtin.set_fact:
+    libvirt_installed_manifest: "{{ libvirt_installed_manifest | default({}) | combine({item.item:
+      ({'link': item.stat.lnk_target} if item.stat.islnk else {'sha256': item.stat.checksum, 'mode': item.stat.mode})}) }}"
+  loop: "{{ libvirt_installed_stats.results }}"
+  no_log: true
+
+- name: Publish source installation witness without changing it on an identical repeat
+  ansible.builtin.copy:
+    dest: "{{ libvirt_prefix }}/.homelab-manifest.json"
+    content: "{{ {'contract': libvirt_contract.sha256, 'files': libvirt_installed_manifest} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0600'

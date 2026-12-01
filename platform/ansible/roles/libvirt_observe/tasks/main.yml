@@ -1,0 +1,73 @@
+---
+- ansible.builtin.set_fact:
+    source_contract: "{{ stage.contract }}"
+    libvirt_prefix: "{{ stage.contract.prefix }}"
+
+- name: Inspect source installation identity on every run
+  ansible.builtin.stat:
+    path: "{{ libvirt_prefix }}/.homelab-manifest.json"
+    follow: false
+    checksum_algorithm: sha256
+  become: true
+  register: libvirt_manifest_stat
+
+- name: Read the protected source installation manifest
+  ansible.builtin.slurp:
+    src: "{{ libvirt_prefix }}/.homelab-manifest.json"
+  become: true
+  register: libvirt_manifest_blob
+  when: libvirt_manifest_stat.stat.isreg | default(false)
+
+- name: Bind installation observations to the source build contract
+  ansible.builtin.set_fact:
+    libvirt_live_manifest: "{{ libvirt_manifest_blob.content | b64decode | from_json if libvirt_manifest_stat.stat.isreg | default(false) else {} }}"
+    libvirt_observed_files: []
+
+- name: Require root custody and an authenticated payload manifest
+  ansible.builtin.assert:
+    that:
+      - libvirt_manifest_stat.stat.uid == 0 and libvirt_manifest_stat.stat.mode == '0600'
+      - libvirt_live_manifest.contract == source_contract.sha256
+      - libvirt_live_manifest.files is mapping
+      - libvirt_live_manifest.files | length > 0
+    fail_msg: Source installation manifest has an unexpected owner, mode or build identity.
+  when: libvirt_live_manifest | length > 0
+
+- name: Verify each installed payload object against its recorded identity
+  ansible.builtin.stat:
+    path: "{{ item.key }}"
+    checksum_algorithm: sha256
+    follow: false
+  loop: "{{ libvirt_live_manifest.files | default({}) | dict2items }}"
+  loop_control: {label: "{{ item.key }}"}
+  become: true
+  register: libvirt_live_files
+
+- name: Collect paths with live payload drift
+  ansible.builtin.set_fact:
+    libvirt_observed_files: "{{ libvirt_observed_files + [item.item.key] }}"
+  loop: "{{ libvirt_live_files.results }}"
+  when: >-
+    not item.stat.exists or item.stat.uid != 0 or
+    (item.item.value.link is defined and (not item.stat.islnk | default(false) or item.stat.lnk_target != item.item.value.link)) or
+    (item.item.value.sha256 is defined and (not item.stat.isreg | default(false) or
+      item.stat.checksum | default('') != item.item.value.sha256 or item.stat.mode != item.item.value.mode))
+  no_log: true
+
+- name: Read current modular sockets and KVM account access
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop: "{{ (source_contract.sockets | map('regex_replace', '^', '/usr/bin/systemctl is-active ') | map('split') | list)
+    + [['/usr/sbin/runuser', '-u', 'libvirt-qemu', '--', '/usr/bin/test', '-r', '/dev/kvm', '-a', '-w', '/dev/kvm']] }}"
+  become: true
+  register: libvirt_live_checks
+  changed_when: false
+  failed_when: false
+
+- name: Return current source state independently of historical journals
+  ansible.builtin.set_fact:
+    homelab_result:
+      manifest: "{{ libvirt_live_manifest }}"
+      drift: "{{ libvirt_observed_files }}"
+      converged: "{{ libvirt_live_manifest | length > 0 and libvirt_observed_files | length == 0 and
+        libvirt_live_checks.results | rejectattr('rc', 'equalto', 0) | list | length == 0 }}"

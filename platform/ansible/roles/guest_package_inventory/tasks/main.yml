@@ -1,0 +1,22 @@
+---
+- name: Read the enrolled guest's actual architecture and package inventory
+  ansible.builtin.command:
+    argv: [/usr/bin/dpkg, --print-architecture]
+  register: arch
+  changed_when: false
+
+- name: Require the same architecture as the locked Debian package index
+  ansible.builtin.assert:
+    that: arch.stdout == 'amd64'
+
+- name: Read the guest's installed dependency database over pinned SSH
+  ansible.builtin.slurp:
+    src: /var/lib/dpkg/status
+  register: guest_packages
+  no_log: true
+
+- name: Return the private package simulation input
+  ansible.builtin.set_fact:
+    homelab_result:
+      status: "{{ guest_packages.content }}"
+  no_log: true

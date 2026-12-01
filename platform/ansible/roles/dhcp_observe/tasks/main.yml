@@ -1,0 +1,2 @@
+---
+- ansible.builtin.include_tasks: "{{ 'collect.yml' if stage.jid is defined else 'capture.yml' }}"

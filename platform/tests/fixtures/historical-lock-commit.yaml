@@ -1,0 +1,17 @@
+---
+- name: Stage each fixture lock pair
+  ansible.builtin.copy:
+    dest: "{{ homelab_checkout }}/kvm/{{ item }}.lock.json"
+    content: "{{ lock_fixture_version[item] | to_nice_json }}\n"
+    mode: '0600'
+  loop: [toolchain, releases]
+
+- name: Add the fixture lock pair to its disposable repository
+  ansible.builtin.command:
+    argv: [/usr/bin/git, -C, "{{ homelab_checkout }}", add, --, kvm/toolchain.lock.json, kvm/releases.lock.json]
+
+- name: Commit the fixture lock pair without hooks or signing
+  ansible.builtin.command:
+    argv: [/usr/bin/git, -C, "{{ homelab_checkout }}", -c, user.name=OfflineFixture,
+           -c, user.email=fixture@example.invalid, -c, commit.gpgsign=false, -c, core.hooksPath=/dev/null,
+           commit, -q, -m, "Fixture locks {{ lock_fixture_version.toolchain.revision }}"]

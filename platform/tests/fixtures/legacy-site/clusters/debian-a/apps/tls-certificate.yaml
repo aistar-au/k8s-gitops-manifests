@@ -1,0 +1,31 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: public-tls-primary
+  namespace: homelab-media
+spec:
+  secretName: public-tls-primary
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - "media.${PUBLIC_PRIMARY_DOMAIN}"
+  privateKey:
+    rotationPolicy: Always
+  renewBeforePercentage: 33
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: public-tls-primary
+  namespace: homelab-apps
+spec:
+  secretName: public-tls-primary
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - "transmission.${PUBLIC_PRIMARY_DOMAIN}"
+  privateKey:
+    rotationPolicy: Always
+  renewBeforePercentage: 33

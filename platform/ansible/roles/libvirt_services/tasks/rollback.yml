@@ -1,0 +1,55 @@
+---
+- name: Stop only newly activated modular units before restoring predecessor files
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+  loop: "{{ libvirt_contract.sockets + (libvirt_contract.daemons | map('regex_replace', '$', '.service') | list) }}"
+
+- name: Restore the retained package archives without network acquisition
+  ansible.builtin.command:
+    argv: "{{ ['/usr/bin/apt-get', '--no-download', '--no-remove', '--no-install-recommends', '-y', 'install'] +
+      (libvirt_rollback_archives.files | map(attribute='path') | list) }}"
+  when: libvirt_removal.remove | length > 0
+
+- name: Restore preserved configuration, metadata and previous source payload
+  ansible.builtin.unarchive:
+    src: "{{ libvirt_recovery }}/metadata.tar"
+    dest: /
+    remote_src: true
+    extra_opts: [--acls, --xattrs, --same-owner]
+
+- name: Unmask the predecessor package service units
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    masked: false
+  loop: "{{ libvirt_contract.legacy_units }}"
+
+- name: Reload and restore predecessor local sockets
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    name: "{{ item }}"
+    state: started
+  loop: "{{ libvirt_predecessor_sockets }}"
+
+- name: Restore the retained autostart policy after predecessor recovery
+  ansible.builtin.include_tasks: autostart_restore.yml
+  vars: {libvirt_restore_cli: "{{ libvirt_old_cli }}"}
+
+- name: Read the recovered predecessor running state
+  ansible.builtin.command:
+    argv: ["{{ libvirt_old_cli }}", --readonly, -c, 'qemu:///system', list, --uuid]
+  register: libvirt_rollback_running
+  changed_when: false
+
+- name: Restore prior owned guest running state after rollback
+  ansible.builtin.command:
+    argv: ["{{ libvirt_old_cli }}", -c, 'qemu:///system', start, "{{ item }}"]
+  loop: "{{ libvirt_original.domains[1] | difference(libvirt_rollback_running.stdout_lines) }}"
+
+- name: Record completion of authenticated rollback
+  ansible.builtin.copy:
+    dest: "{{ libvirt_recovery }}/rolled-back.json"
+    content: "{{ {'contract': libvirt_contract.sha256, 'nonce': stage.transaction} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0600'

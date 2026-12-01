@@ -1,0 +1,224 @@
+---
+- name: Recheck Debian package scope before staging archives
+  homelab_stage:
+    expected_roles: [host_packages, guest_runtime]
+  no_log: true
+  tags: [always]
+
+- name: Prepare private target directories for the admitted archive set
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  loop:
+    - "{{ stage.package_dir }}"
+    - "{{ stage.package_dir }}/apt-cache"
+    - "{{ stage.package_dir }}/apt-cache/partial"
+    - "{{ stage.package_dir }}/apt-lists/partial"
+
+- name: Transfer the closed package tarball from the verified controller cache
+  ansible.builtin.copy:
+    src: "{{ stage.package_bundle.path }}"
+    dest: "{{ stage.package_dir }}/packages.tar.gz"
+    owner: root
+    group: root
+    mode: '0600'
+
+- name: Verify the closed transport before unpacking any package
+  ansible.builtin.stat:
+    path: "{{ stage.package_dir }}/packages.tar.gz"
+    checksum_algorithm: sha256
+    follow: false
+  register: staged_package_bundle
+- ansible.builtin.assert:
+    that:
+      - staged_package_bundle.stat.isreg and staged_package_bundle.stat.uid == 0
+      - staged_package_bundle.stat.checksum == stage.package_bundle.sha256
+      - (stage.package_dir + '/packages.tar.gz') | homelab_package_archive(stage.package_lock)
+- name: Unpack only the verified archive members using native Ansible
+  ansible.builtin.unarchive:
+    src: "{{ stage.package_dir }}/packages.tar.gz"
+    remote_src: true
+    dest: "{{ stage.package_dir }}"
+    owner: root
+    group: root
+    mode: '0600'
+
+- name: Verify staged package SHA-256 after native transport
+  ansible.builtin.stat:
+    path: "{{ stage.package_dir }}/{{ item.key }}.deb"
+    checksum_algorithm: sha256
+    follow: false
+  loop: "{{ stage.package_lock.packages | dict2items }}"
+  register: staged_archive
+  no_log: true
+
+- name: Require complete ownership and integrity for the signed package archive closure
+  ansible.builtin.assert:
+    that:
+      - item.stat.isreg
+      - item.stat.uid == 0
+      - item.stat.checksum == item.item.value.sha256
+  loop: "{{ staged_archive.results }}"
+  no_log: true
+
+- name: Inspect which admitted packages are already installed at the exact pinned version
+  ansible.builtin.command:
+    argv: [/usr/bin/dpkg-query, -W, '-f=${db:Status-Abbrev} ${Version}', "{{ item.key }}"]
+    expand_argument_vars: false
+  loop: "{{ stage.package_lock.packages | dict2items | rejectattr('key', 'in', stage.extract_only) | list }}"
+  register: preinstalled_pins
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Form native invocation for the missing verified archives in the closed set
+  ansible.builtin.set_fact:
+    deb_arguments: >-
+      {%- set out = [] -%}
+      {%- for res in preinstalled_pins.results -%}
+      {%-   if res.rc != 0 or res.stdout != ('ii  ' + res.item.value.version) -%}
+      {%-     set _ = out.append(stage.package_dir + '/' + res.item.key + '.deb') -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ out | sort }}
+
+- name: Simulate using isolated metadata and forbid upgrades, removals or additional archives
+  ansible.builtin.command:
+    argv: "{{ ['/usr/bin/apt-get'] + apt_isolated + ['--simulate', '--no-remove',
+      '--no-install-recommends', '--no-upgrade', 'install'] + deb_arguments }}"
+  vars:
+    apt_isolated:
+      - -o
+      - Dir::Etc::sourcelist=/dev/null
+      - -o
+      - Dir::Etc::sourceparts=/dev/null
+      - -o
+      - Dir::Etc::preferences=/dev/null
+      - -o
+      - Dir::Etc::preferencesparts=/dev/null
+      - -o
+      - "Dir::Cache::archives={{ stage.package_dir }}/apt-cache"
+  when: deb_arguments | length > 0
+  changed_when: false
+  register: apt_simulation
+
+- name: Parse native APT install actions without string escapes
+  ansible.builtin.set_fact:
+    apt_actions: "{{ (apt_simulation.stdout_lines | default([])) | select('match', '^Inst ') | map('split') | list }}"
+    staged_packages: "{{ stage.package_lock.packages.keys() | difference(stage.extract_only) }}"
+
+- name: Require each action to install a verified archive from the closed set
+  ansible.builtin.assert:
+    that:
+      - "(apt_simulation.stdout_lines | default([])) | select('match', '^(Remv|Purg) ') | length == 0"
+      - "apt_actions | map(attribute=2) | map('first') | select('equalto', '[') | length == 0"
+      - "(apt_actions | map(attribute=1) | map('split', ':') | map('first')
+         | difference(staged_packages) | length) == 0"
+    fail_msg: Package transaction requires a removal, upgrade or unapproved dependency
+
+- name: Check current package activation policy
+  ansible.builtin.stat:
+    path: /usr/sbin/policy-rc.d
+    checksum_algorithm: sha256
+  register: apt_policy
+  when: apt_actions | length > 0
+
+- name: Install archive set with service activation blocked
+  when: apt_actions | length > 0
+  vars:
+    policy_bytes: "#!/bin/sh\n# homelab {{ stage.transaction }}\nexit 101\n"
+  block:
+    - name: Preserve existing service activation policy
+      ansible.builtin.assert:
+        that:
+          - "not apt_policy.stat.exists or (apt_policy.stat.isreg and apt_policy.stat.uid == 0
+            and apt_policy.stat.checksum == (policy_bytes | hash('sha256')))"
+    - name: Claim temporary activation blocker for this transaction
+      ansible.builtin.copy:
+        dest: /usr/sbin/policy-rc.d
+        content: "{{ policy_bytes }}"
+        force: false
+        owner: root
+        group: root
+        mode: '0755'
+    # Trust is confined to the root-owned index of archives verified against the admitted closure.
+    - name: Index only verified transaction archives for native Ansible APT
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          umask 077
+          scratch=$(mktemp -d .apt.XXXXXXXX)
+          trap 'rm -r -- "$scratch"' EXIT
+          for archive in {{ deb_arguments | map('quote') | join(' ') }}; do
+            dpkg-deb --field "$archive"
+            printf 'Filename: ./%s\nSize: %s\nSHA256: %s\n\n' "${archive##*/}" \
+              "$(stat -c %s "$archive")" "$(sha256sum "$archive" | cut -d ' ' -f 1)"
+          done > "$scratch/Packages"
+          printf 'deb [trusted=yes] file:%s ./\n' "$PWD" > "$scratch/verified.list"
+          cat > "$scratch/apt-config" <<EOF
+          Dir::Etc::parts "/dev/null";
+          Dir::Etc::main "/dev/null";
+          Dir::Etc::sourcelist "$PWD/verified.list";
+          Dir::Etc::sourceparts "-";
+          Dir::State::lists "$PWD/apt-lists";
+          Dir::Cache::archives "$PWD/apt-cache";
+          Dir::Cache::pkgcache "";
+          Dir::Cache::srcpkgcache "";
+          EOF
+          mv -- "$scratch/Packages" "$scratch/verified.list" "$scratch/apt-config" .
+        chdir: "{{ stage.package_dir }}"
+
+    - name: Install exact Debian dependencies using Ansible APT
+      ansible.builtin.apt:
+        name: "{{ pinned }}"
+        state: present
+        update_cache: true
+        force_apt_get: true
+        fail_on_autoremove: true
+        install_recommends: false
+        auto_install_module_deps: false
+        lock_timeout: 30
+        dpkg_options: force-confold
+      vars:
+        names: "{{ apt_actions | map(attribute='1') | map('split', ':') | map('first') | list }}"
+        pinned: "{{ names | zip(names | map('extract', stage.package_lock.packages, 'version'))
+          | map('join', '=') | list }}"
+      environment:
+        APT_CONFIG: "{{ stage.package_dir }}/apt-config"
+        LC_ALL: C
+
+- name: Check whether the transaction owns the current activation policy
+  ansible.builtin.stat:
+    path: /usr/sbin/policy-rc.d
+    checksum_algorithm: sha256
+  register: current_policy
+
+- name: Release owned temporary activation policy after verified apt completion
+  ansible.builtin.file:
+    path: /usr/sbin/policy-rc.d
+    state: absent
+  vars:
+    policy_bytes: "#!/bin/sh\n# homelab {{ stage.transaction }}\nexit 101\n"
+  when:
+    - current_policy.stat.exists
+    - current_policy.stat.isreg
+    - current_policy.stat.uid == 0
+    - current_policy.stat.checksum == (policy_bytes | hash('sha256'))
+
+- name: Confirm installed package versions and integrity
+  ansible.builtin.command:
+    argv: [/usr/bin/dpkg-query, -W, '-f=${db:Status-Abbrev} ${Version}', "{{ item.key }}"]
+    expand_argument_vars: false
+  changed_when: false
+  register: installed_pins
+  failed_when: installed_pins.rc != 0 or installed_pins.stdout != ('ii  ' + item.value.version)
+  loop: "{{ stage.package_lock.packages | dict2items | rejectattr('key', 'in', stage.extract_only) | list }}"
+  no_log: true
+
+- name: Record verified package versions
+  ansible.builtin.set_fact:
+    homelab_result:
+      versions: "{{ installed_pins.results | map(attribute='stdout') | list }}"

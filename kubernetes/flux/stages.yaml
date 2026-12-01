@@ -1,0 +1,106 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: kit-namespaces
+  namespace: flux-system
+spec:
+  interval: 5m
+  suspend: true
+  path: ./kubernetes/namespaces
+  prune: true
+  wait: true
+  timeout: 10m
+  sourceRef:
+    kind: GitRepository
+    name: kit-source
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: kit-controllers
+  namespace: flux-system
+spec:
+  interval: 5m
+  suspend: true
+  path: ./kubernetes/controllers
+  prune: true
+  wait: true
+  timeout: 10m
+  sourceRef:
+    kind: GitRepository
+    name: kit-source
+  dependsOn:
+  - name: kit-namespaces
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: kit-config
+  namespace: flux-system
+spec:
+  interval: 5m
+  suspend: true
+  path: ./kubernetes/config
+  prune: true
+  wait: true
+  timeout: 10m
+  sourceRef:
+    kind: GitRepository
+    name: kit-source
+  dependsOn:
+  - name: kit-controllers
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: kit-domains
+  namespace: flux-system
+spec:
+  interval: 5m
+  suspend: true
+  path: ./kubernetes/domains
+  prune: true
+  wait: true
+  timeout: 10m
+  sourceRef:
+    kind: GitRepository
+    name: kit-source
+  dependsOn:
+  - name: kit-config
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: kit-gateway
+  namespace: flux-system
+spec:
+  interval: 5m
+  suspend: true
+  path: ./kubernetes/gateway
+  prune: true
+  wait: true
+  timeout: 10m
+  sourceRef:
+    kind: GitRepository
+    name: kit-source
+  dependsOn:
+  - name: kit-domains
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: kit-apps
+  namespace: flux-system
+spec:
+  interval: 5m
+  suspend: true
+  path: ./kubernetes/apps
+  prune: true
+  wait: true
+  timeout: 10m
+  sourceRef:
+    kind: GitRepository
+    name: kit-source
+  dependsOn:
+  - name: kit-gateway

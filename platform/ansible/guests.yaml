@@ -1,0 +1,232 @@
+---
+- name: Resolve the sealed pool identity and the recorded Tart probe
+  ansible.builtin.set_fact:
+    pool: "{{ (profile.network.storage_pool | homelab_pool_path) | combine({'uuid': installation_id | homelab_pool_uuid}) }}"
+    tart_probe: "{{ (context.mac_facts.mac if context.mac_facts.os == 'Darwin' else context.mac_facts.linux).tart_inventory | default({}) }}"
+    domains: "{{ (estate | homelab_libvirt_records)[0] }}"
+  no_log: true
+
+- name: Authenticate external estate evidence when supplied
+  homelab_signed_record: {path: "{{ estate_receipt }}", kind: estate}
+  register: signed_estate
+  no_log: true
+  when: estate_receipt is not none
+
+- name: Set the physical estate, immutable pool owner and complete slot reservations
+  ansible.builtin.set_fact:
+    tart: "{{ (tart_probe.stdout | from_json | map(attribute='Name') | sort) if tart_probe.rc | default(-1) == 0
+      else signed_estate.data.tart | default([]) | sort }}"
+    owner: "{{ {'installation': installation_id, 'debian_machine_id': context.debian_facts.machine_id, 'pool': pool} | homelab_digest }}"
+  no_log: true
+
+- name: Retain the authenticated estate for placement
+  ansible.builtin.set_fact:
+    resource_estate: "{{ signed_estate.data if estate_receipt is not none else {'tart': tart, 'other_domains': {},
+      'tart_cluster': profile.policy.layout.tart, 'debian_machine_id': context.debian_facts.machine_id} }}"
+  no_log: true
+
+- name: Require current physical inventory and the matching signed estate
+  ansible.builtin.assert:
+    that:
+      - tart_probe.rc | default(-1) == 0 or
+        (estate_receipt is not none and scoped_site | length == 0 and site_revision is none and context.expansion is none)
+      - resource_estate.tart is sequence and resource_estate.tart is not string and resource_estate.tart is not mapping
+      - resource_estate.tart | reject('string') | list | length == 0
+      - resource_estate.tart | length == resource_estate.tart | unique | length
+      - resource_estate.tart | sort == tart and resource_estate.debian_machine_id == context.debian_facts.machine_id
+      - resource_estate.tart_cluster == profile.policy.layout.tart
+      - estate_receipt is none or resource_estate | homelab_fresh
+      - reservations | length == reservations | unique | length
+  vars:
+    reservations: "{{ resource_estate.unmanaged_slots | default([]) }}"
+  no_log: true
+
+- ansible.builtin.include_tasks: expansion_evidence.yaml
+  when: context.expansion_checkpoint is not none
+
+- name: Observe the admitted pool mount and existing storage identity
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: pool_observe, targets: "{{ debian }}", args: "{{ pool }}"}
+
+- name: Retain the pool observation while reading its owner
+  ansible.builtin.set_fact:
+    pool_observation: "{{ role_result.data[host_id] }}"
+  no_log: true
+
+- name: Read pool ownership
+  homelab_record_owner: {kind: pool}
+  register: pools_owned
+  no_log: true
+
+- name: Refuse an existing path without a matching immutable owner
+  ansible.builtin.assert:
+    that: not pool_observation.path_exists or pools_owned.data[pool.name] | default(none) == pool
+
+- name: Reconcile signed worker memory through the admitted guest role
+  ansible.builtin.include_tasks: compaction.yaml
+  vars:
+    desired_sha: "{{ {'profile': profile, 'packages': context.package_sha256, 'estate':
+      (resource_estate | dict2items | rejectattr('key', 'in', ['observed_at','valid_until']) | items2dict)} | homelab_digest }}"
+  when: context.compaction_receipt is not none and (not repeat_pass or not context.automatic_compaction)
+
+- name: Seal the allocation from the authenticated observations and hash-linked ledger
+  homelab_seal_allocation:
+    facts: "{{ context.debian_facts }}"
+    estate: "{{ resource_estate }}"
+    domain_state: "{{ estate }}"
+    pool: "{{ pool }}"
+    owner: "{{ owner }}"
+    pool_state: "{{ pool_observation }}"
+    lan: "{{ lan }}"
+    locks: "{{ context.locks }}"
+    desired: "{{ {'profile': profile, 'packages': context.package_sha256, 'estate':
+      (resource_estate | dict2items | rejectattr('key', 'in', ['observed_at','valid_until']) | items2dict)} | homelab_digest }}"
+  register: allocation
+  no_log: true
+
+- ansible.builtin.assert:
+    that: nodes | map(attribute='name') | intersect(context.inventory.keys()) | length == 0
+    fail_msg: The sealed guest aliases overlap the physical inventory
+
+- name: Publish the exact allocation used by deployment admission
+  when: allocation.data.publish_plan
+  block:
+    - ansible.builtin.copy:
+        dest: "{{ context.state }}/plan.json"
+        content: "{{ {'binding': allocation.data.binding, 'plan': allocation.data.plan} | to_nice_json }}\n"
+        mode: '0600'
+        force: false
+      no_log: true
+    - ansible.builtin.command: {argv: [/bin/sync]}
+      changed_when: false
+
+- name: Prepare authority for the feasible unattended expansion
+  homelab_prepare_installation:
+    machine_id: "{{ context.debian_facts.machine_id }}"
+    locks: "{{ context.locks }}"
+    host_packages: "{{ host_packages }}"
+  register: expansion_signing
+  when: context.expansion is not none and profile.policy.unattended | default(false)
+  no_log: true
+
+- ansible.builtin.include_tasks: publish_checkpoint.yaml
+  vars: {checkpoint: "{{ expansion_signing }}"}
+  when: expansion_signing.documents | default({}) | length > 0
+
+- ansible.builtin.include_tasks: sign_request.yaml
+  vars: {signing: "{{ expansion_signing.data }}"}
+  when: expansion_signing.data | default(none) is not none
+
+- name: Admit the sealed deployment binding and receipt
+  homelab_admit_phase:
+    name: deployment
+    binding: "{{ allocation.data.binding | combine({'locks': context.locks}) }}"
+    plan: "{{ allocation.data.plan }}"
+    bridge_state: "{{ bridge_observation if separate_bridge else none }}"
+    needed: "{{ ['pool', 'vm', 'kubernetes'] + (['lan-dns'] if launch.data.api_dns | default(none) is not none else [])
+      + ([] if separate_bridge else ['bridge']) }}"
+    host_packages: "{{ host_packages }}"
+  register: deployment
+  no_log: true
+
+- ansible.builtin.include_tasks: publish_checkpoint.yaml
+  vars: {checkpoint: "{{ deployment }}"}
+  when: deployment.documents | default({}) | length > 0
+
+- name: Require existing storage to match its exact prior pool effect
+  ansible.builtin.assert:
+    that: >-
+      ((phase | homelab_journal_stage('pool')).state | default('') == 'done' and pool | homelab_verify_pool((estate | homelab_libvirt_records)[1], true)) or
+      (phase | homelab_journal_stage('pool')).state | default('') == 'pending' or
+      ((phase | homelab_journal_stage('pool')).state is not defined and not pool | homelab_verify_pool((estate | homelab_libvirt_records)[1], false))
+
+- name: Apply bridge under the deployment receipt when separately scoped authority is absent
+  ansible.builtin.include_tasks: bridge.yaml
+  vars:
+    bridge_binding: "{{ phase }}"
+  when: not separate_bridge
+
+- name: Define or resume the exact sealed pool
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: kvm_pool, name: pool, targets: "{{ debian }}", args: "{{ pool }}", phase: "{{ phase }}"}
+
+- name: Select and verify installation-scoped guest SSH keys
+  ansible.builtin.include_tasks: keys.yaml
+
+- name: Read the cached provider evidence and bind it to this seal
+  ansible.builtin.stat:
+    path: "{{ dhcp_path }}"
+    follow: false
+  register: dhcp_cache
+
+- name: Retain only authenticated DHCP observations for the current seal and node MACs
+  ansible.builtin.set_fact:
+    prior_dhcp: "{{ dhcp_path | homelab_private_json if dhcp_cache.stat.exists else
+      ((context.state + '/guest-dhcp-current.json') | homelab_private_json if context.expansion is not none else {}) }}"
+    guest_macs: "{{ dict(nodes | map(attribute='mac') | zip(nodes | map(attribute='name'))) }}"
+  no_log: true
+
+- name: Require cached lease evidence to match the exact sealed plan and source
+  ansible.builtin.assert:
+    that: >-
+      not prior_dhcp or (prior_dhcp.plan_sha256 == lease_binding.plan_sha256 and prior_dhcp.source_sha256 == lease_binding.source_sha256)
+  vars:
+    lease_binding: "{{ allocation.data.base if context.expansion is not none and not dhcp_cache.stat.exists else allocation.data.binding }}"
+
+- name: Prepare the locked guest image and unresolved upstream MACs
+  ansible.builtin.set_fact:
+    missing_macs: "{{ guest_macs | dict2items | rejectattr('key', 'in', prior_dhcp.leases | default({})) | items2dict }}"
+    slots_remaining: "{{ profile.policy.limits.vms_total - (tart | length) - (resource_estate.unmanaged_slots | default([]) | length)
+                         - (domains.values() | selectattr('scope', 'equalto', 'session') | list | length) }}"
+  no_log: true
+
+- name: Capture upstream acknowledgements while guests boot
+  when: missing_macs | length > 0
+  block:
+    - name: Start bounded capture for the sealed MACs
+      ansible.builtin.include_tasks: apply_stage.yaml
+      vars:
+        job: {role: dhcp_observe, targets: "{{ debian }}", timeout: 260,
+              args: {macs: "{{ missing_macs }}", server: "{{ lan.server }}", cidr: "{{ lan.cidr }}", uplink: "{{ lan.uplink }}", seconds: 220}}
+    - ansible.builtin.set_fact: {dhcp_job: "{{ role_result.data[host_id].jid }}"}
+
+- name: Provision admitted guests or confirm their retained active identities
+  ansible.builtin.include_tasks: guest.yaml
+  loop: "{{ nodes }}"
+  loop_control: {loop_var: node, label: "{{ node.name }}"}
+
+- name: Read the completed provider capture
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: dhcp_observe, targets: "{{ debian }}", args: {jid: "{{ dhcp_job }}"}}
+  when: missing_macs | length > 0
+
+- ansible.builtin.set_fact: {captured: "{{ role_result }}"}
+  when: missing_macs | length > 0
+  no_log: true
+
+- name: Observe the authoritative inventory after allocation
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: libvirt_inventory, targets: "{{ debian }}"}
+
+- name: Require exact membership and live pool identity after allocation
+  ansible.builtin.assert:
+    that:
+      - (role_result.data[host_id] | homelab_libvirt_records)[0].keys() | sort == ((domains.keys() | list) + (nodes | map(attribute='uuid'))) | unique | sort
+      - pool | homelab_verify_pool((role_result.data[host_id] | homelab_libvirt_records)[1], true)
+  no_log: true
+
+- name: Record live VM memory from the authenticated libvirt inventory
+  ansible.builtin.set_fact:
+    vm_memory_mib: "{{ vm_memory_mib | default({}) | combine({guest_name: (item | homelab_memory_layout).current_memory_mib}) }}"
+  vars:
+    guest_name: "{{ (item | homelab_domain).name }}"
+  loop: "{{ role_result.data[host_id].system.active }}"
+  when: guest_name in (nodes | map(attribute='name'))
+  no_log: true
+
+- name: Match DHCP, enrolled server keys and the independently verified SSH endpoints
+  ansible.builtin.include_tasks: guest_inventory.yaml

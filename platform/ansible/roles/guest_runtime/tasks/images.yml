@@ -1,0 +1,33 @@
+---
+- name: Inspect existing image identities
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/ctr", --namespace, k8s.io, images, list]
+  register: existing_images
+  changed_when: false
+
+- name: Pull only the missing sealed Linux amd64 image references
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/ctr", --namespace, k8s.io, images, pull, --platform, linux/amd64, --snapshotter, overlayfs, "{{ item }}"]
+  loop: "{{ stage.image_refs }}"
+  when: existing_images.stdout_lines | map('split') | selectattr('0', 'equalto', item)
+        | selectattr('2', 'equalto', item.split('@')[1]) | list | length != 1
+
+- name: Inspect resolved containerd image names and target digests
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/ctr", --namespace, k8s.io, images, list]
+  register: resolved_oci_images
+  changed_when: false
+
+- name: Require every digest-qualified reference to resolve to its locked object
+  ansible.builtin.assert:
+    that: resolved_oci_images.stdout_lines | map('split') | selectattr('0', 'equalto', item)
+          | selectattr('2', 'equalto', item.split('@')[1]) | list | length == 1
+  loop: "{{ stage.image_refs }}"
+
+- name: Confirm the CRI can resolve the locked digest references
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/crictl", --runtime-endpoint, 'unix:///run/containerd/containerd.sock',
+           --image-endpoint, 'unix:///run/containerd/containerd.sock', inspecti, "{{ item }}"]
+  loop: "{{ stage.image_refs }}"
+  changed_when: false
+  no_log: true

@@ -1,0 +1,120 @@
+---
+- name: Require the admitted topology and supported site record format
+  ansible.builtin.assert:
+    that:
+      - site.keys() | difference(['fqdn','replicas','probe_path','file_sha256','range_sha256','range_bytes','tls',
+        'flux','source_outage','failover','recovery_proof','vips','excluded_vips','http_prefix','origin','production','receipt',
+        'tls_recovery_root']) | length == 0
+      - site.fqdn is match('^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$')
+      - site.probe_path is match('^(?:/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)+$')
+      - site.http_prefix | default('') is match('^(?:/[a-zA-Z0-9_-]+)*$')
+      - site.file_sha256 is match('^[a-f0-9]{64}$') and site.range_sha256 is match('^[a-f0-9]{64}$')
+      - site.range_bytes is integer and 1 <= site.range_bytes <= 1048576
+      - site.tls.keys() | sort == observed_clusters
+      - site.replicas.keys() | sort == observed_clusters
+      - site.replicas.values() | map(attribute='generation') | unique | length == 1
+      - independent_media or
+        (site.replicas.values() | map(attribute='export') | unique | length == 1 and
+         site.replicas.values() | map(attribute='failure_domain') | unique | length == 1)
+      - "'storage_replica_ro' not in scoped_site or (independent_media and site.source_outage is defined)"
+      - "'public_tls' not in scoped_site or site.recovery_proof is defined"
+      - "'gitops' not in scoped_site or site.flux.keys() | sort == observed_clusters"
+
+- name: Require safe replica paths and wired replica endpoints
+  ansible.builtin.assert:
+    that:
+      - item.value.keys() | sort == ['export','failure_domain','generation','server']
+      - item.value.export is match('^(?:/[a-zA-Z0-9_-]+)+$')
+      - (item.value.server | homelab_in_lan(lan.cidr)) if site_revision is none else item.value.server is match(fqdn_pattern)
+  loop: "{{ site.replicas | dict2items }}"
+
+- name: Verify production TLS material references are scoped to the approved recovery tree
+  ansible.builtin.assert:
+    that:
+      - item.value.files.keys() | sort == ['fullchain','key']
+      - item.value.fingerprint is match('^[a-f0-9]{64}$')
+      - site_revision is none or item.value.fingerprint == site.production.fingerprint
+      - tls_recovery_root is match(absolute_directory)
+      - item.value.files.fullchain.path is match(tls_file_pattern)
+      - item.value.files.key.path is match(tls_file_pattern)
+      - item.value.files.fullchain.sha256 is match('^[a-f0-9]{64}$') and item.value.files.key.sha256 is match('^[a-f0-9]{64}$')
+  loop: "{{ site.tls | dict2items }}"
+  vars:
+    tls_file_pattern: "^{{ tls_recovery_root | regex_escape }}/(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*/)*[a-zA-Z0-9_][a-zA-Z0-9_.-]*$"
+
+- name: Require the separately verified production recovery evidence
+  ansible.builtin.assert:
+    that:
+      - recovery | homelab_fresh
+      - recovery.issuer == 'https://acme-v02.api.letsencrypt.org/directory'
+      - recovery.isolated_restore_sha256 is match('^[a-f0-9]{64}$')
+      - recovery.certificates_sha256 == dict(site.tls.keys() | zip(site.tls.values() | map(attribute='fingerprint')))
+      - recovery.account_restored is true and recovery.dns_credential_restored is true and recovery.acme_orders_created == 0
+  vars:
+    recovery: "{{ site.recovery_proof }}"
+  when: site.recovery_proof is defined
+
+- name: Verify isolated read-only media source-outage proof when declared
+  ansible.builtin.assert:
+    that:
+      - site.source_outage | homelab_fresh
+      - site.source_outage.source_unavailable is true and independent_media
+      - >-
+        site.source_outage.replicas[item.key] == {'generation': item.value.generation, 'range_sha256': site.range_sha256}
+  loop: "{{ site.replicas | dict2items }}"
+  when: site.source_outage is defined
+
+- name: Verify the vendored ingress resources against the repository checksum list
+  ansible.builtin.assert:
+    that: lookup('ansible.builtin.file', upstream + '/' + item.key, rstrip=false) | hash('sha256') == item.value
+  loop: "{{ ingress_pins | dict2items }}"
+  when: serve_site
+
+- name: Require a reviewed on-link origin and explicitly named application responses
+  ansible.builtin.assert:
+    that:
+      - (site.origin.address | homelab_in_lan(lan.cidr)) if site_revision is none else site.origin.address is match(fqdn_pattern)
+      - site.http_prefix | default('') | length > 0
+      - site.fqdn in site.origin.checks and site.origin.canonical in site.origin.checks
+  when: site.origin is defined
+
+- name: Resolve the declared media and application origins on the admitted LAN
+  when: site_revision is not none
+  block:
+    - ansible.builtin.command:
+        argv: "{{ ['/usr/bin/dig', '+short', '+time=3', '+tries=1'] + (['@' + service_resolver] if service_resolver else []) + ['A', item] }}"
+      loop: "{{ ((site.replicas.values() | map(attribute='server') | list) + ([site.origin.address] if site.origin is defined else [])) | unique }}"
+      register: origins
+      changed_when: false
+    - ansible.builtin.assert:
+        that: addresses | length == 1 and addresses[0] | homelab_in_lan(lan.cidr)
+          and addresses[0] != discovered_service_address
+      vars:
+        addresses: "{{ item.stdout_lines | select('match', '^(?:[0-9]+\\.){3}[0-9]+$') | list }}"
+      loop: "{{ origins.results }}"
+    - name: Record the verified names and addresses for the site receipt
+      ansible.builtin.set_fact:
+        site_addresses: "{{ (site_addresses | default({})) | combine({item.item: item.stdout_lines | select('match', ipv4_line) | first}) }}"
+      vars:
+        ipv4_line: '^(?:[0-9]+\.){3}[0-9]+$'
+      loop: "{{ origins.results }}"
+
+- name: Require valid in-zone application hostname and response scope
+  ansible.builtin.assert:
+    that:
+      - item.key is match('^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:' + (admitted_zones | map('regex_escape') | join('|')) + ')$')
+      - item.value.status is integer and 200 <= item.value.status <= 499
+      - item.value.keys() | difference(['status', 'location', 'www-authenticate']) | length == 0
+  vars:
+    admitted_zones: "{{ ([site.fqdn.split('.', 1)[1]] + (((profile | default({})).domains | default([])) | map(attribute='name') | list)) | unique }}"
+  loop: "{{ site.origin.checks | default({}) | dict2items }}"
+
+- name: Set site role inputs, direct ingress observations and accepted recovery checks
+  ansible.builtin.set_fact:
+    direct_owners: "{{ dict((ingress_guests | map('extract', guests) | map(attribute='ansible_host')) | zip(observed_clusters)) if serve_site else {} }}"
+    site_proof:
+      site_input_sha256: "{{ site | homelab_digest }}"
+      production_recovery: "{{ 'PASS' if site.recovery_proof is defined else 'NOT_TESTED' }}"
+      independent_storage: "{{ independent_media }}"
+      source_outage: "{{ 'PASS' if site.source_outage is defined else 'NOT_TESTED' }}"
+      physical_ha: NOT_TESTED

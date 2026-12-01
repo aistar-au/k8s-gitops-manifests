@@ -1,5 +1,6 @@
 name: Upstream release review
 on:
+  workflow_call:
   push:
     branches: [main]
     paths:
@@ -64,7 +65,6 @@ jobs:
           CALICO_VERSION projectcalico/calico
           CERT_MANAGER_VERSION cert-manager/cert-manager
           METRICS_SERVER_VERSION kubernetes-sigs/metrics-server
-          NIC_VERSION nginx/kubernetes-ingress
           FLUX_VERSION fluxcd/flux2
           ENVOY_GATEWAY_VERSION envoyproxy/gateway
           REPOS

@@ -1,0 +1,165 @@
+---
+- name: Verify the native NIC owner on a new isolated Debian ARM64 fixture
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    homelab_checkout: "{{ playbook_dir | dirname }}"
+    fixture_lock: "{{ lookup('file', 'fixtures/networkd-vm.lock.json') | from_json }}"
+    fixture_cache: "{{ lookup('env', 'HOME') }}/.local/share/homelab/networkd-fixture-cache"
+    fixture_port: 22580
+  tasks:
+    - name: Bind the fixture controller to its verified Core interpreter
+      ansible.builtin.add_host:
+        name: localhost
+        groups: homelab_controller
+        ansible_connection: local
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    - name: Require the native macOS ARM64 virtualization fixture dependencies
+      ansible.builtin.command: {argv: [/usr/bin/uname, -sm]}
+      register: fixture_platform
+      changed_when: false
+      failed_when: fixture_platform.stdout != 'Darwin arm64'
+    - ansible.builtin.wait_for: {host: 127.0.0.1, port: "{{ fixture_port }}", state: stopped, timeout: 1}
+    - ansible.builtin.file: {path: "{{ fixture_cache }}", state: directory, mode: '0700'}
+    - name: Acquire the dated digest-pinned read-only Debian base
+      ansible.builtin.get_url:
+        url: "{{ fixture_lock.image.url }}"
+        dest: "{{ fixture_cache }}/base.qcow2"
+        checksum: "sha512:{{ fixture_lock.image.sha512 }}"
+        mode: '0400'
+        use_proxy: false
+        use_netrc: false
+        timeout: 120
+    - ansible.builtin.tempfile: {state: directory, prefix: homelab-networkd-vm.}
+      register: fixture_work
+    - ansible.builtin.set_fact:
+        fixture_id: "{{ fixture_work.path | basename }}"
+        homelab_work: "{{ fixture_work.path }}"
+    - name: Exercise only the new disposable fixture and retire it afterward
+      block:
+        - ansible.builtin.file: {path: "{{ fixture_work.path }}/seed", state: directory, mode: '0700'}
+        - name: Generate fixture transport and server keys with native OpenSSH
+          ansible.builtin.command:
+            argv: [/usr/bin/ssh-keygen, -q, -t, ed25519, -N, '', -f, "{{ fixture_work.path }}/{{ item }}"]
+          loop: [operator, server, approval]
+          no_log: true
+        - ansible.builtin.copy:
+            dest: "{{ fixture_work.path }}/seed/meta-data"
+            content: "instance-id: {{ fixture_id }}\nlocal-hostname: networkd-fixture\n"
+            mode: '0600'
+        - ansible.builtin.copy:
+            dest: "{{ fixture_work.path }}/seed/user-data"
+            content: |
+              #cloud-config
+              users:
+                - name: fixture
+                  shell: /bin/bash
+                  sudo: 'ALL=(ALL) NOPASSWD:ALL'
+                  ssh_authorized_keys:
+                    - {{ lookup('file', fixture_work.path + '/operator.pub') }}
+              disable_root: true
+              ssh_pwauth: false
+              ssh_deletekeys: true
+              ssh_keys:
+                ed25519_private: |
+              {{ lookup('file', fixture_work.path + '/server') | indent(4, true) }}
+                ed25519_public: {{ lookup('file', fixture_work.path + '/server.pub') }}
+            mode: '0600'
+          no_log: true
+        - name: Build the fixture seed using the native disk-image utility
+          ansible.builtin.command:
+            argv: [/usr/bin/hdiutil, makehybrid, -quiet, -iso, -joliet, -default-volume-name, cidata,
+                   -o, "{{ fixture_work.path }}/seed.iso", "{{ fixture_work.path }}/seed"]
+        - ansible.builtin.copy:
+            src: /opt/homebrew/share/qemu/edk2-arm-vars.fd
+            dest: "{{ fixture_work.path }}/vars.fd"
+            mode: '0600'
+        - name: Create a new overlay without modifying or retargeting any prior VM disk
+          ansible.builtin.command:
+            argv: [/opt/homebrew/bin/qemu-img, create, -q, -f, qcow2, -F, qcow2,
+                   -b, "{{ fixture_cache }}/base.qcow2", "{{ fixture_work.path }}/disk.qcow2", 10G]
+        - name: Launch the isolated fixture with loopback-only pinned SSH
+          ansible.builtin.command:
+            argv: [/opt/homebrew/bin/qemu-system-aarch64, -name, "{{ fixture_id }}",
+              -machine, virt, -accel, hvf, -cpu, host, -smp, '2', -m, '2048',
+              -drive, 'if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-aarch64-code.fd',
+              -drive, "if=pflash,format=raw,file={{ fixture_work.path }}/vars.fd",
+              -drive, "if=virtio,format=qcow2,file={{ fixture_work.path }}/disk.qcow2",
+              -drive, "if=virtio,format=raw,readonly=on,file={{ fixture_work.path }}/seed.iso",
+              -netdev, "user,id=nic,dns=10.0.2.3,hostfwd=tcp:127.0.0.1:{{ fixture_port }}-:22",
+              -device, 'virtio-net-pci,netdev=nic,mac=52:54:00:ca:fe:01',
+              -display, none, -serial, "file:{{ fixture_work.path }}/console.log",
+              -qmp, "unix:{{ fixture_work.path }}/qmp,server=on,wait=off",
+              -pidfile, "{{ fixture_work.path }}/qemu.pid", -daemonize]
+        - ansible.builtin.copy:
+            dest: "{{ fixture_work.path }}/known_hosts"
+            content: "networkd-fixture.internal {{ lookup('file', fixture_work.path + '/server.pub') }}\n"
+            mode: '0600'
+        - ansible.builtin.add_host:
+            name: networkd-fixture.internal
+            groups: homelab_networkd_fixture
+            ansible_host: 127.0.0.1
+            ansible_port: "{{ fixture_port }}"
+            ansible_connection: ssh
+            ansible_user: fixture
+            ansible_python_interpreter: /usr/bin/python3
+            ansible_ssh_private_key_file: "{{ fixture_work.path }}/operator"
+            ansible_ssh_common_args: >-
+              -o IdentitiesOnly=yes -o UserKnownHostsFile={{ fixture_work.path }}/known_hosts
+              -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no -o HostKeyAlias=networkd-fixture.internal
+        - ansible.builtin.wait_for_connection: {timeout: 120, connect_timeout: 5, sleep: 2}
+          delegate_to: networkd-fixture.internal
+        - ansible.builtin.include_tasks: networkd-vm-checks.yaml
+      always:
+        - ansible.builtin.stat: {path: "{{ fixture_work.path }}/console.log"}
+          register: fixture_console_stat
+        - ansible.builtin.file:
+            path: "{{ fixture_cache }}/evidence/{{ fixture_id }}"
+            state: directory
+            mode: '0700'
+        - ansible.builtin.copy:
+            src: "{{ fixture_work.path }}/console.log"
+            dest: "{{ fixture_cache }}/evidence/{{ fixture_id }}/console.log"
+            remote_src: true
+            mode: '0600'
+          when: fixture_console_stat.stat.exists
+        - name: Preserve native service diagnostics before retiring the disposable fixture
+          ansible.builtin.command:
+            argv: [/usr/bin/journalctl, --no-pager, -n, '400', -u, homelab-effect.service,
+                   -u, homelab-bridge-dispatch.service, -u, homelab-bridge-rollback.service,
+                   -u, homelab-bridge-boot.service, -u, homelab-bridge-recover.service]
+          delegate_to: networkd-fixture.internal
+          become: true
+          register: fixture_native_journal
+          changed_when: false
+          failed_when: false
+          ignore_unreachable: true
+          ignore_errors: true
+          vars: {ansible_ssh_timeout: 5}
+        - ansible.builtin.copy:
+            dest: "{{ fixture_cache }}/evidence/{{ fixture_id }}/native-services.log"
+            content: "{{ fixture_native_journal.stdout | default('Native journal unavailable over pinned SSH.') }}\n"
+            mode: '0600'
+        - name: Stop only this fixture through its private QMP socket
+          ansible.builtin.command:
+            argv: [/usr/bin/nc, -U, -w, '3', "{{ fixture_work.path }}/qmp"]
+            stdin: |
+              {"execute":"qmp_capabilities"}
+              {"execute":"quit"}
+          failed_when: false
+          changed_when: false
+        - name: Observe the fixture PID after cleanup
+          ansible.builtin.slurp: {src: "{{ fixture_work.path }}/qemu.pid"}
+          register: fixture_pid_blob
+          failed_when: false
+        - name: Require no surviving fixture process before removing its disk
+          ansible.builtin.command: {argv: [/bin/kill, '-0', "{{ fixture_pid_blob.content | b64decode | trim }}"]}
+          register: fixture_stopped
+          until: fixture_stopped.rc != 0
+          retries: 10
+          delay: 1
+          changed_when: false
+          failed_when: fixture_stopped.rc == 0
+          when: fixture_pid_blob.content is defined
+        - ansible.builtin.file: {path: "{{ fixture_work.path }}", state: absent}

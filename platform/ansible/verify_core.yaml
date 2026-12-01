@@ -1,0 +1,7 @@
+---
+- name: Verify the running Ansible Core version against the lock
+  ansible.builtin.assert:
+    that: ansible_version.full == core_lock.version
+    success_msg: "Ansible Core {{ ansible_version.full }} verified against the lock"
+  vars:
+    core_lock: "{{ (lookup('ansible.builtin.file', playbook_dir + '/../kvm/toolchain.lock.json') | from_json).ansible_core }}"

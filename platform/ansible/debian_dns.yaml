@@ -1,0 +1,60 @@
+---
+- name: Require the discovered R4 endpoint and owned bridge for guest DNS verification
+  ansible.builtin.assert:
+    that:
+      - bridge_owners.data[host_id] | default(none) == bridge_identity
+      - launch.data.api_dns | default(none) is not none
+      - debian_resolver == launch.data.api_dns.resolver
+      - debian_resolver | homelab_in_lan(lan.cidr)
+      - ('guest.' + guest_dns_domain) is match(fqdn_pattern) and guest_evidence | length > 0
+
+- name: Verify the discovered R4 service returns the authenticated guest addresses
+  ansible.builtin.command:
+    argv: [/usr/bin/dig, +short, +time=2, +tries=1, "@{{ debian_resolver }}", A, "{{ item.key }}.{{ guest_dns_domain }}"]
+  loop: "{{ guest_evidence | dict2items }}"
+  register: site_guest_dns
+  changed_when: false
+  failed_when: site_guest_dns.rc != 0 or site_guest_dns.stdout_lines != [item.value.address]
+
+- name: Reconcile through the sole enrolled resolver owner
+  vars:
+    bootstrap_host: "{{ host_id }}"
+    bootstrap_machine: "{{ context.debian_facts.machine_id }}"
+    resolver_file: /etc/resolv.conf
+    resolver_state: /var/lib/homelab/resolver
+    resolver_machine: "{{ context.debian_facts.machine_id }}"
+    resolver_servers: "{{ launch.data.api_dns.debian_resolvers | default([debian_resolver], true) }}"
+    resolver_names: "{{ guest_evidence.keys() | map('regex_replace', '$', '.' + guest_dns_domain) | list + ['deb.debian.org'] }}"
+    resolver_desired: "{{ resolver_servers | homelab_resolver_configuration([guest_dns_domain]) }}"
+  block:
+    - ansible.builtin.include_role:
+        name: debian_resolver
+        tasks_from: observe
+        apply: {delegate_to: "{{ host_id }}", become: true}
+    - ansible.builtin.assert:
+        that: not repeat_pass or not resolver_needs_repair
+        fail_msg: Resolver drift prevents a zero-effect verification result.
+    - ansible.builtin.include_tasks: bootstrap_stage.yaml
+      vars:
+        bootstrap_role: debian_resolver
+        bootstrap_needs_apply: "{{ resolver_needs_repair }}"
+        bootstrap_inputs:
+          machine_id: "{{ resolver_machine }}"
+          file: "{{ resolver_file }}"
+          state: "{{ resolver_state }}"
+          servers: "{{ resolver_servers }}"
+          search: ["{{ guest_dns_domain }}"]
+          names: "{{ resolver_names }}"
+          desired: "{{ resolver_desired }}"
+
+- name: Verify guest short names, FQDNs and public Debian DNS through the persistent owner
+  ansible.builtin.command:
+    argv: [/usr/bin/timeout, '8', /usr/bin/getent, ahostsv4, "{{ item }}"]
+  delegate_to: "{{ host_id }}"
+  loop: "{{ (guest_evidence.keys() | list) + (guest_evidence.keys() | map('regex_replace', '$', '.' + guest_dns_domain) | list) + ['deb.debian.org'] }}"
+  vars:
+    expected_address: "{{ guest_evidence[item.split('.')[0]].address | default('') }}"
+  register: site_system_dns
+  changed_when: false
+  failed_when: site_system_dns.rc != 0 or (expected_address and
+    site_system_dns.stdout_lines | map('split') | map('first') | unique | list != [expected_address])

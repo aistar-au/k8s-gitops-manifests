@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cluster-vars
+  namespace: flux-system
+data:
+  CLUSTER_NAME: debian-a
+  POD_SUBNET: 172.16.0.0/16
+  GATEWAY_IP: 192.0.2.1
+  INGRESS_NODE_IP: 192.0.2.101
+  PUBLIC_PRIMARY_DOMAIN: example.test
+  PUBLIC_CANARY_DOMAIN: second.example.test
+  PUBLIC_OPS_DOMAIN: third.example.test

@@ -1,0 +1,18 @@
+[
+ {"xpath":"/domain/name","query":".node.name"},
+ {"xpath":"/domain/uuid","query":".node.uuid"},
+ {"xpath":"/domain/metadata/h:cluster/@id","query":".cluster"},
+ {"xpath":"/domain/metadata/h:cluster/@node","query":".node.id"},
+ {"xpath":"/domain/metadata/h:cluster/@config","query":".config.config_hash"},
+ {"xpath":"/domain/memory","query":".node.memory_mib * 1024"},
+ {"xpath":"/domain/currentMemory","query":".node.memory_mib * 1024"},
+ {"xpath":"/domain/vcpu","query":".node.vcpus"},
+ {"xpath":"/domain/os/type/@machine","query":".config.host.machine"},
+ {"xpath":"/domain/os/loader","query":".config.host.firmware.code"},
+ {"xpath":"/domain/os/nvram/@template","query":".config.host.firmware.vars"},
+ {"xpath":"/domain/os/nvram","query":".directory + \"/nvram.fd\""},
+ {"xpath":"/domain/devices/disk[@device='disk']/source/@file","query":".directory + \"/disk.qcow2\""},
+ {"xpath":"/domain/devices/disk[@device='cdrom']/source/@file","query":".directory + \"/seed.iso\""},
+ {"xpath":"/domain/devices/interface/mac/@address","query":".node.mac"},
+ {"xpath":"/domain/devices/interface/source/@bridge","query":".config.host.bridge.name"}
+]

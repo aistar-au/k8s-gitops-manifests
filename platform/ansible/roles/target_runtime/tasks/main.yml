@@ -1,0 +1,161 @@
+---
+- name: Observe the target Python ABI and execution architecture
+  ansible.builtin.command:
+    argv: [/usr/bin/python3, -I, -c, "import json,platform,sys; print(json.dumps({'python': '%s.%s' % sys.version_info[:2], 'abi': 'cp%s%s' % sys.version_info[:2], 'arch': platform.machine()}))"]
+  register: target_runtime_platform
+  changed_when: false
+
+- name: Require a supported native target runtime platform
+  ansible.builtin.assert:
+    that:
+      - (target_runtime_platform.stdout | from_json).arch in ['x86_64', 'aarch64', 'arm64']
+      - (target_runtime_platform.stdout | from_json).python in ['3.13', '3.14', '3.15']
+
+- name: Select content-bound private runtime paths
+  ansible.builtin.set_fact:
+    target_python: "{{ target_runtime_platform.stdout | from_json }}"
+    target_core: "{{ context.locks.toolchain.ansible_core }}"
+    target_runtime_root: "/var/lib/homelab/runtimes/{{ context.locks.toolchain.ansible_core.version }}-{{ context.locks.toolchain.ansible_core.requirements_sha256 }}-{{ (target_runtime_platform.stdout | from_json).python }}"
+
+- name: Inspect an existing root-owned target runtime
+  ansible.builtin.stat:
+    path: "{{ target_runtime_root }}/bin/python"
+    follow: true
+  become: true
+  register: target_runtime_present
+
+- name: Allocate an unprivileged incoming source and job workspace
+  ansible.builtin.tempfile: {state: directory, prefix: homelab-target-incoming.}
+  register: target_incoming
+
+- name: Prepare the controller's source bundle without private runtime state
+  ansible.builtin.set_fact:
+    target_source_archive: "{{ homelab_work }}/target-source-{{ stage_ticket.data.source | default(homelab_checkout | homelab_source_digest) }}.tar.gz"
+
+- name: Prepare the exact controller source bundle without private runtime state
+  ansible.builtin.command:
+    argv: [/usr/bin/tar, --exclude=__pycache__, -hczf, "{{ target_source_archive }}", -C,
+           "{{ homelab_checkout }}", deploy.yml, inventory.ini, ansible.cfg, ansible,
+           kvm/toolchain.lock.json, kvm/releases.lock.json, kvm/templates,
+           keys/ubuntu-cloudimg-keyring.gpg, keys/ubuntu-archive-keyring.gpg,
+           k8s-cluster-prep/templates/meta-data.template, k8s-yaml-manifest-init/manifests/upstream]
+    creates: "{{ target_source_archive }}"
+  environment: {COPYFILE_DISABLE: '1'}
+  delegate_to: "{{ groups.homelab_controller | first }}"
+  changed_when: false
+
+- name: Hash the exact native source bundle
+  ansible.builtin.stat:
+    path: "{{ target_source_archive }}"
+    checksum_algorithm: sha256
+  delegate_to: "{{ groups.homelab_controller | first }}"
+  register: target_source_bundle
+
+- name: Transfer the immutable source bundle into unprivileged incoming storage
+  ansible.builtin.copy:
+    src: "{{ target_source_archive }}"
+    dest: "{{ target_incoming.path }}/source.tar.gz"
+    mode: '0600'
+
+- name: Stage a pinned target runtime only when none exists
+  when: not target_runtime_present.stat.exists
+  block:
+    - name: Prepare architecture-specific verified wheel cache on the controller
+      ansible.builtin.file:
+        path: "{{ homelab_work }}/target-wheels/{{ target_python.abi }}-{{ target_python.arch }}"
+        state: directory
+        mode: '0700'
+      delegate_to: "{{ groups.homelab_controller | first }}"
+
+    - name: Acquire only hash-locked wheels for the observed target ABI
+      ansible.builtin.command:
+        argv: "{{ [ansible_playbook_python, '-Im', 'pip', '--isolated', '--disable-pip-version-check', 'download',
+          '--no-cache-dir', '--no-deps', '--only-binary=:all:', '--require-hashes', '--index-url', target_core.index,
+          '--python-version', target_python.python, '--implementation', 'cp', '--abi', target_python.abi,
+          '--abi', 'abi3', '--abi', 'none', '--platform', 'manylinux_2_28_' + wheel_arch,
+          '--platform', 'manylinux2014_' + wheel_arch, '--platform', 'manylinux_2_17_' + wheel_arch,
+          '--dest', homelab_work + '/target-wheels/' + target_python.abi + '-' + target_python.arch,
+          '-r', homelab_checkout + '/ansible/requirements.lock'] }}"
+      vars: {wheel_arch: "{{ 'x86_64' if target_python.arch == 'x86_64' else 'aarch64' }}"}
+      delegate_to: "{{ groups.homelab_controller | first }}"
+      environment: {PIP_CONFIG_FILE: /dev/null}
+      timeout: 240
+
+    - name: Verify cross-platform dependency artifacts before transfer
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -IB, "{{ homelab_checkout }}/ansible/runtime_bootstrap.py", wheels,
+               "{{ homelab_work }}/target-wheels/{{ target_python.abi }}-{{ target_python.arch }}"]
+      delegate_to: "{{ groups.homelab_controller | first }}"
+      changed_when: false
+
+    - name: Enumerate the verified dependency wheels
+      ansible.builtin.find:
+        paths: "{{ homelab_work }}/target-wheels/{{ target_python.abi }}-{{ target_python.arch }}"
+        patterns: '*.whl'
+      delegate_to: "{{ groups.homelab_controller | first }}"
+      register: target_wheels
+
+    - name: Create a private target environment without downloading an installer
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -IBm, venv, --without-pip, "{{ target_incoming.path }}/runtime"]
+
+    - name: Prepare target runtime artifact directories
+      ansible.builtin.file:
+        path: "{{ target_incoming.path }}/runtime/share/homelab/{{ item }}"
+        state: directory
+        mode: '0700'
+      loop: ['', "{{ target_core.requirements_sha256 }}"]
+
+    - name: Transfer the verified wheel set without target network acquisition
+      ansible.builtin.copy:
+        src: "{{ item.path }}"
+        dest: "{{ target_incoming.path }}/runtime/share/homelab/{{ target_core.requirements_sha256 }}/{{ item.path | basename }}"
+        mode: '0600'
+      loop: "{{ target_wheels.files }}"
+
+    - name: Transfer the already verified Core source and binary artifacts
+      ansible.builtin.get_url:
+        url: "{{ item.url }}"
+        dest: "{{ homelab_work }}/{{ item.filename }}"
+        checksum: "sha256:{{ item.sha256 }}"
+        mode: '0600'
+        use_proxy: false
+        use_netrc: false
+      loop: "{{ [target_core.source, target_core.wheel] }}"
+      delegate_to: "{{ groups.homelab_controller | first }}"
+
+    - name: Transfer verified Core artifacts without assuming a controller wheel cache
+      ansible.builtin.copy:
+        src: "{{ homelab_work }}/{{ item.filename }}"
+        dest: "{{ target_incoming.path }}/runtime/share/homelab/{{ item.filename }}"
+        mode: '0600'
+      loop: "{{ [target_core.source, target_core.wheel] }}"
+
+    - name: Install only the verified wheel payloads with a native Ansible utility task
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -IBm, zipfile, -e, "{{ item }}",
+               "{{ target_incoming.path }}/runtime/lib/python{{ target_python.python }}/site-packages"]
+      loop: "{{ (target_wheels.files | map(attribute='path') | map('basename')
+        | map('regex_replace', '^', target_incoming.path + '/runtime/share/homelab/' + target_core.requirements_sha256 + '/') | list)
+        + [target_incoming.path + '/runtime/share/homelab/' + target_core.wheel.filename] }}"
+
+- name: Stage the exact signed call's artifact files
+  ansible.builtin.file:
+    path: "{{ target_incoming.path }}/artifacts"
+    state: directory
+    mode: '0700'
+
+- ansible.builtin.set_fact:
+    target_input_files: "{{ stage_ticket.data.inputs | homelab_target_files }}"
+    target_input_map: {}
+
+- name: Bind controller artifact paths to deterministic target incoming names
+  ansible.builtin.set_fact:
+    target_input_map: "{{ target_input_map | combine({item.key: target_job_directory + '/artifacts/' + item.value}) }}"
+  loop: "{{ target_input_files | dict2items }}"
+
+- ansible.builtin.copy:
+    src: "{{ item.key }}"
+    dest: "{{ target_incoming.path }}/artifacts/{{ item.value }}"
+    mode: '0600'
+  loop: "{{ target_input_files | dict2items }}"

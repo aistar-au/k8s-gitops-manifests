@@ -1,0 +1,152 @@
+name: Disposable Calico and Envoy integration
+on:
+  push:
+    branches: [main, 'release/**']
+    paths:
+      - '.github/workflows/gateway-integration.yml'
+      - 'kubernetes/**'
+      - 'tests/kubernetes/gateway/**'
+      - 'k8s-yaml-manifest-init/manifests/upstream/**'
+      - 'kvm/*.lock.json'
+  pull_request:
+    paths:
+      - '.github/workflows/gateway-integration.yml'
+      - 'kubernetes/**'
+      - 'tests/kubernetes/gateway/**'
+      - 'k8s-yaml-manifest-init/manifests/upstream/**'
+      - 'kvm/*.lock.json'
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: gateway-integration-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  calico-envoy-traffic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CI_CLUSTER: gitops-kit-gateway
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Configure disposable paths
+        run: |
+          printf 'KUBECONFIG=%s/gateway-kind-kubeconfig\nCI_EVIDENCE=%s/gateway-evidence\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Install exact kind, kubectl and yq binaries
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gateway-bin" "$CI_EVIDENCE"
+          bin="$RUNNER_TEMP/gateway-bin"
+          fetch() {
+            local url="$1" digest="$2" name="$3"
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+            curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 --max-time 180 "$url" -o "$bin/$name"
+            printf '%s  %s\n' "$digest" "$bin/$name" | sha256sum --strict -c -
+            chmod 0700 "$bin/$name"
+          }
+          fetch https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d kind
+          kubectl_pin=$(jq -ce '.kubernetes | to_entries | if length == 1 then .[0].value.amd64.kubectl else error("ambiguous Kubernetes pin") end' kvm/releases.lock.json)
+          fetch "$(jq -er '.url' <<< "$kubectl_pin")" "$(jq -er '.sha256' <<< "$kubectl_pin")" kubectl
+          yq_pin=$(jq -ce '.yq' kvm/toolchain.lock.json)
+          fetch "https://github.com/mikefarah/yq/releases/download/$(jq -er '.version' <<< "$yq_pin")/yq_linux_amd64" "$(jq -er '.linux_amd64' <<< "$yq_pin")" yq
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: Render fixtures and verify their existing image pins
+        run: |
+          set -euo pipefail
+          kubectl kustomize tests/kubernetes/gateway > "$RUNNER_TEMP/gateway-fixture.yaml"
+          test "$(yq -rN 'select(.kind == "Pod" and .metadata.name == "gateway-fixture-client") | .spec.containers[0].image' "$RUNNER_TEMP/gateway-fixture.yaml")" = "$(jq -er '.deployment_images["docker.io/curlimages/curl:8.20.0"]' kvm/releases.lock.json)"
+          yq -rN '.. | select(has("image")) | .image' "$RUNNER_TEMP/gateway-fixture.yaml" |
+            while IFS= read -r image; do
+              [[ "$image" =~ @sha256:[0-9a-f]{64}$ ]]
+            done
+          bash -n tests/kubernetes/gateway/verify.sh
+      - name: Create three-node kind with its default CNI disabled
+        run: |
+          set -euo pipefail
+          kind create cluster --name "$CI_CLUSTER" --kubeconfig "$KUBECONFIG" \
+            --config tests/kubernetes/gateway/kind.yaml \
+            --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+          test "$(kubectl config current-context)" = "kind-$CI_CLUSTER"
+          test -z "$(kubectl -n kube-system get daemonset kindnet --ignore-not-found -o name)"
+          git rev-parse HEAD > "$CI_EVIDENCE/revision"
+          kubectl version -o json > "$CI_EVIDENCE/kubernetes-version.json"
+          kind version > "$CI_EVIDENCE/kind-version"
+      - name: Run exact native Calico with BGP and no encapsulation
+        run: |
+          set -euo pipefail
+          test "$(kubectl config current-context)" = "kind-$CI_CLUSTER"
+          (cd k8s-yaml-manifest-init/manifests/upstream; sha256sum --strict -c CHECKSUMS)
+          calico_pin=$(jq -ce '.calico | to_entries | if length == 1 then .[0].value.calico else error("ambiguous Calico pin") end' kvm/releases.lock.json)
+          mkdir -p "$RUNNER_TEMP/gateway-calico"
+          gzip -dc -- "$(jq -er '.repo_path' <<< "$calico_pin")" > "$RUNNER_TEMP/gateway-calico/native.yaml"
+          printf '%s  %s\n' "$(jq -er '.sha256' <<< "$calico_pin")" "$RUNNER_TEMP/gateway-calico/native.yaml" | sha256sum --strict -c -
+          cp tests/kubernetes/gateway/calico-patch.yaml "$RUNNER_TEMP/gateway-calico/patch.yaml"
+          jq '{apiVersion:"kustomize.config.k8s.io/v1beta1",kind:"Kustomization",resources:["native.yaml"],
+            patches:[{path:"patch.yaml"}],images:[.deployment_images | to_entries[] |
+              select(.key | startswith("quay.io/calico/")) |
+              {name:(.key | split(":")[0]),digest:(.value | split("@")[1])}]}' \
+            kvm/releases.lock.json > "$RUNNER_TEMP/gateway-calico/kustomization.yaml"
+          kubectl kustomize "$RUNNER_TEMP/gateway-calico" > "$RUNNER_TEMP/calico-installed.yaml"
+          kubectl apply --server-side --field-manager=ci-gateway -f "$RUNNER_TEMP/calico-installed.yaml"
+          kubectl -n kube-system rollout status daemonset/calico-node --timeout=360s
+          kubectl -n kube-system rollout status deployment/calico-kube-controllers --timeout=240s
+          kubectl wait --for=condition=Ready nodes --all --timeout=240s
+          kubectl -n kube-system get daemonset calico-node -o json |
+            jq -e '.status.desiredNumberScheduled == 3 and .status.numberReady == 3' > /dev/null
+          kubectl get ippools.crd.projectcalico.org -o json |
+            jq -e '.items | length == 1 and .[0].spec.cidr == "10.244.0.0/16" and
+              .[0].spec.ipipMode == "Never" and .[0].spec.vxlanMode == "Never"' > /dev/null
+          for node in $(kind get nodes --name "$CI_CLUSTER"); do
+            docker exec "$node" grep -Eq '"type"[[:space:]]*:[[:space:]]*"calico"' /etc/cni/net.d/10-calico.conflist
+            printf '%s Calico-CNI PASS\n' "$node" >> "$CI_EVIDENCE/cni.txt"
+          done
+          kubectl get nodes -o json > "$CI_EVIDENCE/nodes.json"
+          kubectl -n kube-system get pods -l k8s-app=calico-node -o json |
+            jq '[.items[] | {name:.metadata.name,node:.spec.nodeName,
+              images:[.status.containerStatuses[]? | {name,image,imageID,ready}]}]' > "$CI_EVIDENCE/calico-images.json"
+      - name: Run the vendored Envoy controller and reusable gateway fixture
+        run: |
+          set -euo pipefail
+          test "$(kubectl config current-context)" = "kind-$CI_CLUSTER"
+          upstream=k8s-yaml-manifest-init/manifests/upstream/envoy-gateway/install.yaml
+          yq eval-all 'select(.kind == "CustomResourceDefinition")' "$upstream" > "$RUNNER_TEMP/gateway-crds.yaml"
+          test -s "$RUNNER_TEMP/gateway-crds.yaml"
+          kubectl apply --server-side --field-manager=ci-gateway -f "$RUNNER_TEMP/gateway-crds.yaml"
+          kubectl wait --for=condition=Established --timeout=180s -f "$RUNNER_TEMP/gateway-crds.yaml"
+          kubectl apply --server-side --field-manager=ci-gateway -f "$upstream"
+          kubectl -n envoy-gateway-system rollout status deployment/envoy-gateway --timeout=300s
+          kubectl apply --server-side --field-manager=ci-gateway -f "$RUNNER_TEMP/gateway-fixture.yaml"
+      - name: Verify media traffic, monitoring, refusal and recovery through Envoy
+        run: bash tests/kubernetes/gateway/verify.sh
+      - name: Preserve observations and remove the disposable cluster
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p "$CI_EVIDENCE"
+          printf '%s\n' 'Three-node disposable kind; native Calico CNI/BGP without encapsulation; shared gateway, NGINX media, Prometheus and Blackbox roots; two Envoy replicas; cross-node media HTTP, unmatched-host refusal, backend removal/recovery and probe_success 1->0->1. Media storage is emptyDir. No external BGP/ECMP, LoadBalancer IP, TLS issuance, NFS, Jellyfin/Transmission runtime, persistent data or live estate claims.' > "$CI_EVIDENCE/scope.txt"
+          if command -v kind >/dev/null && kind get clusters | grep -Fxq "$CI_CLUSTER"; then
+            if command -v kubectl >/dev/null && [[ "$(kubectl config current-context 2>/dev/null)" == "kind-$CI_CLUSTER" ]]; then
+              kubectl get events -A --sort-by=.lastTimestamp > "$CI_EVIDENCE/events.txt" 2>&1 || true
+              kubectl get pods -A -o wide > "$CI_EVIDENCE/pods.txt" 2>&1 || true
+              kubectl -n envoy-gateway-system get gateways,envoyproxies,services,deployments -o yaml > "$CI_EVIDENCE/gateway-state.yaml" 2>&1 || true
+              kubectl -n envoy-gateway-system logs deployment/envoy-gateway --all-containers=true --tail=500 > "$CI_EVIDENCE/controller.log" 2>&1 || true
+              kubectl -n kit-apps get httproutes,endpointslices,deployments -o yaml > "$CI_EVIDENCE/application-state.yaml" 2>&1 || true
+              kubectl -n kit-monitoring get pods,services,deployments -o yaml > "$CI_EVIDENCE/monitoring-state.yaml" 2>&1 || true
+              kubectl -n kit-monitoring logs deployment/prometheus --tail=300 > "$CI_EVIDENCE/prometheus.log" 2>&1 || true
+              kubectl -n kit-monitoring logs deployment/blackbox-exporter --tail=300 > "$CI_EVIDENCE/blackbox.log" 2>&1 || true
+            fi
+            kind delete cluster --name "$CI_CLUSTER"
+          fi
+          rm -f -- "$KUBECONFIG"
+          (cd "$CI_EVIDENCE"; find . -maxdepth 1 -type f ! -name CHECKSUMS -print0 | sort -z | xargs -0 sha256sum > CHECKSUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: gateway-integration-${{ github.sha }}
+          path: ${{ env.CI_EVIDENCE }}
+          if-no-files-found: error
+          retention-days: 14

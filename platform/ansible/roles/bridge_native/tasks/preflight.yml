@@ -1,0 +1,25 @@
+---
+- ansible.builtin.include_tasks: guard.yml
+- name: Verify the enrolled physical interface and current NetworkManager connection
+  ansible.builtin.command: {argv: [/usr/bin/nmcli, -g, GENERAL.CON-UUID, device, show, "{{ stage.lan.uplink }}"]}
+  register: bridge_nm_connection
+  changed_when: false
+  failed_when: bridge_nm_connection.stdout != stage.lan.nm_uuid
+- ansible.builtin.stat: {path: "/sys/class/net/{{ stage.lan.uplink }}/device"}
+  register: bridge_physical
+- ansible.builtin.stat: {path: /sys/class/net/br-lan}
+  register: bridge_absent
+- ansible.builtin.include_tasks: quiescence.yml
+- name: Require dormant networkd units before taking the initial NIC owner
+  ansible.builtin.command: {argv: [/usr/bin/systemctl, show, '--property=ActiveState,UnitFileState', "{{ item }}"]}
+  loop: [systemd-networkd.service, systemd-networkd.socket]
+  register: bridge_initial_managers
+  changed_when: false
+  failed_when: bridge_initial_managers.rc != 0 or 'ActiveState=inactive' not in bridge_initial_managers.stdout_lines or
+    'UnitFileState=disabled' not in bridge_initial_managers.stdout_lines
+- ansible.builtin.assert:
+    that:
+      - bridge_physical.stat.exists
+      - not bridge_absent.stat.exists
+      - bridge_native_state in ['', 'rolled-back']
+    fail_msg: The initial bridge cutover requires its enrolled physical interface and quiescent host.

@@ -1,0 +1,34 @@
+#cloud-config
+hostname: {{ stage.node.name }}
+manage_etc_hosts: true
+ssh_pwauth: false
+disable_root: true
+ssh_deletekeys: true
+ssh_genkeytypes: [ed25519]
+package_update: false
+package_upgrade: false
+groups:
+  - homelab-login-{{ stage.operator_user | default('operator') }}
+users:
+  - name: homelab
+    lock_passwd: true
+    sudo: ["ALL=(root) NOPASSWD:ALL"]
+    ssh_authorized_keys:
+      - {{ ('restrict,from="' + stage.verifier_address + '" ' + stage.management_key) | to_json }}
+  - name: {{ stage.operator_user | default('operator') }}
+    primary_group: homelab-login-{{ stage.operator_user | default('operator') }}
+    lock_passwd: true
+{% if stage.operator_sudo | default(false) %}
+    sudo: ["ALL=(ALL:ALL) NOPASSWD:ALL"]
+{% endif %}
+    ssh_authorized_keys:
+      - {{ stage.operator_key | to_json }}
+write_files:
+  - path: /etc/ssh/sshd_config.d/10-homelab-management.conf
+    permissions: '0644'
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      AllowAgentForwarding no
+      DisableForwarding yes

@@ -1,0 +1,44 @@
+---
+- name: Observe whether the owned worker already joined
+  ansible.builtin.stat: {path: /etc/kubernetes/kubelet.conf, follow: false}
+  delegate_to: "{{ stage_target }}"
+  become: true
+  register: native_worker_joined
+
+- name: Prepare an owned bootstrap credential on the admitted control plane
+  ansible.builtin.include_tasks: target_execute.yaml
+  vars:
+    execution_target: "{{ stage_ticket.data.inputs.control_plane }}"
+    execution_tasks: token_create
+  when: not native_worker_joined.stat.exists
+
+- ansible.builtin.set_fact:
+    worker_bootstrap: "{{ homelab_result if not native_worker_joined.stat.exists else {} }}"
+  no_log: true
+
+- name: Join the worker under its own native target lease
+  block:
+    - ansible.builtin.include_tasks: target_execute.yaml
+    - ansible.builtin.set_fact: {native_worker_result: "{{ homelab_result }}"}
+      no_log: true
+    - name: Verify the registered node against the worker machine identity
+      ansible.builtin.command:
+        argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=5s,
+               get, node, "{{ native_worker_result.node }}", '-o=jsonpath={.status.nodeInfo.machineID}']
+      delegate_to: "{{ stage_ticket.data.inputs.control_plane }}"
+      become: true
+      register: native_registered_worker
+      until: native_registered_worker.rc == 0 and native_registered_worker.stdout == native_worker_result.machine_id
+      retries: 20
+      delay: 3
+      changed_when: false
+  always:
+    - name: Revoke only this stage's owned bootstrap credential on the control plane
+      ansible.builtin.include_tasks: target_execute.yaml
+      vars:
+        execution_target: "{{ stage_ticket.data.inputs.control_plane }}"
+        execution_tasks: token_revoke
+
+- ansible.builtin.set_fact:
+    homelab_result: "{{ native_worker_result }}"
+  no_log: true

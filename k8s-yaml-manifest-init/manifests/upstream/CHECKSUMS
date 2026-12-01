@@ -1,11 +1,5 @@
-44fe6abcd856f5623dda8bcf164c31566fb60fcda482582ab80e9f56891284b0  ./PINNED_VERSIONS
-aef423b36aef8cf86567f92bbe5eea4b4ca105a6fc7dbf43de599c6fa70388ba  ./calico/tigera-operator.yaml
+883a6ced724ebbc7c1aa5e53a7d871defe61a1cc75947424aeffa2a628d71d8c  ./PINNED_VERSIONS
 c04a51295adda2b1a775146751f973e787190778c7f35180861d9678876e5c74  ./cert-manager/cert-manager.yaml
 3c7f57cdbee0f57fb0259a150e8f6d6cb4f29d72d1aa5dce8803151dd6d4c2a1  ./metrics-server/components.yaml
-e2d3df5a881e7e43ebb6194052221d9bce89cd58ad62b79471897e8cbb78402b  ./nginx-ingress/crds.yaml
-b720fb1fe9b5beac1e347a5bb0859eafa1b2fba492d4698789fe13043a3dfa6e  ./nginx-ingress/ingress-class.yaml
-c8a8db5adc2cab21f5098f8a8e46b225b1312c53c4b28752b9f793e3e1315154  ./nginx-ingress/nginx-ingress.yaml
-699c7e4fa9992baa0d30c979d59ac44f23d87dcaacc32cd5748e81bbc0d70f4f  ./nginx-ingress/ns-and-sa.yaml
-1f40827042a0f26f7d79f7fecce70b0a43e80cb38e260650df1c4fdad9605920  ./nginx-ingress/rbac.yaml
 a107a9479aad7b177b61e2b400e3e73e62de2bf8e2d6de3f8f7f465962a1e9a5  ./flux/install.yaml
 f87f4d59b983aa760da52a2a0002c612028106fe69beefdf3d30cfb03905944e  ./envoy-gateway/install.yaml

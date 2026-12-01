@@ -1,0 +1,61 @@
+---
+- ansible.builtin.tempfile: {state: directory, prefix: homelab-guest-account.}
+  register: account_fixture
+
+- name: Verify fresh guest seed and resumable cloud-init account failures
+  vars:
+    stage: {operator_user: d, operator_sudo: true, node: {name: guest}, verifier_address: 192.0.2.20,
+            management_key: ssh-ed25519 management, operator_key: ssh-ed25519 user}
+    group_error: "('users-groups', ProcessExecutionError(\"Stderr: useradd: group 'd' does not exist\"))"
+    fingerprint_error: "('ssh-authkey-fingerprints', KeyError(\"getpwnam(): name not found: 'd'\"))"
+    failed_seed:
+      status: error
+      extended_status: error - done
+      datasource: nocloud
+      stage: null
+      errors: ["{{ group_error }}", "{{ fingerprint_error }}"]
+      init: {errors: ["{{ group_error }}"]}
+      init-local: {errors: []}
+      modules-config: {errors: []}
+      modules-final: {errors: ["{{ fingerprint_error }}"]}
+    tasks_file: "{{ account_fixture.path }}/admission.yaml"
+    seed: "{{ lookup('template', '../ansible/roles/kvm_guest/templates/user-data.j2') | from_yaml }}"
+    account: "{{ seed.users | selectattr('name', 'equalto', 'd') | first }}"
+    management_account: "{{ seed.users | selectattr('name', 'equalto', 'homelab') | first }}"
+  block:
+    - ansible.builtin.assert:
+        that:
+          - account.primary_group == 'homelab-login-' + stage.operator_user
+          - account.primary_group in seed.groups and account.primary_group not in ['operator', 'sudo', 'root', 'disk', 'adm']
+          - account.lock_passwd and not seed.ssh_pwauth and seed.disable_root
+          - account.sudo == ['ALL=(ALL:ALL) NOPASSWD:ALL']
+          - account.ssh_authorized_keys == [stage.operator_key]
+          - management_account.ssh_authorized_keys == ['restrict,from="192.0.2.20" ' + stage.management_key]
+
+    - name: Stage only the production cloud-init assertion for fixture execution
+      ansible.builtin.copy:
+        dest: "{{ tasks_file }}"
+        mode: '0600'
+        content: "{{ lookup('file', '../ansible/roles/guest_enrollment/tasks/main.yml') | from_yaml
+          | selectattr('name', 'defined') | selectattr('name', 'equalto', 'Require completion or the exact recorded guest-account recovery')
+          | list | to_nice_yaml }}"
+
+    - ansible.builtin.include_tasks: "{{ tasks_file }}"
+      vars:
+        cloud: {rc: "{{ sample.rc }}", stdout: "{{ sample.status | to_json }}"}
+      loop:
+        - {rc: 0, status: {status: done}}
+        - {rc: 1, status: "{{ failed_seed }}"}
+      loop_control: {loop_var: sample}
+
+    - ansible.builtin.assert:
+        that: cloud_verification is succeeded
+
+    - ansible.builtin.include_tasks: "{{ tasks_file }}"
+      vars:
+        cloud: {rc: 1, stdout: "{{ failed_seed | combine({'errors': [group_error, fingerprint_error, 'unrelated']}) | to_json }}"}
+
+    - ansible.builtin.assert:
+        that: cloud_verification is failed
+  always:
+    - ansible.builtin.file: {path: "{{ account_fixture.path }}", state: absent}

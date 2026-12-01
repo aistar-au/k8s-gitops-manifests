@@ -1,0 +1,37 @@
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: InitConfiguration
+bootstrapTokens: [{ttl: 10m}]
+localAPIEndpoint: {advertiseAddress: {{ guests[cp].ansible_host | to_json }}, bindPort: 6443}
+nodeRegistration:
+{% if node_domain | default('') %}
+  name: {{ (cp + node_suffix) | to_json }}
+{% endif %}
+  criSocket: unix:///run/containerd/containerd.sock
+  imagePullPolicy: Never
+  kubeletExtraArgs: [{name: node-ip, value: {{ guests[cp].ansible_host | to_json }}}]
+---
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: ClusterConfiguration
+clusterName: {{ cluster | to_json }}
+controlPlaneEndpoint: {{ (kubernetes_api + ':6443') | to_json }}
+kubernetesVersion: {{ kube_version | to_json }}
+certificatesDir: {{ (kubeadm_directory + '/pki') | to_json }}
+apiServer:
+  certSANs: {{ api_certificate_names | to_json }}
+networking:
+  podSubnet: {{ cidrs.pods | to_json }}
+  serviceSubnet: {{ cidrs.services | to_json }}
+  dnsDomain: cluster.local
+---
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+cgroupDriver: systemd
+rotateCertificates: true
+containerLogMaxSize: 10Mi
+containerLogMaxFiles: 3
+imageGCHighThresholdPercent: 80
+imageGCLowThresholdPercent: 60
+mergeDefaultEvictionSettings: true
+evictionHard:
+  memory.available: 100Mi
+  nodefs.available: 10%

@@ -1,0 +1,9 @@
+---
+- name: Resolve management names directly through the enrolled DNS service
+  ansible.builtin.set_fact:
+    management_dns_endpoints: "{{ management_dns_endpoints | default({}) | combine({item: item | homelab_fqdn_endpoint(resolvers)}) }}"
+  vars:
+    authority: "{{ activation.data.api_dns if activation.data is defined else launch.data.api_dns }}"
+    resolvers: "{{ [authority.resolver] if authority is not none else [] }}"
+  loop: "{{ dns_names }}"
+  no_log: true

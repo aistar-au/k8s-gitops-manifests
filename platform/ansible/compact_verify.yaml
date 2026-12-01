@@ -1,0 +1,60 @@
+---
+- name: Observe both libvirt scopes and the exact signed geometry
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: libvirt_inventory, targets: "{{ debian }}"}
+- ansible.builtin.set_fact:
+    estate: "{{ role_result.data[host_id] }}"
+    cluster_evidence: {}
+    guest_evidence: {}
+  no_log: true
+- name: Verify the compact estate without running any cluster effects
+  vars:
+    nodes: "{{ compact.data.seal.plan.nodes | homelab_compact_nodes(compact.data.phase, resize.name if after_resize else none) }}"
+    worker_node: "{{ nodes | selectattr('name', 'equalto', resize.name) | first }}"
+    verifier_kubectl: ["{{ asset_files.kubectl.path }}", "--kubeconfig={{ context.state }}/{{ resize.cluster }}.kubeconfig",
+                       "--cache-dir={{ context.state }}/kubectl-cache", --request-timeout=10s]
+  block:
+    - ansible.builtin.assert:
+        that: (estate | homelab_verify_compact_estate(nodes, pool, owner, resize if after_resize else none)) is none
+    - ansible.builtin.include_tasks: guest_inventory.yaml
+      vars: {parallel_guest_boot: false}
+    - ansible.builtin.include_tasks: guest_observations.yaml
+      vars: {parallel_guest_boot: false}
+    - ansible.builtin.include_tasks: verify_clusters.yaml
+    - name: Read worker memory and pressure from the pinned lease
+      ansible.builtin.include_tasks: apply_stage.yaml
+      vars:
+        job:
+          role: local_probe
+          targets: "{{ {resize.name: guests[resize.name]} }}"
+          args:
+            commands: "{{ [['/usr/bin/cat', '/proc/sys/kernel/random/boot_id'], ['/usr/bin/cat', '/proc/uptime'],
+              ['/usr/bin/cat', '/proc/meminfo'], ['/usr/bin/cat', '/proc/pressure/memory']]
+              + ([['/usr/bin/getconf', '_NPROCESSORS_ONLN']] if resize.after_vcpus is defined else []) }}"
+    - ansible.builtin.set_fact:
+        worker_memory: "{{ worker_node | homelab_parse_sample(guest_evidence[resize.name].boot_id, role_result.data[resize.name].stdout[:4]) }}"
+        worker_vcpus: "{{ role_result.data[resize.name].stdout[4] | int if resize.after_vcpus is defined else none }}"
+      no_log: true
+    - name: Verify workload readiness through the independent verifier
+      ansible.builtin.include_tasks: apply_stage.yaml
+      vars:
+        job: {role: local_probe, targets: "{{ verifier }}", args: {commands: "{{ [verifier_kubectl +
+              ['get', 'pods', '-A', '--field-selector', 'spec.nodeName=' + resize.name + node_suffix, '-o', 'json']] }}"}}
+    - ansible.builtin.set_fact:
+        pods: "{{ (role_result.data[mac_id].stdout[0] | from_json)['items'] }}"
+      no_log: true
+    - ansible.builtin.assert:
+        that:
+          - pods | length > 0
+          - resize.after_vcpus is not defined or worker_vcpus == worker_node.vcpus
+          - (worker_memory.psi_some_avg60 < 1) if after_resize else (not shrinking or worker_memory.psi_some_avg60 == 0)
+          - worker_memory.available_kib >= (128 + (resize.before_memory_mib - resize.after_memory_mib
+            if shrinking and not after_resize else 0)) * 1024
+      vars:
+        shrinking: "{{ resize.before_memory_mib > resize.after_memory_mib }}"
+    - ansible.builtin.assert:
+        that: item.status.phase == 'Succeeded' or (item.status.phase == 'Running' and
+          item.status.conditions | selectattr('type', 'equalto', 'Ready') | selectattr('status', 'equalto', 'True') | list | length == 1)
+      loop: "{{ pods }}"
+      no_log: true

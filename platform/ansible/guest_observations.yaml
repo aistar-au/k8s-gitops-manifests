@@ -1,0 +1,24 @@
+---
+- name: Read the guest cloud-init identity, current address and upstream provider
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: guest_observe, targets: "{{ guests }}", timeout: 390,
+          args: {wait_for_ready: "{{ compaction_verification | default(false) }}"}}
+  when: not parallel_guest_boot | default(false)
+
+- name: Verify guest identity against the upstream lease and owned UUID/MAC
+  ansible.builtin.set_fact:
+    guest_evidence: "{{ guest_evidence | combine({item.name: observation | homelab_guest_lease(item, leases[item.mac], lan)}) }}"
+  vars:
+    observation: "{{ hostvars[item.name].homelab_result if parallel_guest_boot | default(false) else role_result.data[item.name] }}"
+  loop: "{{ nodes }}"
+  no_log: true
+
+- name: Persist exact DHCP evidence for the zero-effect pass
+  ansible.builtin.copy:
+    dest: "{{ dhcp_path }}"
+    mode: '0600'
+    content: "{{ {'plan_sha256': allocation.data.plan.sha256, 'source_sha256': allocation.data.binding.source_sha256, 'leases': leases} | to_nice_json }}"
+  when: not context.verification_only
+  no_log: true
+  changed_when: false

@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Bootstrap-only Flux root objects (applied once by Ansible with --field-manager=homelab-flux-bootstrap).
+# No HelmRepository, HelmRelease, or helm-controller manifests are permitted in this repo.
+resources:
+  - ../cluster-vars.yaml
+  - gitrepository.yaml
+  - kustomizations.yaml

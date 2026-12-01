@@ -1,0 +1,21 @@
+---
+- name: Identify filesystem and available disk bytes for the admitted mount
+  ansible.builtin.command:
+    argv: [/usr/bin/findmnt, --json, --bytes, --mountpoint, "{{ stage.filesystem }}",
+           --output, 'TARGET,SOURCE,FSTYPE,OPTIONS,AVAIL']
+  register: pool_mount
+  changed_when: false
+
+- name: Inspect pool path without following a symbolic link
+  ansible.builtin.stat:
+    path: "{{ stage.path }}"
+    get_checksum: false
+  register: pool_path
+
+- name: Record storage observation
+  ansible.builtin.set_fact:
+    homelab_result:
+      mount: "{{ pool_mount.stdout | from_json }}"
+      path_exists: "{{ pool_path.stat.exists }}"
+      path_directory: "{{ pool_path.stat.isdir | default(false) }}"
+      path_symlink: "{{ pool_path.stat.islnk | default(false) }}"

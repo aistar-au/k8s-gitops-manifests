@@ -1,0 +1,13 @@
+---
+- name: Publish the private reconciliation document
+  ansible.builtin.copy:
+    dest: "{{ document.key }}"
+    mode: '0600'
+    content: "{{ document.value if document.value is string else document.value | to_nice_json ~ '\n' }}"
+  register: checkpoint_file
+  no_log: true
+
+- name: Flush the changed reconciliation document
+  ansible.builtin.command: {argv: [/bin/sync]}
+  when: checkpoint_file.changed
+  changed_when: false

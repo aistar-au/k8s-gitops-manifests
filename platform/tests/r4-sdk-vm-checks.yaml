@@ -1,0 +1,95 @@
+---
+- name: Create only the disposable fixture's scoped DNS account
+  ansible.builtin.user:
+    name: dnsfixture
+    shell: /bin/bash
+    create_home: true
+    password_lock: true
+  delegate_to: networkd-fixture.internal
+  become: true
+- ansible.builtin.file: {path: /home/dnsfixture/.ssh, state: directory, owner: dnsfixture, group: dnsfixture, mode: '0700'}
+  delegate_to: networkd-fixture.internal
+  become: true
+- ansible.builtin.copy:
+    dest: /home/dnsfixture/.ssh/authorized_keys
+    content: "{{ lookup('file', fixture_work.path + '/operator.pub') }}\n"
+    owner: dnsfixture
+    group: dnsfixture
+    mode: '0600'
+  delegate_to: networkd-fixture.internal
+  become: true
+- name: Give the fixture DNS account only the two existing R4 passwordless operations
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/dnsfixture
+    content: "dnsfixture ALL=(root) NOPASSWD: sudoedit /etc/hosts, /usr/bin/resolvectl flush-caches\n"
+    mode: '0440'
+    validate: /usr/sbin/visudo -cf %s
+  delegate_to: networkd-fixture.internal
+  become: true
+- ansible.builtin.file: {path: /etc/systemd/resolved.conf.d, state: directory, mode: '0755'}
+  delegate_to: networkd-fixture.internal
+  become: true
+- ansible.builtin.copy:
+    dest: /etc/systemd/resolved.conf.d/fixture-dns.conf
+    content: "[Resolve]\nDNS={{ fixture_resolver }}\nDNSStubListenerExtra=10.0.2.15\nReadEtcHosts=yes\n"
+    mode: '0644'
+  delegate_to: networkd-fixture.internal
+  become: true
+- ansible.builtin.systemd_service: {name: systemd-resolved.service, state: restarted, enabled: true}
+  delegate_to: networkd-fixture.internal
+  become: true
+- name: Prepare a private fixture controller checkout and home
+  ansible.builtin.file: {path: "{{ fixture_work.path }}/{{ item }}", state: directory, mode: '0700'}
+  loop: [sdk-checkout, sdk-home, sdk-home/.config/homelab]
+- ansible.builtin.command:
+    argv: [/usr/bin/tar, -xzf, "{{ target_source_archive }}", -C, "{{ fixture_work.path }}/sdk-checkout"]
+- ansible.builtin.copy:
+    src: fixtures/r4-sdk-play.yaml
+    dest: "{{ fixture_work.path }}/sdk-checkout/deploy.yml"
+    mode: '0600'
+- ansible.builtin.copy:
+    src: "{{ fixture_work.path }}/approval"
+    dest: "{{ fixture_work.path }}/sdk-home/.config/homelab/fixture-signing-key"
+    mode: '0600'
+- ansible.builtin.copy:
+    dest: "{{ fixture_work.path }}/sdk-home/.config/homelab/approval-signers"
+    content: "homelab-operator {{ lookup('file', fixture_work.path + '/approval.pub') }}\n"
+    mode: '0600'
+- ansible.builtin.copy:
+    dest: "{{ fixture_work.path }}/sdk-home/endpoint.json"
+    mode: '0600'
+    content: "{{ {'ansible_connection': 'ssh', 'ansible_host': '127.0.0.1', 'ansible_port': fixture_port,
+      'ansible_user': 'dnsfixture', 'ansible_python_interpreter': '/missing-sdk-python',
+      'ansible_ssh_private_key_file': fixture_work.path + '/operator',
+      'ansible_ssh_common_args': hostvars['networkd-fixture.internal'].ansible_ssh_common_args} | to_nice_json }}\n"
+- ansible.builtin.copy:
+    dest: "{{ fixture_work.path }}/sdk-home/admin-endpoint.json"
+    mode: '0600'
+    content: "{{ {'ansible_connection': 'ssh', 'ansible_host': '127.0.0.1', 'ansible_port': fixture_port,
+      'ansible_user': 'fixture', 'ansible_python_interpreter': '/usr/bin/python3',
+      'ansible_ssh_private_key_file': fixture_work.path + '/operator',
+      'ansible_ssh_common_args': hostvars['networkd-fixture.internal'].ansible_ssh_common_args} | to_nice_json }}\n"
+- name: Execute the production scoped DNS adapter through a signed fixture transaction and real OS lease
+  ansible.builtin.command:
+    argv: ["{{ ansible_playbook_python }}", -IBm, ansible.cli.playbook, -i, inventory.ini, deploy.yml]
+    chdir: "{{ fixture_work.path }}/sdk-checkout"
+  environment:
+    HOME: "{{ fixture_work.path }}/sdk-home"
+    ANSIBLE_CONFIG: "{{ fixture_work.path }}/sdk-checkout/ansible.cfg"
+  register: sdk_fixture_execution
+  changed_when: false
+  failed_when: false
+- ansible.builtin.debug: {var: sdk_fixture_execution.stdout_lines}
+- ansible.builtin.debug: {var: sdk_fixture_execution.stderr_lines}
+  when: sdk_fixture_execution.rc != 0
+- name: Read the fixture's scoped user-service diagnostics after an adapter failure
+  ansible.builtin.command:
+    argv: [/usr/bin/journalctl, --no-pager, -n, '120', _SYSTEMD_USER_UNIT=homelab-dns-effect.service]
+  delegate_to: networkd-fixture.internal
+  become: true
+  register: sdk_failure_journal
+  changed_when: false
+  when: sdk_fixture_execution.rc != 0
+- ansible.builtin.debug: {var: sdk_failure_journal.stdout_lines}
+  when: sdk_fixture_execution.rc != 0
+- ansible.builtin.assert: {that: sdk_fixture_execution.rc == 0}

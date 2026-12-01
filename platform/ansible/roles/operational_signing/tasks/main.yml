@@ -1,0 +1,43 @@
+---
+- name: Generate the installation-scoped operational signing identity
+  ansible.builtin.command:
+    argv: [/usr/bin/ssh-keygen, -q, -t, ed25519, -N, '', -C, homelab-automation, -f, "{{ operational_key }}"]
+    creates: "{{ operational_key }}"
+  no_log: true
+
+- name: Derive the operational public key without exporting private material
+  ansible.builtin.command:
+    argv: [/usr/bin/ssh-keygen, -y, -P, '', -f, "{{ operational_key }}"]
+  register: operational_public
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Require the enrolled installation key to open without a passphrase
+  ansible.builtin.assert:
+    that: operational_public.rc == 0
+    fail_msg: The enrolled installation key is unavailable for noninteractive signing.
+
+- name: Prepare the separate deployment-only trust anchor
+  ansible.builtin.copy:
+    dest: "{{ operational_allowed }}"
+    content: |
+      homelab-automation namespaces="homelab-deploy" {{ operational_public.stdout.split()[:2] | join(" ") }}
+    mode: '0600'
+    force: false
+  no_log: true
+
+- name: Sign the exact validated request in the private controller workspace
+  ansible.builtin.command:
+    argv: [/usr/bin/ssh-keygen, -Y, sign, -f, "{{ operational_key }}", -n, homelab-deploy, "{{ operational_request }}"]
+    stdin: ''
+  environment:
+    SSH_ASKPASS_REQUIRE: never
+  register: operational_signature
+  failed_when: false
+  no_log: true
+
+- name: Require a signature from the noninteractive installation key
+  ansible.builtin.assert:
+    that: operational_signature.rc == 0
+    fail_msg: The enrolled installation key could not sign without a passphrase.

@@ -1,0 +1,56 @@
+---
+- name: Allow the enrolled host's autonomous network rollback to restore pinned SSH
+  ansible.builtin.wait_for:
+    host: "{{ launch.data.hosts[bootstrap_host].ansible_host }}"
+    port: "{{ launch.data.hosts[bootstrap_host].ansible_port | default(22) }}"
+    timeout: 240
+    connect_timeout: 5
+    state: started
+- name: Observe the enrolled provider identity before any physical prerequisite effect
+  ansible.builtin.raw: /usr/bin/cat /etc/machine-id
+  delegate_to: "{{ bootstrap_host }}"
+  register: bootstrap_identity
+  changed_when: false
+- ansible.builtin.set_fact:
+    bootstrap_machine: "{{ bootstrap_identity.stdout | trim }}"
+    resolver_file: /etc/resolv.conf
+    resolver_state: /var/lib/homelab/resolver
+    resolver_machine: "{{ bootstrap_identity.stdout | trim }}"
+    resolver_servers: "{{ launch.data.api_dns.debian_resolvers | default([launch.data.api_dns.resolver], true) }}"
+    resolver_names: "{{ launch.data.dns_names + ['deb.debian.org', 'download.libvirt.org'] }}"
+- ansible.builtin.assert:
+    that:
+      - bootstrap_machine is match('^[a-f0-9]{32}$')
+      - launch.data.profile.policy.apt_bootstrap | default(bootstrap_machine) == bootstrap_machine
+- ansible.builtin.set_fact:
+    resolver_search: "{{ [launch.data.profile.network.node_domain | default(bootstrap_host)] if '.' in
+      (launch.data.profile.network.node_domain | default(bootstrap_host)) else [] }}"
+- ansible.builtin.set_fact:
+    resolver_desired: "{{ resolver_servers | homelab_resolver_configuration(resolver_search) }}"
+- name: Observe current resolver ownership before admitting a repair
+  ansible.builtin.include_role:
+    name: debian_resolver
+    tasks_from: observe
+    apply: {delegate_to: "{{ bootstrap_host }}", become: true}
+- ansible.builtin.include_tasks: bootstrap_stage.yaml
+  vars:
+    bootstrap_role: debian_resolver
+    bootstrap_needs_apply: "{{ resolver_needs_repair }}"
+    bootstrap_inputs:
+      machine_id: "{{ bootstrap_machine }}"
+      file: "{{ resolver_file }}"
+      state: "{{ resolver_state }}"
+      servers: "{{ resolver_servers }}"
+      search: "{{ resolver_search }}"
+      names: "{{ resolver_names }}"
+      desired: "{{ resolver_desired }}"
+- name: Observe APT dependencies after resolver reconciliation
+  ansible.builtin.include_role:
+    name: apt_bootstrap
+    tasks_from: probe
+    apply: {delegate_to: "{{ bootstrap_host }}"}
+- ansible.builtin.include_tasks: bootstrap_stage.yaml
+  vars:
+    bootstrap_role: apt_bootstrap
+    bootstrap_needs_apply: "{{ 'APT_READY' not in apt_probe.stdout_lines or 'PYTHON_APT_PRESENT' not in apt_probe.stdout_lines }}"
+    bootstrap_inputs: {machine_id: "{{ bootstrap_machine }}", apt_probe: "{{ apt_probe.stdout_lines }}"}

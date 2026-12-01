@@ -1,0 +1,14 @@
+{
+  "scope": "retired regression metadata only; no deployment selection",
+  "keepalived": {
+    "version": "2.4.3",
+    "image": "docker.io/osixia/keepalived@sha256:4bf02d569ed240e6da272242b368ce5a25cf0f7d92114536367ee2c963c318a2",
+    "source": "https://github.com/osixia/container-keepalived/tree/60a49ffbe3c4e0dfa29da6313eb102a5e4d42cb8"
+  },
+  "deployment_images": {
+    "docker.io/nginx/nginx-ingress:5.7.1": "docker.io/nginx/nginx-ingress@sha256:b6a970b8fccb0409030d8689087adc071e3344b6a88046fb31ede5a80bb6b480"
+  },
+  "packages": {
+    "keepalived": "1:2.3.3-1"
+  }
+}

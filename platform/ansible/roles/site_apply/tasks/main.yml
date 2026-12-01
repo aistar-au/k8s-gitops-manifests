@@ -1,0 +1,48 @@
+---
+- name: Refuse retired VRRP and F5 gateway effects in the public export
+  ansible.builtin.fail:
+    msg: >-
+      RETIRED_GATEWAY: this retained source is syntax and regression coverage only.
+      The current gateway contract uses Calico BGP, FRR/ECMP and Envoy Gateway.
+- name: Recheck scoped controller authorization at role entry
+  homelab_stage:
+    expected_roles: [site_apply]
+  no_log: true
+  tags: [always]
+
+- name: Select the admitted node for the authorized ingress or VRRP stack
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=10s,
+           label, node, "{{ stage.ingress_node }}", "{{ 'homelab.io/ingress=true' if stage.stack == 'media' else 'homelab.io/vrrp-eligible=true' }}"]
+
+- name: Reconcile the initial pinned application manifests with dedicated field ownership
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=45s,
+           apply, --server-side, --field-manager=homelab-bootstrap, -f, -]
+    stdin: "{{ item }}"
+  loop: "{{ stage.manifests }}"
+  register: site_apply_result
+  failed_when: false
+  no_log: true
+
+- name: Require each manifest bundle to be accepted by the API
+  ansible.builtin.assert:
+    that: bundle.rc == 0
+    fail_msg: "{{ stage.stack }} manifest {{ item + 1 }} failed on {{ stage.ingress_node }}. {{ bundle.stderr_lines | first | default('No kubectl diagnostic.') }}"
+    quiet: true
+  vars:
+    bundle: "{{ site_apply_result.results[item] }}"
+  loop: "{{ range(stage.manifests | length) | list }}"
+
+- name: Verify deployed workloads fit and are ready
+  ansible.builtin.command:
+    argv: "{{ [guest_bin + '/kubectl', '--kubeconfig=' + guest_admin,
+      'rollout', 'status', '--timeout=180s'] + item }}"
+  loop: "{{ stage.rollouts }}"
+  changed_when: false
+
+- name: Record actual rollout result
+  ansible.builtin.set_fact:
+    homelab_result:
+      stack: "{{ stage.stack }}"
+      ready: true

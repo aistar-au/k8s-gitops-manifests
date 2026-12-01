@@ -1,0 +1,38 @@
+---
+- name: Preserve an already accepted bridge during native recovery-service adoption
+  ansible.builtin.include_tasks: configure.yml
+  when: bridge_native_state == 'accepted'
+- name: Publish an initial deadline only after standalone owner read-back
+  when: bridge_native_state in ['', 'rolled-back']
+  block:
+    - ansible.builtin.include_tasks: preflight.yml
+    - ansible.builtin.command: {argv: [/usr/bin/date, '+%s']}
+      register: bridge_clock
+      changed_when: false
+    - name: Persist the rollback deadline before changing NIC ownership
+      ansible.builtin.copy:
+        dest: "{{ bridge_directory }}/deadline"
+        content: "{{ bridge_clock.stdout | int + ({} | homelab_bridge_timing).rollback }}\n"
+        owner: root
+        group: root
+        mode: '0600'
+    - ansible.builtin.command: {argv: [/usr/bin/sync, -f, "{{ bridge_directory }}/deadline"]}
+      changed_when: false
+    - ansible.builtin.include_tasks: publish.yml
+      vars: {bridge_next_state: pending}
+
+- name: Complete the exact pending handover without extending its deadline
+  when: bridge_native_state in ['', 'rolled-back', 'pending']
+  block:
+    - ansible.builtin.slurp: {src: "{{ bridge_directory }}/deadline"}
+      register: bridge_apply_deadline
+    - ansible.builtin.command: {argv: [/usr/bin/date, '+%s']}
+      register: bridge_apply_clock
+      changed_when: false
+    - ansible.builtin.assert:
+        that: bridge_apply_clock.stdout | int < bridge_apply_deadline.content | b64decode | trim | int
+        fail_msg: The unconfirmed handover deadline requires automatic rollback before another attempt.
+    - ansible.builtin.include_tasks: configure.yml
+    - name: Remove the predecessor layer-three addresses from the bridge port
+      ansible.builtin.command: {argv: [/usr/sbin/ip, address, flush, dev, "{{ stage.lan.uplink }}", scope, global]}
+    - ansible.builtin.command: {argv: [/usr/bin/networkctl, reconfigure, "{{ stage.lan.uplink }}", br-lan]}

@@ -1,0 +1,15 @@
+---
+- name: Inspect each owned configuration before initial-cutover rollback
+  ansible.builtin.stat: {path: "{{ item.key }}", follow: false, checksum_algorithm: sha256}
+  loop: "{{ bridge_files | dict2items }}"
+  register: bridge_rollback_files
+- name: Preserve configuration that cannot be matched to this transition
+  ansible.builtin.assert:
+    that: not item.stat.exists or
+      (item.stat.isreg and item.stat.uid == 0 and item.stat.checksum == item.item.value | hash('sha256'))
+    fail_msg: A bridge rollback destination no longer matches its authenticated transition.
+  loop: "{{ bridge_rollback_files.results }}"
+- name: Remove only configuration published by the unconfirmed transition
+  ansible.builtin.file: {path: "{{ item.item.key }}", state: absent}
+  loop: "{{ bridge_rollback_files.results }}"
+  when: item.stat.exists

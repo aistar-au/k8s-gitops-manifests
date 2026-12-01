@@ -1,0 +1,13 @@
+---
+- name: Validate the child fixture before allocating its VM
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars: {ansible_python_interpreter: "{{ ansible_playbook_python }}"}
+  tasks:
+    - ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -IBm, ansible.cli.playbook, -i, 'localhost,',
+               "{{ playbook_dir }}/fixtures/r4-sdk-play.yaml", --syntax-check]
+      changed_when: false
+- ansible.builtin.import_playbook: networkd-vm.yaml
+  vars: {fixture_kind: r4-sdk}

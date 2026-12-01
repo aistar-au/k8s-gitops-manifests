@@ -1,0 +1,193 @@
+---
+- name: Observe explicitly enrolled hosts (no infrastructure changes)
+  hosts: "{{ discovery_targets | default('all') }}"
+  any_errors_fatal: "{{ hostvars[controller].launch.data.installed }}"
+  gather_facts: false
+  become: false
+  vars:
+    toolchain: "{{ lookup('ansible.builtin.file', playbook_dir + '/../kvm/toolchain.lock.json') | from_json }}"
+    launch_data: "{{ hostvars[controller].launch.data }}"
+    apt_bootstrap_machine_id: "{{ launch_data.variables.apt_bootstrap_machine_id | default(none) }}"
+    verifier_target_ipv4: "{{ launch_data.variables.verifier_target_ipv4 | default(none) }}"
+    repair_required: "{{ launch_data.installed and apt_probe.stdout_lines is defined and
+      ('APT_READY' not in apt_probe.stdout_lines or 'PYTHON_APT_PRESENT' not in apt_probe.stdout_lines) }}"
+  tasks:
+
+    - name: Collect selected native facts
+      ansible.builtin.setup:
+        gather_subset:
+          - '!all'
+          - '!min'
+          - hardware
+          - network
+          - virtual
+          - distribution
+          - platform
+          - machine_id
+          - service_mgr
+      register: observed
+      no_log: true
+
+    - name: Inspect Linux kernel and network manager facts
+      ansible.builtin.command:
+        argv: "{{ item.argv }}"
+      loop:
+        - { name: links, argv: [ip, -j, link, show] }
+        - { name: physical_links, argv: [ls, -l, /sys/class/net] }
+        - { name: bridge_ports, argv: [bridge, -j, link, show] }
+        - { name: block_devices, argv: [lsblk, --json, --bytes, --output, 'NAME,TYPE,SIZE,FSTYPE,MOUNTPOINTS'] }
+        - { name: image_filesystem, argv: [df, -B1, --, /var/lib/libvirt/images] }
+        - { name: addresses, argv: [ip, -j, address, show] }
+        - { name: routes, argv: [ip, -j, route, show, table, all] }
+        - { name: ipv6_routes, argv: [ip, -6, -j, route, show, table, all] }
+        - { name: rules, argv: [ip, -j, rule, show] }
+        - { name: memory, argv: [cat, /proc/meminfo] }
+        - { name: cpu_isa, argv: [/lib64/ld-linux-x86-64.so.2, --help] }
+        - { name: resolver, argv: [cat, /etc/resolv.conf] }
+        - { name: managers, argv: [systemctl, show, NetworkManager.service, systemd-networkd.service, networking.service, dhcpcd.service, '--property=Id,ActiveState,UnitFileState'] }
+        - { name: networkd_status, argv: [networkctl, --no-pager, --json=short, status, --all] }
+        - { name: nm_dhcp, argv: [nmcli, --terse, --escape, 'no', --fields, 'GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,GENERAL.CON-UUID,DHCP4,DHCP6', device, show] }
+        - { name: networkd, argv: [networkctl, --no-pager, list] }
+        - { name: nm_devices, argv: [nmcli, -t, device, status] }
+        - { name: virsh_locations, argv: [whereis, -b, virsh] }
+        - { name: locked_virsh, argv: [stat, --, '/opt/homelab/libvirt/{{ toolchain.libvirt.version }}/bin/virsh'] }
+        - { name: libvirt_client_package, argv: [dpkg-query, -W, '-f=${db:Status-Abbrev} ${Version}', libvirt-clients] }
+        - { name: pools_session, argv: [virsh, --readonly, -c, 'qemu:///session', pool-list, --all] }
+        - { name: domains_system, argv: [virsh, --readonly, -c, 'qemu:///system', list, --all, --uuid] }
+        - { name: domains_session, argv: [virsh, --readonly, -c, 'qemu:///session', list, --all, --uuid] }
+        - { name: networks_system, argv: [virsh, --readonly, -c, 'qemu:///system', net-list, --all] }
+        - { name: networks_session, argv: [virsh, --readonly, -c, 'qemu:///session', net-list, --all] }
+        - { name: pools, argv: [virsh, --readonly, -c, 'qemu:///system', pool-list, --all] }
+      environment:
+        PATH: "/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin:/opt/homelab/libvirt/{{ toolchain.libvirt.version }}/bin"
+        LC_ALL: C
+        LIBVIRT_AUTOSTART: '0'
+      register: linux_reads
+      changed_when: false
+      failed_when: false
+      no_log: true
+      when: observed.ansible_facts.ansible_system | default('') == 'Linux'
+
+    - name: Inspect KVM device
+      ansible.builtin.stat:
+        path: /dev/kvm
+        get_checksum: false
+        get_mime: false
+        get_attributes: false
+      register: kvm_device
+      when: observed.ansible_facts.ansible_system | default('') == 'Linux'
+
+    - name: Read the server endpoint of the pinned Debian SSH connection
+      ansible.builtin.command:
+        argv: [/usr/bin/printenv, SSH_CONNECTION]
+      register: debian_ssh_connection
+      changed_when: false
+      failed_when: false
+      no_log: true
+      when: ansible_connection == 'ssh' and observed.ansible_facts.ansible_distribution | default('') == 'Debian'
+
+    - name: Bind the route verifier to the observed Debian interface address
+      ansible.builtin.set_fact:
+        debian_ssh_ipv4: "{{ ssh_socket[2] if session_ok else none }}"
+      vars:
+        ssh_socket: "{{ (debian_ssh_connection.stdout | default('')).split() }}"
+        session_ok: "{{ debian_ssh_connection.rc | default(1) == 0 and ssh_socket | length == 4
+          and ssh_socket[2] in observed.ansible_facts.ansible_all_ipv4_addresses | default([]) }}"
+      when: ansible_connection == 'ssh' and observed.ansible_facts.ansible_distribution | default('') == 'Debian'
+      no_log: true
+
+    - name: Inspect macOS native interfaces and Tart
+      ansible.builtin.command:
+        argv: "{{ item.argv }}"
+      loop:
+        - { name: links, argv: [ifconfig, -a] }
+        - { name: routes, argv: [netstat, -rn] }
+        - { name: tart_inventory, argv: "{{ (lookup('file', playbook_dir + '/tart_inventory.yaml') | from_yaml).argv }}" }
+      environment: {LC_ALL: C}
+      register: mac_reads
+      changed_when: false
+      failed_when: false
+      no_log: true
+      when: observed.ansible_facts.ansible_system | default('') == 'Darwin'
+
+    - name: Identify which Mac interface reaches the enrolled Debian IPv4 endpoint
+      ansible.builtin.command:
+        argv: "{{ item.argv }}"
+      loop:
+        - { name: debian_lan_route, argv: [/sbin/route, -n, get, "{{ observed_target }}"] }
+      vars:
+        ssh_addresses: "{{ groups[discovery_targets] | map('extract', hostvars) | selectattr('debian_ssh_ipv4', 'defined')
+          | rejectattr('debian_ssh_ipv4', 'none')
+          | map(attribute='debian_ssh_ipv4') | list }}"
+        observed_target: "{{ ssh_addresses[0] if ssh_addresses | length == 1 else verifier_target_ipv4 }}"
+      register: mac_lan_route
+      changed_when: false
+      failed_when: false
+      no_log: true
+      when:
+        - observed.ansible_facts.ansible_system | default('') == 'Darwin'
+        - observed_target is not none
+
+    - name: Observe the dependency closure for the reviewed Debian host
+      block:
+        - ansible.builtin.include_role: {name: package_plan}
+      rescue:
+        - ansible.builtin.set_fact: {homelab_result: null}
+      vars:
+        stage: {snapshot: "{{ toolchain.debian_kvm.snapshot }}", roots: "{{ toolchain | homelab_host_package_roots }}", extract_only: [ifupdown2]}
+      when:
+        - not launch_data.installed and not launch_data.first
+        - ansible_connection == 'ssh'
+        - inventory_hostname in (launch_data.profile.hosts | rejectattr('address', 'equalto', 'self') | map(attribute='id') | list)
+        - observed.ansible_facts.ansible_distribution == 'Debian'
+
+    - name: Read the Mac DHCP server and router on the interface reaching Debian
+      ansible.builtin.command:
+        argv: [/usr/sbin/ipconfig, getoption, "{{ mac_lan_interface | first }}", "{{ item.option }}"]
+      loop:
+        - {name: debian_lan_dhcp_server, option: server_identifier}
+        - {name: debian_lan_dhcp_router, option: router}
+      vars:
+        mac_lan_interface: "{{ (mac_lan_route.results | default([]) | map(attribute='stdout', default='') | join('\n'))
+          | regex_findall('(?m)^\\s*interface:\\s*([A-Za-z0-9_-]+)\\s*$') }}"
+      register: mac_lan_dhcp
+      changed_when: false
+      failed_when: false
+      when: mac_lan_interface | length == 1 and not launch_data.installed
+
+    - name: Inspect Linux launcher route to Debian and Tart store when launcher is Linux
+      ansible.builtin.command:
+        argv: "{{ item.argv }}"
+      loop:
+        - { name: tart_inventory, argv: "{{ (lookup('file', playbook_dir + '/tart_inventory.yaml') | from_yaml).argv }}" }
+        - { name: debian_lan_route, argv: [/usr/sbin/ip, -j, route, get, "{{ observed_target }}"] }
+      vars:
+        ssh_addresses: "{{ groups[discovery_targets] | map('extract', hostvars) | selectattr('debian_ssh_ipv4', 'defined')
+          | rejectattr('debian_ssh_ipv4', 'none')
+          | map(attribute='debian_ssh_ipv4') | list }}"
+        observed_target: "{{ ssh_addresses[0] if ssh_addresses | length == 1 else (verifier_target_ipv4 | default('127.0.0.1', true)) }}"
+      register: linux_launcher_reads
+      changed_when: false
+      failed_when: false
+      no_log: true
+      when:
+        - ansible_connection == 'local'
+        - observed.ansible_facts.ansible_system | default('') == 'Linux'
+
+    - name: Write private observation on controller only
+      ansible.builtin.copy:
+        dest: "{{ report_directory }}/{{ inventory_hostname }}.json"
+        mode: '0600'
+        content: |
+          {{ {
+            'id': inventory_hostname,
+            'facts': observed.ansible_facts,
+            'linux': (linux_reads.results | default([])) + (linux_launcher_reads.results | default([])),
+            'mac': (mac_reads.results | default([])) + (mac_lan_route.results | default([])) + (mac_lan_dhcp.results | default([])),
+            'kvm': kvm_device.stat | default({})
+          } | combine({'apt_probe': {'rc': apt_probe.rc, 'stdout': apt_probe.stdout}} if apt_probe is defined else {})
+          | combine({'package_plan': homelab_result} if not launch_data.installed and homelab_result is defined else {}) | to_nice_json }}
+      delegate_to: "{{ controller }}"
+      changed_when: false
+      become: false
+      no_log: true

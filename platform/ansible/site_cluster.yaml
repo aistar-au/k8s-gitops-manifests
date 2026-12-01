@@ -1,0 +1,35 @@
+---
+- name: Reconcile the admitted read-only replica on every member
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    members: "{{ nodes | selectattr('cluster', 'equalto', cluster) | map(attribute='name') | list }}"
+    job: {role: storage_replica, name: "replica-{{ cluster }}", phase: "{{ site_phase }}",
+          args: "{{ site.replicas[cluster] | combine({'probe_path': site.probe_path, 'file_sha256': site.file_sha256,
+            'range_bytes': site.range_bytes, 'range_sha256': site.range_sha256})
+            | combine({'server_address': site_addresses[site.replicas[cluster].server]} if site_revision is not none else {}) }}",
+          targets: "{{ dict(members | zip(members | map('extract', guests))) }}"}
+
+- name: Reconcile and observe the admitted ingress and media workloads
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: "{{ site_job | combine({'targets': {controls[cluster]: guests[controls[cluster]]}}) }}"
+  loop:
+    - role: site_apply
+      name: "{{ ('application-routes-' if site.origin is defined else 'media-') + cluster }}"
+      phase: "{{ site_phase }}"
+      timeout: 470
+      args:
+        stack: media
+        ingress_node: "{{ cluster }}-w1{{ node_suffix }}"
+        manifests:
+          - "{{ lookup('ansible.builtin.template', 'templates/site/media.yaml.j2') }}"
+          - "{{ lookup('ansible.builtin.template', 'templates/site/ingress.yaml.j2') }}"
+        rollouts: [[-n, homelab-media, deployment/media], [-n, nginx-ingress, daemonset/nginx-ingress]]
+    - {role: site_observe, args: "{{ site | combine({'observe_vrrp': false}) }}"}
+  loop_control: {loop_var: site_job, label: "{{ site_job.role }}"}
+
+- name: Require ready replicas spread across two sealed nodes and one available ingress
+  ansible.builtin.assert:
+    that: r.ready_replicas == 2 and r.media_nodes | unique | length == 2 and r.ingress_ready == 1
+  vars:
+    r: "{{ role_result.data[controls[cluster]] }}"

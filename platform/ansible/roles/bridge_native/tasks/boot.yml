@@ -1,0 +1,14 @@
+---
+- name: Release unconfirmed networkd ownership before NetworkManager starts
+  when: bridge_native_state in ['pending', 'rollback-pending']
+  block:
+    - ansible.builtin.include_tasks: remove_configuration.yml
+    - ansible.builtin.include_tasks: ifupdown_restore.yml
+    - ansible.builtin.systemd_service: {name: "{{ item }}", enabled: false}
+      loop: [systemd-networkd.service, systemd-networkd.socket]
+    - ansible.builtin.include_tasks: publish.yml
+      vars: {bridge_next_state: rollback-pending}
+- name: Restore accepted configuration before either network manager starts
+  ansible.builtin.include_tasks: configure.yml
+  vars: {bridge_early_boot: true}
+  when: bridge_native_state == 'accepted'

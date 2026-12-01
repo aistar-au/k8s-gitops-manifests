@@ -1,16 +1,21 @@
 name: Disposable Kubernetes integration
 on:
+  workflow_call:
   push:
     branches: [main]
     paths:
       - '.github/workflows/kubernetes-integration.yml'
       - 'tests/fixtures/ci-flux/**'
+      - 'kubernetes/**'
+      - 'tests/kubernetes/roots.yaml'
       - 'k8s-yaml-manifest-init/manifests/upstream/**'
       - 'kvm/*.lock.json'
   pull_request:
     paths:
       - '.github/workflows/kubernetes-integration.yml'
       - 'tests/fixtures/ci-flux/**'
+      - 'kubernetes/**'
+      - 'tests/kubernetes/roots.yaml'
       - 'k8s-yaml-manifest-init/manifests/upstream/**'
       - 'kvm/*.lock.json'
   workflow_dispatch:
@@ -33,7 +38,7 @@ jobs:
       - name: Configure runner temp paths
         run: |
           printf 'KUBECONFIG=%s/ci-kind-kubeconfig\nCI_EVIDENCE=%s/kubernetes-evidence\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - name: Install exact kind, kubectl and yq binaries
+      - name: Install exact kind, kubectl, yq and Kustomize binaries
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/ci-bin" "$CI_EVIDENCE"
@@ -50,6 +55,11 @@ jobs:
           fetch "$(jq -er '.url' <<< "$kubectl_pin")" "$(jq -er '.sha256' <<< "$kubectl_pin")" kubectl
           yq_pin=$(jq -ce '.yq' kvm/toolchain.lock.json)
           fetch "https://github.com/mikefarah/yq/releases/download/$(jq -er '.version' <<< "$yq_pin")/yq_linux_amd64" "$(jq -er '.linux_amd64' <<< "$yq_pin")" yq
+          curl -fsSL --retry 3 --connect-timeout 15 --max-time 180 \
+            https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize/v5.8.3/kustomize_v5.8.3_linux_amd64.tar.gz \
+            -o "$RUNNER_TEMP/kustomize.tar.gz"
+          printf '%s  %s\n' cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61 "$RUNNER_TEMP/kustomize.tar.gz" | sha256sum --strict -c -
+          tar -xzf "$RUNNER_TEMP/kustomize.tar.gz" -C "$bin" kustomize
           echo "$bin" >> "$GITHUB_PATH"
       - name: Create isolated kind cluster using the upstream digest pin
         run: |
@@ -64,7 +74,7 @@ jobs:
           set -euo pipefail
           upstream=k8s-yaml-manifest-init/manifests/upstream
           (cd "$upstream"; sha256sum --strict -c CHECKSUMS)
-          for path in flux/install.yaml envoy-gateway/install.yaml cert-manager/cert-manager.yaml nginx-ingress/crds.yaml; do
+          for path in flux/install.yaml envoy-gateway/install.yaml cert-manager/cert-manager.yaml; do
             target="$RUNNER_TEMP/$(basename "$(dirname "$path")")-crds.yaml"
             yq eval-all 'select(.kind == "CustomResourceDefinition")' "$upstream/$path" > "$target"
             test -s "$target"
@@ -164,8 +174,65 @@ jobs:
           wait_state ci-config True "$generation"
           test "$("${f[@]}" get configmap ci-config -o jsonpath='{.data.value}')" = fixture-value
           "${k[@]}" get kustomizations -o json | jq '[.items[] | {name:.metadata.name,generation:.metadata.generation,status:.status.conditions,revision:.status.lastAppliedRevision}]' > "$CI_EVIDENCE/reconciliation.json"
+      - name: Run the remaining vendored controllers and all-manifest API admission
+        id: admission
+        run: |
+          set -euo pipefail
+          test "$(kubectl config current-context)" = "kind-$CI_CLUSTER"
+          kubectl apply --server-side --field-manager=ci-crd -k kubernetes/namespaces
+          for path in cert-manager/cert-manager.yaml envoy-gateway/install.yaml metrics-server/components.yaml; do
+            kubectl apply --server-side --field-manager=ci-crd -f "k8s-yaml-manifest-init/manifests/upstream/$path"
+          done
+          for deployment in cert-manager cert-manager-cainjector cert-manager-webhook; do
+            kubectl -n cert-manager rollout status "deployment/$deployment" --timeout=240s
+          done
+          kubectl -n envoy-gateway-system rollout status deployment/envoy-gateway --timeout=300s
+          # kind's disposable kubelet certificates are not signed by a public CA.
+          # This exception is confined to the test cluster, not the vendored YAML.
+          kubectl -n kube-system patch deployment metrics-server --type=json \
+            -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+          kubectl -n kube-system rollout status deployment/metrics-server --timeout=240s
+          metrics_ready=false
+          for _ in $(seq 1 60); do
+            if kubectl get --raw /apis/metrics.k8s.io/v1beta1/nodes > "$CI_EVIDENCE/node-metrics.json" && \
+              jq -e '.items | length > 0' "$CI_EVIDENCE/node-metrics.json" >/dev/null; then
+              metrics_ready=true
+              break
+            fi
+            sleep 2
+          done
+          test "$metrics_ready" = true
+          yq -r '.roots[].path' tests/kubernetes/roots.yaml | sort > "$CI_EVIDENCE/admitted-roots.txt"
+          git ls-files 'kubernetes/**/kustomization.yaml' | sed 's@/kustomization.yaml$@@' | sort > "$RUNNER_TEMP/actual-roots.txt"
+          cmp "$CI_EVIDENCE/admitted-roots.txt" "$RUNNER_TEMP/actual-roots.txt"
+          mkdir -p "$RUNNER_TEMP/admission"
+          while IFS= read -r root; do
+            label="${root//\//__}"
+            kustomize build "$root" --load-restrictor LoadRestrictionsNone > "$RUNNER_TEMP/admission/$label.yaml"
+            # Admission only: tolerate ownership of fixture-only controller flags.
+            # This never changes the live object or force-applies a manifest.
+            kubectl apply --server-side --dry-run=server --force-conflicts --field-manager=ci-crd \
+              -f "$RUNNER_TEMP/admission/$label.yaml" > "$CI_EVIDENCE/admission-$label.txt"
+          done < "$CI_EVIDENCE/admitted-roots.txt"
+      - name: Issue disposable example certificates without ACME or private credentials
+        id: certificates
+        run: |
+          set -euo pipefail
+          test "$(kubectl config current-context)" = "kind-$CI_CLUSTER"
+          kubectl apply --server-side --field-manager=ci-crd -k kubernetes/config/tls/self-signed
+          kubectl -n cert-manager wait --for=condition=Ready certificate/kit-example-root --timeout=180s
+          kubectl wait --for=condition=Ready clusterissuer/kit-ca --timeout=180s
+          kubectl apply --server-side --field-manager=ci-crd -k kubernetes/domains
+          kubectl -n kit-certificates wait --for=condition=Ready certificates --all --timeout=180s
+          kubectl -n kit-certificates get certificates -o json |
+            jq '[.items[] | {name:.metadata.name,dnsNames:.spec.dnsNames,issuer:.spec.issuerRef,
+              conditions:.status.conditions}]' > "$CI_EVIDENCE/example-certificates.json"
+          test "$(jq length "$CI_EVIDENCE/example-certificates.json")" -eq 3
       - name: Preserve scoped evidence and remove the disposable cluster
         if: always()
+        env:
+          ADMISSION_OUTCOME: ${{ steps.admission.outcome }}
+          CERTIFICATES_OUTCOME: ${{ steps.certificates.outcome }}
         run: |
           set -euo pipefail
           mkdir -p "$CI_EVIDENCE"
@@ -173,7 +240,9 @@ jobs:
             kind delete cluster --name "$CI_CLUSTER"
           fi
           rm -f -- "$KUBECONFIG"
-          printf '%s\n' 'kind Kubernetes v1.37.0; fixture GitRepository and five fixture stages only; no live estate, BGP, NFS or production graph admission' > "$CI_EVIDENCE/scope.txt"
+          printf '%s\n' 'Intended coverage: kind Kubernetes v1.37.0; vendored CRDs and Flux fixtures; all public Kubernetes roots server-dry-run admission; cert-manager, Envoy and metrics-server readiness; disposable example-CA certificates. A scope description is not a success result: inspect the job and step outcomes. No live estate, external BGP, NFS persistence or production ACME. kind-only metrics kubelet TLS exception.' > "$CI_EVIDENCE/scope.txt"
+          jq -n --arg admission "$ADMISSION_OUTCOME" --arg certificates "$CERTIFICATES_OUTCOME" \
+            '{controller_readiness_and_all_root_admission:$admission,fixture_certificate_issuance:$certificates}' > "$CI_EVIDENCE/step-outcomes.json"
           (cd "$CI_EVIDENCE"; find . -maxdepth 1 -type f ! -name CHECKSUMS -print0 | sort -z | xargs -0 sha256sum > CHECKSUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

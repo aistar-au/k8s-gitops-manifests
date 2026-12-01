@@ -1,0 +1,18 @@
+---
+- name: Collect the bounded upstream DHCP capture
+  ansible.builtin.async_status: {jid: "{{ stage.jid }}"}
+  become: true
+  register: observed_dhcp
+  until: observed_dhcp.finished
+  retries: 130
+  delay: 2
+  no_log: true
+
+- ansible.builtin.set_fact:
+    homelab_result: "{{ observed_dhcp.stdout | from_json }}"
+
+- name: Remove the finished DHCP result from the remote async spool
+  ansible.builtin.async_status: {jid: "{{ stage.jid }}", mode: cleanup}
+  become: true
+  changed_when: false
+  no_log: true

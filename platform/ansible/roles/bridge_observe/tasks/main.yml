@@ -1,0 +1,135 @@
+---
+- name: Check for durable bridge state before allowing a retry
+  ansible.builtin.stat: {path: "{{ bridge_directory }}/state", follow: false}
+  become: true
+  register: bridge_marker
+
+- name: Check for a registered request before the bridge state becomes visible
+  ansible.builtin.stat: {path: "{{ bridge_directory }}/dispatch-nonce", follow: false}
+  become: true
+  register: bridge_dispatch_marker
+
+- ansible.builtin.slurp: {src: "{{ bridge_directory }}/state"}
+  become: true
+  register: bridge_marker_content
+  when: bridge_marker.stat.isreg | default(false)
+
+- name: Wait for reconnection through the pinned bridge address
+  ansible.builtin.wait_for_connection: {timeout: 240, connect_timeout: 5, sleep: 2}
+  when: stage.wait | default(false)
+
+- name: Read bridge, uplink, host routes and DHCP identity
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop:
+    - [/usr/sbin/ip, -j, -d, link, show]
+    - [/usr/sbin/ip, -j, address, show]
+    - [/usr/sbin/ip, -j, route, show, table, all]
+    - [/usr/sbin/ip, -6, -j, route, show, table, all]
+    - [/usr/bin/systemctl, is-active, systemd-networkd.service]
+    - [/usr/bin/nmcli, --terse, --escape, 'no', --fields, 'GENERAL.STATE,GENERAL.CON-UUID,IP4.ADDRESS,IP4.GATEWAY,DHCP4', device, show, "{{ stage.uplink }}"]
+    - [/usr/bin/cat, /etc/resolv.conf]
+    - [/usr/bin/networkctl, --no-pager, --json=short, status, br-lan]
+    - [/usr/bin/timeout, '8', /usr/bin/getent, ahostsv4, deb.debian.org]
+    - [/usr/bin/ls, -l, /sys/class/net]
+    - [/usr/bin/nmcli, --terse, --escape, 'no', --fields, 'GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,GENERAL.CON-UUID,DHCP4', device, show]
+    - [/usr/bin/systemctl, is-active, NetworkManager.service]
+    - [/usr/bin/systemctl, is-enabled, NetworkManager.service]
+  register: bridge_state
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Require complete kernel link and route reads
+  ansible.builtin.assert:
+    that:
+      - bridge_state.results[0:4] | rejectattr('rc', 'eq', 0) | list | length == 0
+      - not (stage.wait | default(false)) or bridge_state.results[8].rc == 0
+
+- name: Read systemd-networkd's DHCP lease for br-lan
+  ansible.builtin.command:
+    argv:
+      - /bin/sh
+      - -ec
+      - |
+        index=$(cat /sys/class/net/br-lan/ifindex)
+        case "$index" in ''|*[!0-9]*) exit 1 ;; esac
+        exec /usr/bin/cat "/run/systemd/netif/leases/$index"
+  become: true
+  register: bridge_dhcp
+  changed_when: false
+  failed_when: false
+  no_log: true
+  when: bridge_state.results[7].rc == 0
+
+- name: Record link and routing evidence
+  ansible.builtin.set_fact:
+    homelab_result:
+      marker_present: "{{ bridge_marker.stat.exists | default(false) or bridge_dispatch_marker.stat.exists | default(false) }}"
+      links: "{{ bridge_state.results[0].stdout | from_json }}"
+      addresses: "{{ bridge_state.results[1].stdout | from_json }}"
+      routes: "{{ bridge_state.results[2].stdout | from_json }}"
+      ipv6_routes: "{{ bridge_state.results[3].stdout | from_json }}"
+      networkd: "{{ bridge_state.results[4].rc == 0 }}"
+      nm: "{{ bridge_state.results[5].stdout }}"
+      resolver: "{{ bridge_state.results[6].stdout }}"
+      networkd_bridge: "{{ bridge_state.results[7].stdout if bridge_state.results[7].rc == 0 else '' }}"
+      networkd_lease: "{{ bridge_dhcp.stdout | default('') }}"
+      physical_links: "{{ bridge_state.results[9].stdout }}"
+      nm_all: "{{ bridge_state.results[10].stdout if bridge_state.results[10].rc == 0 else '' }}"
+      networkmanager_active: "{{ bridge_state.results[11].rc == 0 }}"
+      networkmanager_masked: "{{ bridge_state.results[12].stdout == 'masked' }}"
+      transaction_state: "{{ bridge_marker_content.content | default('') | b64decode | trim }}"
+
+- name: Read the persistent manager enablement and native recovery service
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop:
+    - [/usr/bin/systemctl, is-enabled, systemd-networkd.service]
+    - [/usr/bin/systemctl, show, --property=ExecStart, homelab-bridge-rollback.service]
+    - [/usr/bin/systemctl, is-enabled, homelab-bridge-rollback.timer]
+    - [/usr/bin/systemctl, is-active, homelab-bridge-rollback.timer]
+  register: bridge_persistent_reads
+  changed_when: false
+  failed_when: false
+
+- name: Inspect native bridge authority without modifying historical evidence
+  ansible.builtin.slurp: {src: "{{ bridge_directory }}/authority.json"}
+  become: true
+  register: bridge_native_authority
+  failed_when: false
+  no_log: true
+
+- name: Return persistent ownership separately from kernel convergence
+  ansible.builtin.set_fact:
+    homelab_result: "{{ homelab_result | combine({'persistent':
+      bridge_persistent_reads.results[0].stdout == 'enabled' and
+      (homelab_result.retained_lan | default({}) | length > 0), 'native_recovery':
+      bridge_native_authority.content is defined and
+      (bridge_native_authority.content | default('e30=') | b64decode | from_json).ticket.source | default('') == (homelab_checkout | homelab_source_digest)
+      and '/bridge_job.yml' in bridge_persistent_reads.results[1].stdout
+      and bridge_persistent_reads.results[2].stdout == 'enabled'
+      and bridge_persistent_reads.results[3].stdout == 'active', 'retained_lan':
+      (bridge_native_authority.content | default('e30=') | b64decode | from_json).ticket.inputs.lan | default({})}) }}"
+  no_log: true
+
+- name: Read owned persistent configuration independently of the completed journal
+  ansible.builtin.stat: {path: "{{ item.key }}", follow: false, checksum_algorithm: sha256}
+  loop: "{{ ((homelab_result.retained_lan | homelab_network_files) | dict2items) if homelab_result.retained_lan | length > 0 else [] }}"
+  when: homelab_result.retained_lan | length > 0
+  become: true
+  register: bridge_persistent_files
+- ansible.builtin.set_fact: {bridge_configuration_drift: []}
+- ansible.builtin.set_fact:
+    bridge_configuration_drift: "{{ bridge_configuration_drift + [item.item.key] }}"
+  loop: "{{ bridge_persistent_files.results }}"
+  when: not item.skipped | default(false) and
+    (not item.stat.isreg | default(false) or item.stat.uid != 0 or item.stat.mode != '0644' or
+    item.stat.checksum | default('') != item.item.value | hash('sha256'))
+- ansible.builtin.set_fact:
+    homelab_result: "{{ homelab_result | combine({'configuration_drift': bridge_configuration_drift,
+      'networkmanager_unmanaged': homelab_result.retained_lan | length > 0 and
+        homelab_result.retained_lan | homelab_networkmanager_released(homelab_result),
+      'persistent': bridge_persistent_reads.results[0].stdout == 'enabled' and bridge_configuration_drift | length == 0 and
+        homelab_result.retained_lan | length > 0 and homelab_result.retained_lan | homelab_networkmanager_released(homelab_result)}) }}"
+  no_log: true

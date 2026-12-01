@@ -1,0 +1,47 @@
+name: Complete public IaC inventory and schemas
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  inventory-and-schemas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - name: Install the hash-locked parser dependencies
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r tests/validation-requirements.lock
+      - name: Install checksum-pinned validators
+        run: bash .github/scripts/install-validation-tools.sh
+      - name: Account for every YAML file and reject publication hazards
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/iac-evidence"
+          git rev-parse HEAD > "$RUNNER_TEMP/iac-evidence/revision"
+          python -IB tests/validate_iac.py | tee "$RUNNER_TEMP/iac-evidence/yaml-inventory.json"
+          python -IB tests/test_release_gate.py
+          gitleaks dir . --redact --no-banner --config .gitleaks.toml
+      - name: Validate all workflow expressions and shell entrypoints
+        run: |
+          set -euo pipefail
+          actionlint -color
+          git ls-files -z '*.sh' | xargs -0 -r -n 1 bash -n
+      - name: Render every public Kustomize root and validate every resource
+        run: bash .github/scripts/validate-kubernetes.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: iac-inventory-and-schemas-${{ github.sha }}
+          path: ${{ runner.temp }}/iac-evidence
+          if-no-files-found: error
+          retention-days: 14

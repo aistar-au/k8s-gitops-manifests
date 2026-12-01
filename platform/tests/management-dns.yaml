@@ -1,0 +1,140 @@
+---
+- name: Verify management DNS response binding and fragmented TCP fallback
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - -IB
+      - -c
+      - |
+        import pathlib, socket, struct, sys
+        from unittest.mock import patch
+        sys.path.insert(0, str(pathlib.Path(sys.argv[1]) / "ansible"))
+        import discover
+        from admission import Refusal
+
+        host, resolver, address = "router.internal", "192.0.2.53", "192.0.2.12"
+        endpoint, txid = (resolver, 53), 0x1234
+
+        def name(value):
+            return b"".join(bytes([len(label)]) + label.encode("ascii") for label in value.split(".")) + b"\x00"
+
+        def record(owner, kind, data, *, rclass=1, length=None):
+            return owner + struct.pack("!HHIH", kind, rclass, 60, len(data) if length is None else length) + data
+
+        def answer(value=address, owner=b"\xc0\x0c"):
+            return record(owner, 1, socket.inet_aton(value))
+
+        def response(records=(), *, question=host, flags=0x8180, identity=txid,
+                     qtype=1, qclass=1, questions=1, extra=(), authorities=0):
+            header = struct.pack("!HHHHHH", identity, flags, questions, len(records), authorities, len(extra))
+            return header + name(question) + struct.pack("!HH", qtype, qclass) + b"".join((*records, *extra))
+
+        class UDP:
+            def __init__(self, payload, peer):
+                self.payload, self.peer, self.query = payload, peer, None
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                pass
+            def settimeout(self, value):
+                assert value == 2.0
+            def sendto(self, payload, target):
+                assert target == endpoint
+                assert payload == struct.pack("!HHHHHH", txid, 0x0100, 1, 0, 0, 0) + name(host) + struct.pack("!HH", 1, 1)
+                self.query = payload
+            def recvfrom(self, count):
+                assert self.query is not None and count >= len(self.payload)
+                return self.payload, self.peer
+
+        class TCP:
+            def __init__(self, chunks, udp):
+                self.chunks, self.udp, self.sent = list(chunks), udp, False
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                pass
+            def sendall(self, payload):
+                assert payload == struct.pack("!H", len(self.udp.query)) + self.udp.query
+                self.sent = True
+            def recv(self, count):
+                assert self.sent and count > 0
+                if not self.chunks:
+                    return b""
+                chunk = self.chunks.pop(0)
+                if len(chunk) > count:
+                    self.chunks.insert(0, chunk[count:])
+                return chunk[:count]
+
+        def lookup(payload, *, peer=endpoint, tcp_chunks=None):
+            udp = UDP(payload, peer)
+            def datagram(family, kind):
+                assert (family, kind) == (socket.AF_INET, socket.SOCK_DGRAM)
+                return udp
+            def stream(target, timeout):
+                assert tcp_chunks is not None, "unexpected DNS TCP fallback"
+                assert target == endpoint and timeout == 2.0
+                return TCP(tcp_chunks, udp)
+            with patch.object(discover.os, "urandom", return_value=txid.to_bytes(2, "big")), \
+                 patch.object(discover.socket, "socket", side_effect=datagram), \
+                 patch.object(discover.socket, "create_connection", side_effect=stream) as tcp:
+                value = discover.management_ipv4(host, resolver=resolver)
+                assert tcp.call_count == (1 if tcp_chunks is not None else 0)
+                return value
+
+        valid = response([answer()])
+        assert lookup(valid) == address
+        assert lookup(response([answer(), answer()])) == address
+        assert lookup(response([answer()], question=host.upper())) == address
+        assert lookup(response([answer("192.0.2.99", name("unrelated.internal")), answer()])) == address
+        alias = "canonical.internal"
+        # The CNAME target points to an earlier answer owner, in reverse chain order.
+        alias_offset = 12 + len(name(host)) + 4
+        alias_pointer = struct.pack("!H", 0xC000 | alias_offset)
+        cname = record(b"\xc0\x0c", 5, alias_pointer)
+        assert lookup(response([answer(owner=name(alias)), cname])) == address
+        truncated = response(flags=0x8380)
+        tcp_frame = struct.pack("!H", len(valid)) + valid
+        assert lookup(truncated, tcp_chunks=[bytes([byte]) for byte in tcp_frame]) == address
+
+        refused = [
+            (valid, {"peer": ("192.0.2.99", 53)}),
+            (valid, {"peer": (resolver, 5300)}),
+            (response([answer()], identity=txid + 1), {}),
+            (response([answer()], flags=0x0180), {}),
+            (response([answer()], flags=0x8980), {}),
+            (response([answer()], question="other.internal"), {}),
+            (response([answer()], qtype=28), {}),
+            (response([answer()], qclass=3), {}),
+            (response([answer()], questions=0), {}),
+            (response(flags=0x8183), {}),
+            (response([answer(owner=name("unrelated.internal"))]), {}),
+            (response(extra=[answer()]), {}),
+            (response([answer(), answer("192.0.2.13")]), {}),
+            (response([record(b"\xc0\x0c", 5, name(alias)),
+                       record(name(alias), 5, b"\xc0\x0c")]), {}),
+            (response([record(b"\xc0\x0c", 5, name(alias)),
+                       record(b"\xc0\x0c", 5, name("another.internal"))]), {}),
+            (response([answer(), record(b"\xc0\x0c", 5, name(alias))]), {}),
+            (response([answer(owner=alias_pointer)]), {}),
+            (response([answer(owner=b"\xff\xff")]), {}),
+            (response([answer(owner=b"\x40\x00")]), {}),
+            (valid[:-1], {}),
+            (response([record(b"\xc0\x0c", 1, b"\xc0\x00\x02")]), {}),
+            (response([answer()], authorities=1), {}),
+            (response([answer(), record(name(alias), 16, b"\x03ab", length=4)]), {}),
+            (valid + b"\x00", {}),
+            (truncated, {"tcp_chunks": [tcp_frame[:1]]}),
+            (truncated, {"tcp_chunks": [tcp_frame[:-1]]}),
+            (truncated, {"tcp_chunks": [struct.pack("!H", len(truncated)) + truncated]}),
+        ]
+        for payload, options in refused:
+            try:
+                lookup(payload, **options)
+            except Refusal as exc:
+                assert exc.kind == "NETWORK_DRIFT", exc
+            else:
+                raise AssertionError("unbound, ambiguous or truncated DNS response accepted")
+        print(f"PASS: six management DNS success cases and {len(refused)} refusal cases; all sockets mocked")
+      - "{{ playbook_dir }}/.."
+    expand_argument_vars: false
+  changed_when: false

@@ -1,0 +1,6 @@
+---
+- ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: r4_dns_observe, targets: "{{ launch.data.api_dns.targets }}", args: "{{ dns_record }}"}
+- ansible.builtin.set_fact:
+    r4_dns_current: "{{ role_result.data[launch.data.api_dns.host] }}"

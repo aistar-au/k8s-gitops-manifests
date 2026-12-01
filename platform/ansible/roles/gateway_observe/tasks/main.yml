@@ -1,0 +1,14 @@
+---
+- name: Read recent NGINX TCP forwarding evidence
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=10s,
+           logs, -n, homelab-vrrp, daemonset/vrrp, -c, gateway, --since=30s]
+  changed_when: false
+  register: gateway_log
+  no_log: true
+
+- name: Return the actual accepted TCP connections
+  ansible.builtin.set_fact:
+    homelab_result:
+      connections: "{{ gateway_log.stdout_lines }}"
+  no_log: true

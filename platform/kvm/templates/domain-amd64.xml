@@ -1,0 +1,34 @@
+<domain type="kvm">
+  <name>placeholder</name>
+  <uuid>00000000-0000-4000-8000-000000000001</uuid>
+  <metadata><cluster xmlns="urn:homelab:automation:1" id="placeholder" node="placeholder" generator="1" config="placeholder"/></metadata>
+  <memory unit="KiB">4194304</memory>
+  <currentMemory unit="KiB">4194304</currentMemory>
+  <vcpu placement="static">2</vcpu>
+  <os firmware="efi">
+    <type arch="x86_64" machine="placeholder">hvm</type>
+    <firmware><feature enabled="no" name="enrolled-keys"/><feature enabled="no" name="secure-boot"/></firmware>
+    <loader readonly="yes" secure="no" type="pflash" format="raw">placeholder</loader>
+    <nvram template="placeholder" templateFormat="raw" format="raw">placeholder</nvram>
+    <boot dev="hd"/>
+  </os>
+  <features><acpi/><apic/></features>
+  <cpu mode="host-passthrough" check="none" migratable="off"/>
+  <clock offset="utc"/>
+  <on_poweroff>destroy</on_poweroff>
+  <on_reboot>restart</on_reboot>
+  <on_crash>restart</on_crash>
+  <devices>
+    <emulator>/usr/bin/qemu-system-x86_64</emulator>
+    <disk type="file" device="disk"><driver name="qemu" type="qcow2" cache="none" discard="unmap"/><source file="placeholder"/><target dev="vda" bus="virtio"/></disk>
+    <disk type="file" device="cdrom"><driver name="qemu" type="raw"/><source file="placeholder"/><target dev="sda" bus="sata"/><readonly/></disk>
+    <interface type="bridge"><mac address="52:54:00:00:00:01"/><source bridge="placeholder"/><model type="virtio"/></interface>
+    <controller type="usb" model="none"/>
+    <serial type="pty"><target type="isa-serial" port="0"/></serial>
+    <console type="pty"><target type="serial" port="0"/></console>
+    <channel type="unix"><target type="virtio" name="org.qemu.guest_agent.0"/></channel>
+    <memballoon model="virtio"/>
+    <rng model="virtio"><backend model="random">/dev/urandom</backend></rng>
+  </devices>
+  <seclabel type="dynamic" model="apparmor" relabel="yes"/>
+</domain>

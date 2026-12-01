@@ -1,0 +1,213 @@
+---
+- ansible.builtin.tempfile: {state: directory, prefix: homelab-guest-image.}
+  register: image_fixture
+
+- name: Check KVM host Debian SHA-512 and Ubuntu SHA-256 + GPG signature verification, cache reuse and tampering refusals
+  vars:
+    debian_payload: fixture debian cloud image contents
+    ubuntu_payload: fixture ubuntu 26.04 minimal cloud image contents
+    ubuntu_filename: ubuntu-26.04-minimal-cloudimg-amd64v3.img
+    ubuntu_sha256: "{{ ubuntu_payload | hash('sha256') }}"
+    good_fp: D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81
+    wrong_fp: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+    good_sums: "{{ ubuntu_sha256 }} *{{ ubuntu_filename }}\n"
+    good_sig: "VALID_SIG:{{ good_fp }}:{{ good_sums | hash('sha256') }}\n"
+    wrong_signer_sig: "VALID_SIG:{{ wrong_fp }}:{{ good_sums | hash('sha256') }}\n"
+    mock_keyring: "fixture-ubuntu-cloudimg-keyring\n"
+    source_tasks: "{{ lookup('file', '../ansible/roles/kvm_guest/tasks/define.yml') | from_yaml | selectattr('name', 'defined') | list }}"
+    check_image: "{{ source_tasks | selectattr('name', 'equalto', 'Check for the verified guest base image in the libvirt pool') | first }}"
+    verify_gpg: "{{ source_tasks | selectattr('name', 'equalto', 'Verify detached GPG signature and published SHA256SUMS before Ubuntu pool download') | first }}"
+    download_image: "{{ source_tasks | selectattr('name', 'equalto', 'Download the pinned guest base image directly on the KVM host') | first }}"
+    tasks_file: "{{ image_fixture.path }}/download.yaml"
+    mock_gpgv: "{{ image_fixture.path }}/mock-gpgv"
+  block:
+    - name: Create deterministic offline gpgv verifier for detached SHA256SUMS.gpg tests
+      ansible.builtin.copy:
+        dest: "{{ mock_gpgv }}"
+        mode: '0700'
+        content: |
+          #!{{ ansible_playbook_python }}
+          import hashlib, pathlib, sys
+          sig_path = pathlib.Path(sys.argv[-2])
+          sums_path = pathlib.Path(sys.argv[-1])
+          sig = sig_path.read_text(encoding="utf-8").strip().split(":")
+          sums_sha = hashlib.sha256(sums_path.read_bytes()).hexdigest()
+          if len(sig) == 3 and sig[0] == "VALID_SIG" and sig[2] == sums_sha:
+              print("[GNUPG:] NEWSIG")
+              print(f"[GNUPG:] VALIDSIG {sig[1]} 2026-11-24 1795519494 0 4 0 1 10 00 {sig[1]}")
+              raise SystemExit(0)
+          raise SystemExit(1)
+
+    - name: Render production base-image tasks adapted for unprivileged fixture execution
+      ansible.builtin.copy:
+        dest: "{{ tasks_file }}"
+        mode: '0600'
+        content: >-
+          {{ ([check_image | combine({'failed_when': check_image.failed_when | replace('uid != 0', 'uid != ' + uid)}),
+               (verify_gpg | to_json | replace('/usr/bin/gpgv', mock_gpgv) | from_json),
+               download_image | combine({'ansible.builtin.get_url': download_options})]) | to_nice_yaml }}
+      vars:
+        uid: "{{ lookup('pipe', '/usr/bin/id -u') }}"
+        download_options: "{{ download_image['ansible.builtin.get_url'] | dict2items
+          | rejectattr('key', 'in', ['owner', 'group']) | items2dict }}"
+
+    - name: Verify Debian SHA-512 base image download, cache hit and corruption refusal
+      vars:
+        stage:
+          image: {distro: debian, url: "file://{{ image_fixture.path }}/debian-origin", sha512: "{{ debian_payload | hash('sha512') }}"}
+          pool_path: "{{ image_fixture.path }}/pool-debian"
+        disk: "{{ stage.pool_path }}/debian-{{ stage.image.sha512[:16] }}.qcow2"
+      block:
+        - ansible.builtin.file: {path: "{{ stage.pool_path }}", state: directory, mode: '0700'}
+        - ansible.builtin.copy: {dest: "{{ image_fixture.path }}/debian-origin", content: "{{ debian_payload }}", mode: '0600'}
+        - ansible.builtin.include_tasks: "{{ tasks_file }}"
+        - ansible.builtin.stat: {path: "{{ disk }}", checksum_algorithm: sha512}
+          register: downloaded_debian
+        - ansible.builtin.assert:
+            that:
+              - downloaded_debian.stat.checksum == stage.image.sha512
+              - downloaded_debian.stat.mode == '0444'
+        - ansible.builtin.file: {path: "{{ image_fixture.path }}/debian-origin", state: absent}
+        - ansible.builtin.include_tasks: "{{ tasks_file }}"
+        - ansible.builtin.assert:
+            that: base_image.stat.mtime == downloaded_debian.stat.mtime
+        - ansible.builtin.copy: {dest: "{{ disk }}", content: wrong image, mode: '0444'}
+        - block:
+            - ansible.builtin.include_tasks: "{{ tasks_file }}"
+            - ansible.builtin.fail: {msg: A corrupted Debian backing image was accepted.}
+          rescue:
+            - ansible.builtin.assert:
+                that: ansible_failed_task.name == 'Check for the verified guest base image in the libvirt pool'
+
+    - name: Stage Ubuntu SHA-256 fixtures for good and tampered signature/checksum/image cases
+      ansible.builtin.copy:
+        dest: "{{ image_fixture.path }}/{{ item.name }}"
+        content: "{{ item.content }}"
+        mode: '0600'
+      loop:
+        - {name: keyring.gpg, content: "{{ mock_keyring }}"}
+        - {name: SHA256SUMS, content: "{{ good_sums }}"}
+        - {name: SHA256SUMS.gpg, content: "{{ good_sig }}"}
+        - {name: SHA256SUMS.wrong-signer.gpg, content: "{{ wrong_signer_sig }}"}
+        - {name: "{{ ubuntu_filename }}", content: "{{ ubuntu_payload }}"}
+        - {name: "bad-{{ ubuntu_filename }}", content: "tampered ubuntu image payload"}
+
+    - name: Refuse wrong GPG signer, altered SHA256SUMS and altered Ubuntu image before pool changes
+      block:
+        - name: Refuse wrong GPG signer before creating Ubuntu pool image
+          vars:
+            stage:
+              pool_path: "{{ image_fixture.path }}/pool-bad-signer"
+              staging: "{{ image_fixture.path }}/staging-bad-signer"
+              image:
+                distro: ubuntu
+                filename: "{{ ubuntu_filename }}"
+                url: "file://{{ image_fixture.path }}/{{ ubuntu_filename }}"
+                sha256: "{{ ubuntu_sha256 }}"
+                signer_fingerprint: "{{ good_fp }}"
+                keyring_src: "{{ image_fixture.path }}/keyring.gpg"
+                keyring_sha256: "{{ mock_keyring | hash('sha256') }}"
+                sha256sums: {url: "file://{{ image_fixture.path }}/SHA256SUMS", sha256: "{{ good_sums | hash('sha256') }}"}
+                sha256sums_gpg: {url: "file://{{ image_fixture.path }}/SHA256SUMS.wrong-signer.gpg", sha256: "{{ wrong_signer_sig | hash('sha256') }}"}
+          block:
+            - ansible.builtin.file: {path: "{{ item }}", state: directory, mode: '0700'}
+              loop: ["{{ stage.pool_path }}", "{{ stage.staging }}"]
+            - ansible.builtin.include_tasks: "{{ tasks_file }}"
+            - ansible.builtin.fail: {msg: Accepted an Ubuntu image signed by an unexpected key}
+          rescue:
+            - ansible.builtin.find: {paths: "{{ stage.pool_path }}"}
+              register: bad_signer_pool
+            - ansible.builtin.assert:
+                that:
+                  - bad_signer_pool.matched == 0
+                  - "'GPG signature' in ansible_failed_result.msg"
+
+        - name: Refuse altered SHA256SUMS checksum before creating Ubuntu pool image
+          vars:
+            tampered_sums: "{{ '0' * 64 }} *{{ ubuntu_filename }}\n"
+            stage:
+              pool_path: "{{ image_fixture.path }}/pool-bad-sums"
+              staging: "{{ image_fixture.path }}/staging-bad-sums"
+              image:
+                distro: ubuntu
+                filename: "{{ ubuntu_filename }}"
+                url: "file://{{ image_fixture.path }}/{{ ubuntu_filename }}"
+                sha256: "{{ ubuntu_sha256 }}"
+                signer_fingerprint: "{{ good_fp }}"
+                keyring_src: "{{ image_fixture.path }}/keyring.gpg"
+                keyring_sha256: "{{ mock_keyring | hash('sha256') }}"
+                sha256sums: {url: "file://{{ image_fixture.path }}/SHA256SUMS.tampered", sha256: "{{ good_sums | hash('sha256') }}"}
+                sha256sums_gpg: {url: "file://{{ image_fixture.path }}/SHA256SUMS.gpg", sha256: "{{ good_sig | hash('sha256') }}"}
+          block:
+            - ansible.builtin.copy: {dest: "{{ image_fixture.path }}/SHA256SUMS.tampered", content: "{{ tampered_sums }}", mode: '0600'}
+            - ansible.builtin.file: {path: "{{ item }}", state: directory, mode: '0700'}
+              loop: ["{{ stage.pool_path }}", "{{ stage.staging }}"]
+            - ansible.builtin.include_tasks: "{{ tasks_file }}"
+            - ansible.builtin.fail: {msg: Accepted an altered SHA256SUMS manifest}
+          rescue:
+            - ansible.builtin.find: {paths: "{{ stage.pool_path }}"}
+              register: bad_sums_pool
+            - ansible.builtin.assert:
+                that:
+                  - bad_sums_pool.matched == 0
+                  - "'checksum' in ansible_failed_result.msg or 'SHA256SUMS' in (ansible_failed_result | to_json)"
+
+        - name: Refuse altered Ubuntu image bytes before creating Ubuntu pool image
+          vars:
+            stage:
+              pool_path: "{{ image_fixture.path }}/pool-bad-img"
+              staging: "{{ image_fixture.path }}/staging-bad-img"
+              image:
+                distro: ubuntu
+                filename: "{{ ubuntu_filename }}"
+                url: "file://{{ image_fixture.path }}/{{ ubuntu_filename }}"
+                sha256: "{{ ubuntu_sha256 }}"
+                signer_fingerprint: "{{ good_fp }}"
+                keyring_src: "{{ image_fixture.path }}/keyring.gpg"
+                keyring_sha256: "{{ mock_keyring | hash('sha256') }}"
+                sha256sums: {url: "file://{{ image_fixture.path }}/SHA256SUMS", sha256: "{{ good_sums | hash('sha256') }}"}
+                sha256sums_gpg: {url: "file://{{ image_fixture.path }}/SHA256SUMS.gpg", sha256: "{{ good_sig | hash('sha256') }}"}
+          block:
+            - ansible.builtin.copy: {dest: "{{ image_fixture.path }}/{{ ubuntu_filename }}", content: "corrupted-ubuntu-img", mode: '0600'}
+            - ansible.builtin.file: {path: "{{ item }}", state: directory, mode: '0700'}
+              loop: ["{{ stage.pool_path }}", "{{ stage.staging }}"]
+            - ansible.builtin.include_tasks: "{{ tasks_file }}"
+            - ansible.builtin.fail: {msg: Accepted an altered Ubuntu image}
+          rescue:
+            - ansible.builtin.find: {paths: "{{ stage.pool_path }}"}
+              register: bad_img_pool
+            - ansible.builtin.assert:
+                that:
+                  - bad_img_pool.matched == 0
+                  - ansible_failed_task.name == 'Download the pinned guest base image directly on the KVM host'
+
+        - name: Admit verified Ubuntu image when GPG signer, SHA256SUMS and image bytes match
+          vars:
+            stage:
+              pool_path: "{{ image_fixture.path }}/pool-good-ubuntu"
+              staging: "{{ image_fixture.path }}/staging-good-ubuntu"
+              image:
+                distro: ubuntu
+                filename: "{{ ubuntu_filename }}"
+                url: "file://{{ image_fixture.path }}/{{ ubuntu_filename }}"
+                sha256: "{{ ubuntu_sha256 }}"
+                signer_fingerprint: "{{ good_fp }}"
+                keyring_src: "{{ image_fixture.path }}/keyring.gpg"
+                keyring_sha256: "{{ mock_keyring | hash('sha256') }}"
+                sha256sums: {url: "file://{{ image_fixture.path }}/SHA256SUMS", sha256: "{{ good_sums | hash('sha256') }}"}
+                sha256sums_gpg: {url: "file://{{ image_fixture.path }}/SHA256SUMS.gpg", sha256: "{{ good_sig | hash('sha256') }}"}
+            ubuntu_disk: "{{ stage.pool_path }}/ubuntu-{{ ubuntu_sha256[:16] }}.qcow2"
+          block:
+            - ansible.builtin.copy: {dest: "{{ image_fixture.path }}/{{ ubuntu_filename }}", content: "{{ ubuntu_payload }}", mode: '0600'}
+            - ansible.builtin.file: {path: "{{ item }}", state: directory, mode: '0700'}
+              loop: ["{{ stage.pool_path }}", "{{ stage.staging }}"]
+            - ansible.builtin.include_tasks: "{{ tasks_file }}"
+            - ansible.builtin.stat: {path: "{{ ubuntu_disk }}", checksum_algorithm: sha256}
+              register: good_ubuntu_stat
+            - ansible.builtin.assert:
+                that:
+                  - good_ubuntu_stat.stat.isreg
+                  - good_ubuntu_stat.stat.mode == '0444'
+                  - good_ubuntu_stat.stat.checksum == ubuntu_sha256
+  always:
+    - ansible.builtin.file: {path: "{{ image_fixture.path }}", state: absent}

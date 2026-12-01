@@ -1,0 +1,21 @@
+---
+- name: Verify retired gateway and live ACME entrypoints refuse before effects
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    export_root: "{{ (playbook_dir + '/..') | realpath }}"
+    coverage: "{{ lookup('file', export_root + '/source-coverage.json') | from_json }}"
+  tasks:
+    - ansible.builtin.include_tasks: fixtures/public-retired-case.yaml
+      loop: "{{ coverage.retired_effect_entrypoints }}"
+      loop_control: {loop_var: retired_path}
+    - name: Execute only the refusal at the former production certificate entrypoint
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -IB, -m, ansible.cli.playbook,
+               -i, 'localhost,', tests/prod-certs.yaml]
+        chdir: "{{ export_root }}"
+      register: acme_refusal
+      changed_when: false
+      failed_when: acme_refusal.rc == 0 or 'PUBLIC_FIXTURE_ONLY' not in acme_refusal.stdout

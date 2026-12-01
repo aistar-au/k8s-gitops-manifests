@@ -1,0 +1,105 @@
+---
+- name: Accept actual dpkg spacing and literal package punctuation
+  ansible.builtin.include_tasks: ../ansible/host_package_check.yaml
+  vars:
+    package_cursor: done
+    package_pins:
+      libfoo++: {version: '1:2.3-4'}
+      ifupdown2: {version: '3.0.0-1.3'}
+    package_audit:
+      architecture: amd64
+      dpkg_audit: ''
+      processes: []
+      packages: ["ii  libfoo++ 1:2.3-4","ii  libfooooo 9.9"]
+
+- name: Permit residual configuration before installation
+  ansible.builtin.include_tasks: ../ansible/host_package_check.yaml
+  vars:
+    package_cursor: pending
+    package_pins:
+      libfoo++: {version: '1:2.3-4'}
+      ifupdown2: {version: '3.0.0-1.3'}
+    package_audit:
+      architecture: amd64
+      dpkg_audit: ''
+      processes: []
+      packages: ["rc  libfoo++ 1:2.3-4"]
+
+- name: Permit a genuinely absent package before installation
+  ansible.builtin.include_tasks: ../ansible/host_package_check.yaml
+  vars:
+    package_cursor: pending
+    package_pins:
+      libfoo++: {version: '1:2.3-4'}
+      ifupdown2: {version: '3.0.0-1.3'}
+    package_audit:
+      architecture: amd64
+      dpkg_audit: ''
+      processes: []
+      packages: []
+
+- name: Refuse a missing completed package after a wipe
+  block:
+    - name: Refuse a missing completed package after a wipe
+      ansible.builtin.include_tasks: ../ansible/host_package_check.yaml
+      vars:
+        package_cursor: done
+        package_pins:
+          libfoo++: {version: '1:2.3-4'}
+          ifupdown2: {version: '3.0.0-1.3'}
+        package_audit:
+          architecture: amd64
+          dpkg_audit: ''
+          processes: []
+          packages: []
+    - ansible.builtin.fail:
+        msg: Invalid package state incorrectly accepted.
+  rescue:
+    - ansible.builtin.assert:
+        that:
+          - ansible_failed_task.name == 'Check each exact signed Debian package pin'
+          - ansible_failed_result.results | selectattr('failed', 'equalto', true) | list | length == 1
+
+- name: Refuse an installed package at a different version
+  block:
+    - name: Refuse an installed package at a different version
+      ansible.builtin.include_tasks: ../ansible/host_package_check.yaml
+      vars:
+        package_cursor: pending
+        package_pins:
+          libfoo++: {version: '1:2.3-4'}
+          ifupdown2: {version: '3.0.0-1.3'}
+        package_audit:
+          architecture: amd64
+          dpkg_audit: ''
+          processes: []
+          packages: ["ii  libfoo++ 1:2.3-5"]
+    - ansible.builtin.fail:
+        msg: Invalid package state incorrectly accepted.
+  rescue:
+    - ansible.builtin.assert:
+        that:
+          - ansible_failed_task.name == 'Check each exact signed Debian package pin'
+          - ansible_failed_result.results | selectattr('failed', 'equalto', true) | list | length == 1
+
+- name: Refuse an incomplete package status
+  block:
+    - name: Refuse an incomplete package status
+      ansible.builtin.include_tasks: ../ansible/host_package_check.yaml
+      vars:
+        package_cursor: pending
+        package_pins:
+          libfoo++: {version: '1:2.3-4'}
+          ifupdown2: {version: '3.0.0-1.3'}
+        package_audit:
+          architecture: amd64
+          dpkg_audit: ''
+          processes: []
+          packages: ["iU  libfoo++ 1:2.3-4"]
+    - ansible.builtin.fail:
+        msg: Invalid package state incorrectly accepted.
+  rescue:
+    - ansible.builtin.assert:
+        that:
+          - ansible_failed_task.name == 'Check each exact signed Debian package pin'
+          - ansible_failed_result.results | selectattr('failed', 'equalto', true) | list | length == 1

@@ -1,0 +1,231 @@
+{% set health_script = '/usr/local/sbin/homelab-vrrp-healthy' %}
+{% set keepalived %}
+global_defs {
+    enable_script_security
+    script_user root
+}
+vrrp_script service_healthy {
+    script "{{ health_script }}"
+    interval 2
+    timeout 2
+    fall 3
+    rise 3
+    weight 0
+    init_fail
+}
+vrrp_instance VIP_{{ vip.vrid }} {
+    state BACKUP
+    interface lan0
+    version 3
+    virtual_router_id {{ vip.vrid }}
+    priority {{ 150 if cluster == vip.preferred else 100 - backup_clusters.index(cluster) }}
+    advert_int 1
+    unicast_src_ip {{ ingress_address }}
+    check_unicast_src
+    unicast_peer {
+{% for peer in backend_addresses | reject('equalto', ingress_address) %}
+        {{ peer }}
+{% endfor %}
+    }
+    virtual_ipaddress {
+        {{ vip.address }}/32 dev lan0
+    }
+    track_script {
+        service_healthy
+    }
+}
+{% endset %}
+{% set healthy %}
+#!/bin/sh
+set -eu
+now=$(date +%s)
+if [ -r /run/homelab-health/drill-until ]; then
+    deadline=$(cat /run/homelab-health/drill-until)
+    [ "$now" -ge "$deadline" ] || exit 1
+fi
+for mark in probed-at gateway-ready; do
+    [ -r "/run/homelab-health/$mark" ] || exit 1
+    age=$(( now - $(cat "/run/homelab-health/$mark") ))
+    [ "$age" -ge 0 ] && [ "$age" -le 8 ] || exit 1
+done
+{% endset %}
+{% set monitor %}
+#!/bin/sh
+set -eu
+cd /run/homelab-health
+while :; do
+    for address in {{ backend_addresses | join(' ') }}; do
+        (
+            body=$(mktemp)
+            trap 'rm -f "$body"' EXIT
+            if code=$(curl -fsS --noproxy '*' --max-time 1.5 --range 0-{{ site.range_bytes - 1 }} \
+                --max-filesize {{ site.range_bytes }} --resolve "{{ site.fqdn }}:443:$address" \
+                -w '%{http_code}' -o "$body" 'https://{{ site.fqdn }}{{ (site.http_prefix | default('')) + site.probe_path }}') &&
+               [ "$code" = 206 ] &&
+               printf '%s  %s\n' '{{ site.range_sha256 }}' "$body" | sha256sum -c - >/dev/null; then
+                printf '%s\n' "$address"
+            fi
+        ) &
+    done > healthy-next
+    wait
+    LC_ALL=C sort healthy-next > healthy-sorted
+    mv healthy-sorted healthy-backends
+    if [ -s healthy-backends ]; then
+        date +%s > probed-next
+        mv probed-next probed-at
+    else
+        rm -f probed-at
+    fi
+    sleep 1
+done
+{% endset %}
+{% set stream %}
+worker_processes 1;
+pid /tmp/homelab-gateway.pid;
+error_log /dev/stderr notice;
+events { worker_connections 1024; }
+stream {
+    log_format backend '$remote_addr $remote_port $upstream_addr $status';
+    access_log /dev/stdout backend;
+    upstream tls_backends { include /run/homelab-health/active-tls.conf; }
+    upstream http_backends { include /run/homelab-health/active-http.conf; }
+    server {
+        listen {{ ingress_address }}:11643;
+        proxy_connect_timeout 2s;
+        proxy_timeout 1h;
+        proxy_next_upstream on;
+        proxy_pass tls_backends;
+    }
+    server {
+        listen {{ ingress_address }}:11680;
+        proxy_connect_timeout 2s;
+        proxy_timeout 1h;
+        proxy_next_upstream on;
+        proxy_pass http_backends;
+    }
+}
+{% endset %}
+{% set gateway %}
+#!/bin/sh
+set -eu
+cd /run/homelab-health
+conf=/etc/homelab-vrrp/stream.conf
+pid=
+stop() {
+    rm -f gateway-ready
+    if [ -n "$pid" ]; then
+        kill -QUIT "$pid" 2>/dev/null || :
+        wait "$pid" || :
+        pid=
+    fi
+}
+trap 'stop; exit 0' INT TERM
+trap stop EXIT
+while :; do
+    if [ -s healthy-backends ]; then
+        if [ -z "$pid" ] || ! cmp -s healthy-backends active-backends; then
+            cp healthy-backends candidate-backends
+            if [ ! -s candidate-backends ]; then
+                sleep 1
+                continue
+            fi
+            while IFS= read -r address; do
+                printf 'server %s:443 max_fails=1 fail_timeout=3s;\n' "$address"
+            done < candidate-backends > active-tls.conf
+            while IFS= read -r address; do
+                printf 'server %s:80 max_fails=1 fail_timeout=3s;\n' "$address"
+            done < candidate-backends > active-http.conf
+            nginx -t -c "$conf"
+            if [ -z "$pid" ]; then
+                nginx -c "$conf" -g 'daemon off;' &
+                pid=$!
+            else
+                kill -HUP "$pid"
+            fi
+            mv candidate-backends active-backends
+        fi
+        kill -0 "$pid"
+        date +%s > gateway-ready-next
+        mv gateway-ready-next gateway-ready
+    else
+        rm -f gateway-ready
+    fi
+    sleep 1
+done
+{% endset %}
+{% set configs = {'keepalived.conf': keepalived, 'healthy.sh': healthy, 'monitor.sh': monitor,
+                  'stream.conf': stream, 'gateway.sh': gateway} %}
+{% set keep = releases.keepalived %}
+{% set binary = '/usr/local/sbin/keepalived' %}
+{% set conf = '/etc/homelab-vrrp/keepalived.conf' %}
+{% set validate = binary + ' --version 2>&1 | grep -F "v' + keep.version + '" && ' + binary + ' --config-test -f ' + conf %}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: homelab-vrrp}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: vrrp, namespace: homelab-vrrp}
+data: {{ configs | to_json }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: vrrp, namespace: homelab-vrrp}
+spec:
+  selector: {matchLabels: {app: homelab-vrrp}}
+  updateStrategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 1, maxSurge: 0}}
+  template:
+    metadata:
+      labels: {app: homelab-vrrp}
+      annotations: {homelab.io/config-sha256: {{ configs | to_json | hash('sha256') | to_json }} }
+    spec:
+      automountServiceAccountToken: false
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      nodeSelector: {homelab.io/vrrp-eligible: "true"}
+      securityContext: {fsGroup: 100}
+      volumes:
+        - name: config
+          configMap:
+            name: vrrp
+            defaultMode: 292
+            items:
+              - {key: healthy.sh, path: healthy.sh, mode: 365}
+{% for key in configs | reject('equalto', 'healthy.sh') %}
+              - {key: {{ key }}, path: {{ key }}}
+{% endfor %}
+        - {name: health, emptyDir: {medium: Memory}}
+      initContainers:
+        - name: validate
+          image: {{ keep.image | to_json }}
+          command: [/bin/sh, -ec, {{ validate | to_json }}]
+          volumeMounts:
+            - {name: config, mountPath: /etc/homelab-vrrp, readOnly: true}
+            - {name: config, mountPath: {{ health_script }}, subPath: healthy.sh, readOnly: true}
+      containers:
+        - name: health
+          image: {{ health_image | to_json }}
+          command: [/bin/sh, /etc/homelab-vrrp/monitor.sh]
+          volumeMounts: &gateway_mounts
+            - {name: config, mountPath: /etc/homelab-vrrp, readOnly: true}
+            - {name: health, mountPath: /run/homelab-health}
+          securityContext: {runAsNonRoot: true, runAsUser: 100, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+        - name: gateway
+          image: {{ media_image | to_json }}
+          command: [/bin/sh, /etc/homelab-vrrp/gateway.sh]
+          volumeMounts: *gateway_mounts
+          securityContext: {runAsNonRoot: true, runAsUser: 101, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 25m, memory: 32Mi}, limits: {memory: 128Mi}}
+        - name: vrrp
+          image: {{ keep.image | to_json }}
+          command: [{{ binary | to_json }}, --dont-fork, --log-console, --vrrp, -f, {{ conf | to_json }},
+                    --pid, /tmp/homelab-keepalived.pid, --vrrp_pid, /tmp/homelab-keepalived-vrrp.pid]
+          volumeMounts:
+            - {name: config, mountPath: /etc/homelab-vrrp, readOnly: true}
+            - {name: config, mountPath: {{ health_script }}, subPath: healthy.sh, readOnly: true}
+            - {name: health, mountPath: /run/homelab-health, readOnly: true}
+          readinessProbe: {exec: {command: [{{ health_script }}]}}
+          resources: {requests: {cpu: 25m, memory: 32Mi}, limits: {memory: 128Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL], add: [NET_ADMIN, NET_RAW, SETGID]}}

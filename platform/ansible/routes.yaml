@@ -1,0 +1,16 @@
+---
+- name: Observe the enrolled launcher's native routes and interface address
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    darwin_commands: "{{ (route_addresses | map('regex_replace', '^(.+)$', '/sbin/route|-n|get|\\1')
+      | map('split', '|') | list) + [['/usr/sbin/ipconfig', 'getifaddr', lan.verifier_interface]] }}"
+    linux_commands: "{{ (route_addresses | map('regex_replace', '^(.+)$', '/usr/sbin/ip|-j|route|get|\\1')
+      | map('split', '|') | list) + [['/usr/sbin/ip', '-j', '-4', 'addr', 'show', 'dev', lan.verifier_interface]] }}"
+    job: {role: local_probe, targets: "{{ verifier }}",
+          args: {commands: "{{ darwin_commands if context.mac_facts.os == 'Darwin' else linux_commands }}"}}
+
+- name: Require each route to be directly on the admitted wired LAN
+  ansible.builtin.assert:
+    that: (item.0 | homelab_direct_lan(lan, item.1, role_result.data[mac_id].stdout[-1])) is none
+  loop: "{{ route_addresses | zip(role_result.data[mac_id].stdout[:-1]) | list }}"
+  no_log: true

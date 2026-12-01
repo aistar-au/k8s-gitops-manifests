@@ -1,0 +1,50 @@
+---
+- name: Verify that the selected resolver answers for the enrolled R4 interface
+  ansible.builtin.command:
+    argv: [/usr/bin/dig, +time=2, +tries=1, +short, "@{{ dns_authority.resolver }}", "{{ dns_authority.host }}", A]
+  register: r4_address
+  changed_when: false
+  failed_when: r4_address.rc != 0 or r4_address.stdout_lines | select('match', '^[0-9.]+$') | list != [dns_authority.resolver]
+
+- ansible.builtin.include_tasks: bind_endpoints.yaml
+  vars:
+    job: {role: discover, targets: "{{ dns_authority.targets }}"}
+
+- name: Check unattended access to the existing R4 resolver
+  delegate_to: "{{ dns_authority.host }}"
+  vars:
+    ansible_become_password: "{{ lookup('ansible.builtin.file', dns_authority.become_password_file)
+      if dns_authority.become_password_file is defined else '' }}"
+  block:
+    - name: Verify the passwordless R4 hosts edit using a no-op editor
+      ansible.builtin.raw: SUDO_EDITOR=/bin/true /usr/bin/sudo -kn -e /etc/hosts
+      changed_when: false
+      when: dns_authority.become_password_file is not defined
+    - name: Check the scoped cache flush permission
+      ansible.builtin.raw: /usr/bin/sudo -n -l /usr/bin/resolvectl flush-caches
+      changed_when: false
+      when: dns_authority.become_password_file is not defined
+    - name: Verify the scoped DNS target manager and native admission tools
+      ansible.builtin.raw: |
+        set -eu
+        systemctl --user show-environment >/dev/null
+        for command in flock sha256sum ssh-keygen base64 mktemp stat sed awk date; do
+          command -v "$command" >/dev/null
+        done
+        test -r /etc/machine-id
+        test -r /proc/sys/kernel/random/boot_id
+      changed_when: false
+      when: dns_authority.become_password_file is not defined
+    - name: Check privilege for a previously admitted password-backed profile
+      ansible.builtin.command: {argv: [/usr/bin/id, -u]}
+      become: true
+      changed_when: false
+      register: r4_dns_privilege
+      no_log: true
+      failed_when: r4_dns_privilege.stdout != '0'
+      when: dns_authority.become_password_file is defined
+    - ansible.builtin.raw: /usr/bin/systemctl is-active systemd-resolved.service
+      changed_when: false
+  rescue:
+    - ansible.builtin.fail:
+        msg: "R4 API DNS requires active systemd-resolved and unattended access to sudoedit /etc/hosts and resolvectl flush-caches."

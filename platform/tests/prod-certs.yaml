@@ -1,0 +1,179 @@
+---
+- name: Issue and verify selected production Let's Encrypt DNS-01 certificates via Cloudflare
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    kubeconfig_path: "{{ (lookup('ansible.builtin.env', 'KUBECONFIG') | default('~/.kube/config', true)) | expanduser }}"
+    cf_token_file: "{{ (lookup('ansible.builtin.env', 'CF_API_TOKEN_FILE') | default('~/.config/homelab/cloudflare-api-token', true)) | expanduser }}"
+    cf_token_env: "{{ lookup('ansible.builtin.env', 'CF_API_TOKEN') }}"
+    kubectl_bin: "{{ lookup('ansible.builtin.env', 'KUBECTL_BIN') | default('kubectl', true) }}"
+    cert_namespace: nginx-ingress
+    issuer_namespace: cert-manager
+    field_manager: homelab-certs-test
+    requested_domains: "{{ lookup('ansible.builtin.env', 'PROD_CERT_DOMAINS', default='example.test,second.example.test,third.example.test').split(',') | map('trim') | list }}"
+    all_prod_domains:
+      - {name: example.test, secret: public-tls-primary, manifest: tests/fixtures/legacy-site/domains/example.test/certificate.yaml}
+      - {name: second.example.test, secret: public-tls-secondary, manifest: tests/fixtures/legacy-site/domains/second.example.test/certificate.yaml}
+      - {name: third.example.test, secret: public-tls-tertiary, manifest: tests/fixtures/legacy-site/domains/third.example.test/certificate.yaml}
+    prod_domains: "{{ all_prod_domains | selectattr('name', 'in', requested_domains) | list }}"
+  tasks:
+    - name: Refuse live ACME issuance from the public regression source
+      ansible.builtin.fail:
+        msg: PUBLIC_FIXTURE_ONLY; use the mocked selection/shared-dependency fixtures from offline.yaml.
+
+    - name: Validate production domain selection before credentials or effects
+      ansible.builtin.include_tasks: prod-certs-selection.yaml
+
+    - name: Verify kubeconfig exists
+      ansible.builtin.stat:
+        path: "{{ kubeconfig_path }}"
+      register: kubeconfig_stat
+      failed_when: not kubeconfig_stat.stat.exists or not kubeconfig_stat.stat.isreg
+
+    - name: Check optional private Cloudflare API token file
+      ansible.builtin.stat:
+        path: "{{ cf_token_file }}"
+        follow: false
+      register: cf_token_stat
+      when: cf_token_env | length == 0
+      no_log: true
+
+    - name: Read Cloudflare API token from private 0600 file when CF_API_TOKEN is unset
+      ansible.builtin.slurp:
+        src: "{{ cf_token_file }}"
+      register: cf_token_slurp
+      when:
+        - cf_token_env | length == 0
+        - cf_token_stat.stat.exists | default(false)
+        - cf_token_stat.stat.isreg | default(false)
+        - cf_token_stat.stat.mode | default('') == '0600'
+      no_log: true
+
+    - name: Bind Cloudflare API token in memory without logging
+      ansible.builtin.set_fact:
+        cf_api_token: "{{ (cf_token_env if (cf_token_env | length > 0) else (cf_token_slurp.content | default('') | b64decode)) | trim }}"
+      no_log: true
+
+    - name: Require a non-empty Cloudflare API token
+      ansible.builtin.assert:
+        that:
+          - cf_api_token | length > 10
+        fail_msg: "Set CF_API_TOKEN or place your Cloudflare API token in ~/.config/homelab/cloudflare-api-token (mode 0600)."
+      no_log: true
+
+    - name: Preflight Cloudflare API token access for selected zones before ACME issuance
+      ansible.builtin.uri:
+        url: "https://api.cloudflare.com/client/v4/zones?name={{ item.name }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ cf_api_token }}"
+          Content-Type: "application/json"
+        return_content: true
+        status_code: 200
+        timeout: 15
+      loop: "{{ prod_domains }}"
+      loop_control: {label: "{{ item.name }}"}
+      register: cf_zone_checks
+      no_log: true
+
+    - name: Require selected Cloudflare zones to be active and visible to the token
+      ansible.builtin.assert:
+        that:
+          - item.json.success | default(false)
+          - (item.json.result | default([]) | selectattr('name', 'equalto', item.item.name) | selectattr('status', 'equalto', 'active') | list | length) == 1
+        fail_msg: "Cloudflare token cannot see active zone {{ item.item.name }}; check Zone:Read and DNS:Edit scopes."
+      loop: "{{ cf_zone_checks.results }}"
+      loop_control: {label: "{{ item.item.name }}"}
+
+    - name: Verify Kubernetes API reachability
+      ansible.builtin.command:
+        argv: ["{{ kubectl_bin }}", "--kubeconfig={{ kubeconfig_path }}", "--request-timeout=10s", get, --raw, /readyz]
+      register: api_ready
+      changed_when: false
+      failed_when: api_ready.rc != 0 or api_ready.stdout | trim != 'ok'
+
+    - name: Preserve shared issuance dependencies during a filtered certificate run
+      ansible.builtin.include_tasks: prod-certs-shared.yaml
+
+    - name: Wait for ClusterIssuer letsencrypt-prod to be Ready
+      ansible.builtin.command:
+        argv:
+          - "{{ kubectl_bin }}"
+          - "--kubeconfig={{ kubeconfig_path }}"
+          - wait
+          - clusterissuer/letsencrypt-prod
+          - --for=condition=Ready
+          - --timeout=120s
+      changed_when: false
+
+    - name: Apply selected pure-YAML domain Certificate manifests via SSA
+      ansible.builtin.command:
+        argv:
+          - "{{ kubectl_bin }}"
+          - "--kubeconfig={{ kubeconfig_path }}"
+          - apply
+          - --server-side
+          - "--field-manager={{ field_manager }}"
+          - -f
+          - "{{ playbook_dir }}/../{{ item.manifest }}"
+      loop: "{{ prod_domains }}"
+      loop_control: {label: "{{ item.name }}"}
+
+    - name: Wait for selected production Certificates to become Ready
+      ansible.builtin.command:
+        argv:
+          - "{{ kubectl_bin }}"
+          - "--kubeconfig={{ kubeconfig_path }}"
+          - -n
+          - "{{ cert_namespace }}"
+          - wait
+          - "certificate/{{ item.secret }}"
+          - --for=condition=Ready
+          - --timeout=300s
+      loop: "{{ prod_domains }}"
+      loop_control: {label: "{{ item.secret }}"}
+      changed_when: false
+
+    - name: Read back issued TLS certificates from Kubernetes Secrets
+      ansible.builtin.command:
+        argv:
+          - "{{ kubectl_bin }}"
+          - "--kubeconfig={{ kubeconfig_path }}"
+          - -n
+          - "{{ cert_namespace }}"
+          - get
+          - secret
+          - "{{ item.secret }}"
+          - '-o=jsonpath={.data.tls\.crt}'
+      loop: "{{ prod_domains }}"
+      loop_control: {label: "{{ item.secret }}"}
+      register: issued_certs
+      changed_when: false
+      no_log: true
+
+    - name: Inspect issued X.509 issuer, SANs and validity with OpenSSL
+      ansible.builtin.command:
+        argv: [openssl, x509, -noout, -subject, -issuer, -dates, -ext, subjectAltName]
+        stdin: "{{ item.stdout | b64decode }}"
+      loop: "{{ issued_certs.results }}"
+      loop_control: {label: "{{ item.item.secret }}"}
+      register: cert_x509
+      changed_when: false
+
+    - name: Assert selected certificates are Let's Encrypt production certs with apex and wildcard SANs
+      ansible.builtin.assert:
+        that:
+          - '"Let''s Encrypt" in item.stdout'
+          - "'STAGING' not in (item.stdout | upper)"
+          - "'DNS:' + item.item.item.name in item.stdout"
+          - "'DNS:*.' + item.item.item.name in item.stdout"
+        fail_msg: "Certificate {{ item.item.item.secret }} did not match expected production issuer/SANs: {{ item.stdout }}"
+      loop: "{{ cert_x509.results }}"
+      loop_control: {label: "{{ item.item.item.secret }}"}
+
+    - name: Report verified production certificate details
+      ansible.builtin.debug:
+        msg: "{{ item.item.item.secret }} ({{ item.item.item.name }}): {{ item.stdout_lines }}"
+      loop: "{{ cert_x509.results }}"
+      loop_control: {label: "{{ item.item.item.secret }}"}

@@ -1,0 +1,21 @@
+---
+- ansible.builtin.command: {argv: [/usr/bin/date, '+%s']}
+  register: bridge_commit_clock
+  changed_when: false
+- ansible.builtin.slurp: {src: "{{ bridge_directory }}/deadline"}
+  register: bridge_deadline_blob
+  when: bridge_native_state == 'pending'
+- name: Admit the confirmation before the rollback deadline
+  ansible.builtin.assert:
+    that:
+      - bridge_native_state in ['pending', 'accepted']
+      - bridge_native_state == 'accepted' or bridge_commit_clock.stdout | int < (bridge_deadline_blob.content | b64decode | trim | int)
+- name: Verify the independently confirmed bridge before persistent enablement
+  ansible.builtin.include_role: {name: bridge_observe}
+  vars:
+    stage: {uplink: "{{ bridge_authority.data.ticket.inputs.lan.uplink }}"}
+- ansible.builtin.assert:
+    that: homelab_result | homelab_bridge_matches(bridge_authority.data.ticket.inputs.lan, true)
+- ansible.builtin.systemd_service: {name: systemd-networkd.service, state: started, enabled: true}
+- ansible.builtin.include_tasks: publish.yml
+  vars: {bridge_next_state: accepted}

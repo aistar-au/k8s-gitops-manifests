@@ -1,0 +1,23 @@
+{
+  "snapshot": "https://snapshot.ubuntu.com/ubuntu/20261124T000000Z",
+  "keyring": "keys/ubuntu-archive-keyring.gpg",
+  "keyring_sha256": "aff7b0bd431039349cfd2b8e97e722f360f61dd02f1c2087f911d80c5bd57614",
+  "signer_fingerprint": "F6ECB3762474EDA9D21B7022871920D1991BC93C",
+  "pockets": {
+    "resolute": {
+      "release_sha256": "45f95ce276cdba3e41870516a130e03c58b8b7a79e9546b0efe9e526d255740c",
+      "packages_xz_sha256": "ed9ac41cb263efaecc5a06a0742dc56570e2fb5ff94c4f2e4b2fbdcddd73cf24",
+      "packages_sha256": "92eb335c0ed27983d41a5a0efdf0edce3e67bfa34e8e987af9df260ca72d9bf9"
+    },
+    "resolute-updates": {
+      "release_sha256": "be61ca1bc9a6b006757c9e582419f6645cc58550cfecb547c0f575af8d06f4b2",
+      "packages_xz_sha256": "b1045db421a2fefba40194a3b2d0bb840e178a7c7ae7a79dc086315c3b4fb743",
+      "packages_sha256": "5f1b12c2cf2aff59a26fc4bce4b22704f4d2894509f2640dfb053e4c67052493"
+    },
+    "resolute-security": {
+      "release_sha256": "bcaef70bcc180a14fc578c46b225664458eeb98ee8655881171866249c9f2cf8",
+      "packages_xz_sha256": "5fb42c7270aecc90238a14f25bb04d94eb0422bb10f675e6544f05d1f7c86150",
+      "packages_sha256": "e50f8ff1d2af1fc4e1b5a578c0bd985a4b75cbe93b514d85841a8b1c32c17e7a"
+    }
+  }
+}

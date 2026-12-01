@@ -1,0 +1,74 @@
+---
+- name: Allocate a private Mac probe directory in the convergence workspace
+  ansible.builtin.tempfile: {state: directory, path: "{{ work }}", prefix: https-}
+  register: https_scratch
+  changed_when: false
+
+- name: Read the admitted full and partial media responses from the Mac
+  ansible.builtin.command:
+    argv: "{{ curl_base + ['--resolve', site.fqdn + ':443:' + endpoint.key] + item + [media_url] }}"
+  vars:
+    media_url: "https://{{ site.fqdn }}{{ site.http_prefix | default('') }}{{ site.probe_path }}"
+  loop:
+    - [--range, "0-{{ site.range_bytes - 1 }}", --max-filesize, "{{ site.range_bytes }}", --dump-header, "{{ https_scratch.path }}/headers",
+       --output, "{{ https_scratch.path }}/range", --write-out, '%{http_code}']
+    - [--output, "{{ https_scratch.path }}/body", --write-out, "%{http_code}\n%{ssl_verify_result}\n%{certs}"]
+  register: media_http
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Require successful media requests through the verified address
+  ansible.builtin.assert:
+    that: media_http.results | map(attribute='rc') | list == [0, 0]
+    fail_msg: "HTTPS media requests for {{ site.fqdn }} at {{ endpoint.key }} returned curl exits {{ media_http.results | map(attribute='rc') | list }}."
+
+- name: Observe independent media digest and byte length
+  ansible.builtin.stat:
+    path: "{{ https_scratch.path }}/{{ item }}"
+    checksum_algorithm: sha256
+  loop: [range, body]
+  register: content_proof
+  no_log: true
+
+- name: Require the recovered certificate, content range, and exact expected content digests
+  ansible.builtin.assert:
+    that:
+      - media_http.results[0].stdout == '206' and media_http.results[1].stdout_lines[:2] == ['200','0']
+      - media_http.results[1].stdout | homelab_certificate == expected_fingerprint
+      - content_proof.results[0].stat.checksum == site.range_sha256 and content_proof.results[1].stat.checksum == site.file_sha256
+      - content_range in lookup('file', https_scratch.path + '/headers').lower().splitlines()
+  vars:
+    content_range: "content-range: bytes 0-{{ site.range_bytes - 1 }}/{{ content_proof.results[1].stat.size }}"
+  no_log: true
+
+- name: Observe each declared production application route without following redirects
+  ansible.builtin.command:
+    argv: "{{ curl_base + ['--resolve', item.key + ':443:' + endpoint.key, '--dump-header', https_scratch.path + '/' + item.key,
+      '--output', '/dev/null', '--write-out', '%{http_code}\\n%{ssl_verify_result}\\n%{certs}', 'https://' + item.key + '/'] }}"
+  loop: "{{ [] if production_observation | default(false) else site.origin.checks | default({}) | dict2items }}"
+  register: applications
+  changed_when: false
+  no_log: true
+
+- name: Require reviewed authentication, redirect and certificate behavior for each application
+  ansible.builtin.assert:
+    that:
+      - item.stdout_lines[:2] == [item.item.value.status | string, '0']
+      - item.stdout | homelab_certificate == expected_fingerprint
+      - >-
+        item.item.value.location is not defined or ('location: ' + item.item.value.location) in response_lines
+      - >-
+        item.item.value['www-authenticate'] is not defined or ('www-authenticate: ' + item.item.value['www-authenticate']) in response_lines
+  vars:
+    response_lines: "{{ lookup('file', https_scratch.path + '/' + item.item.key).splitlines() | map('regex_replace',
+      '^(?i:location):', 'location:') | map('regex_replace', '^(?i:www-authenticate):', 'www-authenticate:') | list }}"
+  loop: "{{ applications.results }}"
+  no_log: true
+
+- name: Retain independent production response evidence without private paths
+  ansible.builtin.set_fact:
+    https_proof: "{{ https_proof | combine({endpoint.key: {'cluster': endpoint.value, 'certificate_sha256':
+      expected_fingerprint, 'media_sha256': site.file_sha256, 'range_sha256': site.range_sha256,
+      'applications': dict(applications.results | map(attribute='item.key') | zip(applications.results | map(attribute='item.value.status')))}}) }}"
+  no_log: true

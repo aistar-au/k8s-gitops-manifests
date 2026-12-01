@@ -1,0 +1,25 @@
+---
+- name: Drain, delete Kubernetes node and retire owned KVM worker before advancing
+  vars:
+    already_done: "{{ (compact.data.phase | homelab_journal_stage(retire_stage)).state | default('') == 'done' }}"
+    nodes: "{{ compact.data.seal.plan.nodes | homelab_compact_nodes(compact.data.phase, retire.name) }}"
+  when: not already_done
+  block:
+    - ansible.builtin.include_tasks: guest_inventory.yaml
+      vars: {parallel_guest_boot: false}
+    - name: Retire the next signed excess worker
+      ansible.builtin.include_tasks: apply_stage.yaml
+      vars:
+        job:
+          role: kvm_worker_retire
+          name: "{{ retire_stage }}"
+          phase: "{{ compact.data.phase }}"
+          targets: "{{ debian }}"
+          delegates: "{{ {retire.control_plane: guests[retire.control_plane]} }}"
+          timeout: 300
+          args:
+            retire: "{{ retire }}"
+            machine_id: "{{ context.debian_facts.machine_id }}"
+            pool_path: "{{ pool.path }}"
+            owner_sha256: "{{ owner }}"
+            worker_node_name: "{{ retire.name + node_suffix }}"

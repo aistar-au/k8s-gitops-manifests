@@ -1,0 +1,57 @@
+---
+apiVersion: crd.projectcalico.org/v1
+kind: BGPConfiguration
+metadata:
+  name: default
+spec:
+  asNumber: 64520
+  nodeToNodeMeshEnabled: true
+  serviceLoadBalancerAggregation: Disabled
+  serviceLoadBalancerIPs:
+  - cidr: 203.0.113.10/32
+---
+apiVersion: crd.projectcalico.org/v1
+kind: BGPPeer
+metadata:
+  name: upstream-router
+spec:
+  peerIP: 203.0.113.1
+  asNumber: 64521
+  nodeSelector: gitops-kit.example/gateway == 'true'
+  filters:
+  - service-only
+---
+apiVersion: crd.projectcalico.org/v1
+kind: BGPFilter
+metadata:
+  name: service-only
+spec:
+  exportV4:
+  - action: Accept
+    matchOperator: Equal
+    cidr: 203.0.113.10/32
+  - action: Reject
+  importV4:
+  - action: Accept
+    matchOperator: Equal
+    cidr: 198.51.100.0/24
+  - action: Reject
+  exportV6:
+  - action: Reject
+  importV6:
+  - action: Reject
+---
+apiVersion: crd.projectcalico.org/v1
+kind: IPPool
+metadata:
+  name: gateway-vip
+spec:
+  cidr: 203.0.113.10/32
+  blockSize: 32
+  ipipMode: Never
+  vxlanMode: Never
+  natOutgoing: false
+  assignmentMode: Manual
+  allowedUses:
+  - LoadBalancer
+  nodeSelector: all()

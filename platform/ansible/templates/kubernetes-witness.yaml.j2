@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: homelab-verify}
+{% for node in members | map(attribute='name') %}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ node }}
+  namespace: homelab-verify
+  labels: {homelab.io/probe: {{ node }}}
+spec:
+  nodeName: {{ node }}{{ node_suffix | default('') }}
+  automountServiceAccountToken: false
+  tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists}]
+  securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: probe
+      image: {{ releases.verification_image }}
+      command:
+        - sh
+        - -ec
+        - printf "%s" "$1" > /tmp/identity; exec httpd -f -p 8080 -h /tmp
+        - probe
+        - {{ node }}{{ node_suffix | default('') }}
+      resources: {requests: {cpu: 5m, memory: 8Mi}, limits: {memory: 32Mi}}
+      securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      readinessProbe: {httpGet: {path: /identity, port: 8080}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: {{ node }}, namespace: homelab-verify}
+spec: {selector: {homelab.io/probe: {{ node }}}, ports: [{port: 8080, targetPort: 8080}]}
+{% endfor %}
+---
+apiVersion: crd.projectcalico.org/v1
+kind: BGPConfiguration
+metadata: {name: default}
+spec: {nodeToNodeMeshEnabled: true, asNumber: 64512}

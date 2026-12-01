@@ -1,0 +1,10 @@
+---
+- ansible.builtin.include_tasks: publish_grant.yaml
+  when: signing.grant is defined or signing.request_content is defined
+
+- name: Sign the request with the enrolled installation identity
+  ansible.builtin.include_role: {name: operational_signing}
+  vars:
+    operational_key: "{{ signing.operational_key }}"
+    operational_allowed: "{{ signing.operational_allowed }}"
+    operational_request: "{{ signing.operational_request }}"

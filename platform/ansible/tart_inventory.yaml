@@ -1,0 +1,13 @@
+---
+argv:
+  - /bin/sh
+  - -ec
+  - |
+    if command -v tart >/dev/null 2>&1; then
+      exec tart list --source local --format json
+    fi
+    store="${TART_HOME:-$HOME/.tart}"
+    test -x "$HOME"
+    test ! -e "$store"
+    test ! -L "$store"
+    printf '[]\n'

@@ -1,0 +1,147 @@
+---
+- name: Refuse inherited Ansible plugin overrides and unsafe CLI flags
+  ansible.builtin.assert:
+    that:
+      - lookup('ansible.builtin.env', 'ANSIBLE_ROLES_PATH') == ''
+      - lookup('ansible.builtin.env', 'ANSIBLE_ACTION_PLUGINS') == ''
+      - lookup('ansible.builtin.env', 'ANSIBLE_FILTER_PLUGINS') == ''
+      - lookup('ansible.builtin.env', 'ANSIBLE_CALLBACK_PLUGINS') == ''
+      - ansible_skip_tags | length == 0
+      - (ansible_run_tags | difference(['all', 'discover', 'prerequisites', 'host', 'bridge', 'vms', 'k8s', 'reconcile', 'site', 'verify'])) | length == 0
+      - ansible_limit is not defined
+      - not ansible_check_mode
+      - "'.' | realpath == playbook_dir | realpath"
+      - ansible_inventory_sources | list == [playbook_dir + '/inventory.ini']
+      - ansible_config_file == playbook_dir + '/ansible.cfg'
+    fail_msg: "INVALID_ADMISSION: Run 'ansible-playbook -i inventory.ini deploy.yml' (optionally with supported section --tags) from the repository root."
+
+- name: Verify native invocation context
+  ansible.builtin.assert:
+    that:
+      - "'' | homelab_native_invocation"
+    fail_msg: "INVALID_ADMISSION: --step, --start-at-task, --skip-tags and --extra-vars are refused."
+
+- name: Verify the running Ansible Core version against the lock
+  ansible.builtin.assert:
+    that: ansible_version.full == core_lock.version
+    fail_msg: "INVALID_ADMISSION: Running Ansible Core {{ ansible_version.full }}, expected locked {{ core_lock.version }} from ~/.local/share/homelab/."
+  vars:
+    core_lock: "{{ (lookup('ansible.builtin.file', playbook_dir + '/kvm/toolchain.lock.json') | from_json).ansible_core }}"
+
+- name: Verify the installed controller runtime against the locked artifacts
+  ansible.builtin.command:
+    argv: ["{{ ansible_playbook_python }}", -IB, "{{ playbook_dir }}/ansible/runtime_bootstrap.py", verify]
+  changed_when: false
+
+- name: Read effective controller operator UID and account name
+  ansible.builtin.command:
+    argv: ["{{ ansible_playbook_python }}", -IB, -c, "import json, os, pwd; print(json.dumps({'uid': os.getuid(), 'user': pwd.getpwuid(os.getuid()).pw_name}))"]
+  register: controller_account
+  changed_when: false
+  no_log: true
+
+- name: Check controller state and lock directories without following links
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - "{{ state_root }}"
+    - "{{ state_root }}/reconcile.lock.d"
+  vars:
+    state_root: "{{ '~/.local/state/homelab' | expanduser }}"
+  register: controller_lock_dirs
+  no_log: true
+
+- name: Require private owner-only controller state directories
+  ansible.builtin.assert:
+    that: not item.stat.exists or (item.stat.isdir and item.stat.uid == (controller_account.stdout | from_json).uid and item.stat.mode == '0700')
+  loop: "{{ controller_lock_dirs.results }}"
+  no_log: true
+
+- name: Create private controller state and lock directories
+  ansible.builtin.file:
+    path: "{{ item | expanduser }}"
+    state: directory
+    mode: '0700'
+  loop:
+    - "~/.local/state/homelab"
+    - "~/.local/state/homelab/reconcile.lock.d"
+  changed_when: false
+
+- name: Ensure controller lock file exists
+  ansible.builtin.copy:
+    dest: "{{ '~/.local/state/homelab/reconcile.lock.d/pid' | expanduser }}"
+    content: ""
+    mode: '0600'
+    force: false
+  vars:
+    _homelab_lease_hook: acquire
+  changed_when: false
+
+- name: Publish refusal and stop when another writer holds the OS flock
+  when: not ('' | homelab_lease_status).acquired
+  vars:
+    lease_info: "{{ '' | homelab_lease_status }}"
+  block:
+    - ansible.builtin.file:
+        path: "{{ lease_info.activation_path | dirname }}"
+        state: directory
+        mode: '0700'
+    - ansible.builtin.copy:
+        dest: "{{ lease_info.activation_path }}"
+        mode: '0600'
+        content: "{{ {'report_version': 2, 'status': 'UNRESOLVED', 'exit': 10, 'refusal_class': 'UNRESOLVED_TRANSACTION', 'reason': lease_info.reason} | to_nice_json }}\n"
+      no_log: true
+    - ansible.builtin.fail:
+        msg: "UNRESOLVED_TRANSACTION: {{ lease_info.reason }}"
+
+- name: Create private observation workspace
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: homelab.
+  vars:
+    _homelab_lease_hook: bind_workspace
+  register: controller_work_dir
+  changed_when: false
+
+- name: Require active OS flock lease and bound private workspace
+  ansible.builtin.assert:
+    that:
+      - ('' | homelab_lease_status).acquired
+      - ('' | homelab_lease_status).workspace_bound
+    fail_msg: "UNRESOLVED_TRANSACTION: controller OS lease or private workspace failed to bind."
+
+- name: Create incoming artifact directory inside observation workspace
+  ansible.builtin.file:
+    path: "{{ controller_work_dir.path }}/.incoming"
+    state: directory
+    mode: '0700'
+  changed_when: false
+
+- name: Check whether the canonical profile exists
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - "{{ (lookup('ansible.builtin.env', 'HOMELAB_PROFILE') | ternary('~/.config/homelab/profiles/' + lookup('ansible.builtin.env', 'HOMELAB_PROFILE') + '/homelab.yaml', '~/.config/homelab/homelab.yaml')) | expanduser }}"
+  register: seed_checks
+  no_log: true
+
+- name: Seed canonical ~/ profile from inventory.ini FQDNs when absent
+  ansible.builtin.include_tasks: fqdn_seed.yaml
+  when:
+    - not seed_checks.results[0].stat.exists
+    - lookup('ansible.builtin.env', 'HOMELAB_PROPOSAL_ROOT') == ''
+    - homelab_host_fqdns | default('') | length > 0
+  vars:
+    seed_profile_path: "{{ seed_checks.results[0].item }}"
+
+- name: Load profile and bind private observation workspace under the OS lease
+  homelab_launch:
+  register: launch
+  no_log: true
+
+- ansible.builtin.set_fact:
+    homelab_work: "{{ launch.work }}"
+    homelab_workspace: "{{ launch.workspace }}"
+  no_log: true

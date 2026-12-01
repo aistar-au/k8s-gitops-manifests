@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: media-static-nginx
+  namespace: homelab-apps
+data:
+  default.conf: |
+    server {
+      listen 8080;
+      server_name _;
+      absolute_redirect off;
+
+      location = /static/healthz {
+        default_type text/plain;
+        return 200 "static-media-ok\n";
+      }
+
+      location ~ (^|/)\. {
+        deny all;
+      }
+
+      location /static/ {
+        alias /media/;
+        autoindex on;
+        sendfile on;
+      }
+
+      location / {
+        return 404;
+      }
+    }

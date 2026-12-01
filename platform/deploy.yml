@@ -1,0 +1,343 @@
+---
+- name: Enroll the reviewed physical inventory under the controller lease
+  hosts: homelab_controller
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [discover, prerequisites, host, bridge, vms, k8s, reconcile, site, verify]
+  tasks:
+    - name: Enter native controller admission
+      ansible.builtin.include_tasks:
+        file: ansible/admission_begin.yaml
+        apply:
+          tags: [always]
+      tags: [always]
+    - name: Refuse tag filtering that excludes controller admission
+      ansible.builtin.assert:
+        that: ansible_skip_tags | length == 0
+        fail_msg: "Run 'ansible-playbook -i inventory.ini deploy.yml' without --skip-tags."
+    - ansible.builtin.set_fact:
+        selected_sections: "{{ ansible_run_tags | list }}"
+        full_run: "{{ 'all' in (ansible_run_tags | list) }}"
+        discover_only: "{{ (ansible_run_tags | list) == ['discover'] }}"
+    - name: Show the selected reviewed profile path
+      ansible.builtin.debug: {msg: "Reviewed YAML: {{ homelab_workspace.tilde_profile }}"}
+    - &publish_launch
+      ansible.builtin.include_tasks: ansible/launch_workspace.yaml
+    - ansible.builtin.include_tasks: ansible/controller_identity.yaml
+      when: >-
+        launch.data.first or
+        launch.data.profile.network.operator_public_keys is not defined
+    - ansible.builtin.debug:
+        msg: "Private DNS zone derived from the reviewed public domain: {{ launch.data.internal_zone }}"
+      when: launch.data.internal_zone is not none
+    - name: Require DNS before binding any enrolled endpoint
+      ansible.builtin.include_tasks: ansible/dns_preflight.yaml
+      vars:
+        dns_names: "{{ launch.data.dns_names }}"
+        dns_report: "{{ launch.data.report_path }}"
+    - ansible.builtin.include_tasks: ansible/r4_dns_preflight.yaml
+      vars: {dns_authority: "{{ launch.data.api_dns }}"}
+      when: launch.data.api_dns is not none
+    - &enroll
+      ansible.builtin.include_tasks: ansible/bind_endpoints.yaml
+      vars:
+        endpoint_group: "{{ launch.data.group }}"
+        job: {role: discover, targets: "{{ launch.data.hosts }}"}
+
+    - name: Reconcile enrolled Debian resolver and package bootstrap before discovery acquisition
+      ansible.builtin.include_tasks: ansible/physical_bootstrap.yaml
+      loop: "{{ launch.data.profile.hosts | selectattr('authorize', 'contains', 'prerequisites') | map(attribute='id') | list }}"
+      loop_control: {loop_var: bootstrap_host}
+      when:
+        - not discover_only
+        - launch.data.profile.policy.unattended | default(false)
+        - launch.data.api_dns is not none
+
+- import_playbook: ansible/discover.yaml
+  vars: &discovery
+    controller: "{{ groups.homelab_controller | first }}"
+    discovery_targets: "{{ hostvars[controller].launch.data.group }}"
+    report_directory: "{{ hostvars[controller].launch.data.variables.report_directory }}"
+  tags: [discover, prerequisites, host, bridge, vms, k8s, reconcile, site, verify]
+
+- name: Report discovery and activate any reviewed candidate
+  hosts: homelab_controller
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [discover, prerequisites, host, bridge, vms, k8s, reconcile, site, verify]
+  tasks:
+    - homelab_finish_discovery: {launch: "{{ launch.data }}"}
+      register: discovery_result
+      when: not launch.data.installed
+      no_log: true
+    - name: Publish the private discovery result
+      ansible.builtin.copy: &discovery_report_copy
+        dest: "{{ homelab_workspace.discovery }}"
+        content: "{{ report | to_nice_json }}\n"
+        mode: '0600'
+      vars: {report: "{{ discovery_result.report }}"}
+      when: discovery_result.report is defined
+      changed_when: false
+      no_log: true
+    - ansible.builtin.include_tasks: ansible/discovery_proposal.yaml
+      vars:
+        proposal_root: "{{ lookup('env', 'HOMELAB_PROPOSAL_ROOT') | default(homelab_workspace.config, true) }}"
+        proposal_host: "{{ launch.data.hosts.keys() | first }}"
+        proposal_profile: "{{ (homelab_work + '/profile.json') | homelab_private_json }}"
+      when: launch.data.first and discovery_result.report.missing_host_ids | length == 0
+    - name: Show the Debian cluster count from the measured capacity preview
+      ansible.builtin.debug:
+        msg: "Capacity preview fits {{ discovery_result.report.plan_preview.clusters | length }} Debian cluster(s).
+          The installer verifies the libvirt estate and capacity again before creating VMs."
+      when: discovery_result.report.plan_preview.clusters is defined
+    - name: Prepare or admit the exact reviewed Debian candidate
+      homelab_finish_discovery: {report: "{{ discovery_result.report }}"}
+      register: activation
+      when:
+        - not launch.data.installed
+        - discovery_result.report.status | default('') == 'PASS'
+        - discovery_result.report.networkd_preflight.status == 'PASS'
+      no_log: true
+    - name: Publish the proposed deployment and its unsigned review inputs
+      ansible.builtin.include_tasks: ansible/publish_review.yaml
+      vars: {review: "{{ activation.review }}"}
+      when: activation.review | default(none) is not none
+    - name: Admit the newly published unattended review in this run
+      homelab_finish_discovery: {report: "{{ discovery_result.report }}"}
+      register: unattended_activation
+      when:
+        - not discover_only
+        - launch.data.profile.policy.unattended | default(false)
+        - activation.review | default(none) is not none
+        - activation.report.operator_review.status == 'PASS'
+      no_log: true
+    - ansible.builtin.set_fact: {activation: "{{ unattended_activation }}"}
+      when: unattended_activation.data is defined
+      no_log: true
+    - name: Publish the operator review result
+      ansible.builtin.copy: *discovery_report_copy
+      vars: {report: "{{ activation.report }}"}
+      when: activation.report is defined and activation.data is none
+      changed_when: false
+      no_log: true
+    - name: Require DNS for the approved candidate before activation
+      ansible.builtin.include_tasks: ansible/dns_preflight.yaml
+      vars:
+        dns_names: "{{ activation.data.dns_names }}"
+        dns_report: "{{ launch.data.report_path }}"
+      when: not discover_only and activation.approval | default(none) is not none
+    - ansible.builtin.include_tasks: ansible/activate_review.yaml
+      vars: {approval: "{{ activation.approval }}"}
+      when: not discover_only and activation.approval | default(none) is not none
+    - ansible.builtin.set_fact: {launch: "{{ activation }}"}
+      when: not discover_only and activation.data | default(none) is not none
+      no_log: true
+    - <<: *publish_launch
+      when: not discover_only and launch.data.group == 'homelab_activated'
+    - <<: *enroll
+      when: not discover_only and launch.data.group == 'homelab_activated'
+    - name: Summarize read-only discovery section result
+      ansible.builtin.debug:
+        msg: "Section [discover] completed. Enrolled hosts: {{ launch.data.hosts.keys() | list }}."
+      when: discover_only and not launch.data.first
+
+- import_playbook: ansible/discover.yaml
+  vars: *discovery
+  when: not hostvars[controller].discover_only and hostvars[controller].launch.data.group == 'homelab_activated'
+  tags: [prerequisites, host, bridge, vms, k8s, reconcile, site, verify]
+
+- name: Converge the reviewed installation (prerequisites, bridge, storage pool and KVM guests)
+  hosts: homelab_controller
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [prerequisites, host, bridge, vms, k8s, reconcile, site, verify]
+  vars: &installation
+    homelab_checkout: "{{ playbook_dir }}"
+    work: "{{ homelab_work }}"
+    context: "{{ observed.data }}"
+    profile: "{{ context.profile }}"
+    host_id: "{{ context.host.id }}"
+    mac_id: "{{ context.mac.id }}"
+    debian: "{{ {host_id: context.inventory[host_id]} }}"
+    debian_lan_address: "{{ hostvars[host_id].debian_ssh_ipv4 | default(context.host.address, true) }}"
+    verifier: "{{ {mac_id: context.inventory[mac_id]} }}"
+    lan: "{{ (profile.network.lan | homelab_lan_spec) if profile.network is defined else none }}"
+    scoped_site: "{{ profile.policy.require | difference(['k8s_lan']) }}"
+    layout: "{{ profile.policy.layout is defined }}"
+    separate_bridge: "{{ lan is not none and ('bridge_receipt' in profile.refs or 'installation_envelope' in profile.refs or not layout) }}"
+    toolchain: "{{ context.locks.toolchain.debian_kvm }}"
+    releases: "{{ context.locks.releases }}"
+    installation_id: "{{ profile.policy.installation }}"
+    phase: "{{ deployment.data }}"
+    dhcp_path: "{{ context.state }}/guest-dhcp-{{ 'expansion' if context.expansion is not none else 'current' }}.json"
+    nodes: "{{ allocation.data.nodes }}"
+    guests: "{{ guest_inventory }}"
+    kube_version: "{{ releases.kubernetes | first }}"
+    runtime_version: "{{ releases.containerd | first }}"
+    guest_runtime_root: "{{ profile.network.paths.guest_runtime | default('/opt/homelab') }}"
+    guest_bin: "{{ guest_runtime_root }}/bin"
+    kubeadm_directory: /etc/kubernetes
+    guest_admin: "{{ kubeadm_directory }}/admin.conf"
+    tls_recovery_root: "{{ site.tls_recovery_root | default('/var/lib/homelab-recovery') }}"
+    absolute_directory: '^/(?:[a-zA-Z0-9_-]+/)+[a-zA-Z0-9_-]+$'
+    host_packages_cursor: "{{ prerequisites.data | homelab_journal_stage('host-packages') }}"
+    bridge_identity:
+      machine_id: "{{ context.debian_facts.machine_id }}"
+      configuration_sha256: "{{ lan | homelab_digest }}"
+    bridge_directory: /var/lib/homelab/bridge
+    operator_keys: "{{ profile.network.operator_public_keys | default(none) }}"
+    enrolled_operator_key: "{{ lookup('file', (launch.data.controller_identity + '.pub') | homelab_trusted_file) | homelab_key_line }}"
+    guest_login: "{{ profile.network.guest_login | default('operator') }}"
+    default_operator_key: "{{ (lookup('file', (launch.data.controller_identity + '.pub') | homelab_trusted_file)
+      if guest_login != 'operator' else enrolled_operator_key) | homelab_key_line }}"
+    proposed_identity: "{{ (profile.refs.guest_identity | default(context.host.transport.identity_file
+      | default(launch.data.controller_identity))) | homelab_trusted_file(true) }}"
+    use_proposed_identity: "{{ profile.refs.guest_identity is defined or
+      (guest_login == 'operator' and operator_keys is none and proposed_public.rc == 0
+       and proposed_public.stdout | homelab_key_line == enrolled_operator_key) }}"
+    guest_identity: "{{ (proposed_identity if use_proposed_identity else context.state + '/guest-management-key') | homelab_trusted_file(true) }}"
+    management_key: "{{ (identity_public.stdout if identity_public.rc == 0 else lookup('file', guest_identity + '.pub')) | homelab_key_line }}"
+    host_packages: "{{ context.packages.host }}"
+    observed_clusters: "{{ nodes | map(attribute='cluster') | unique | sort }}"
+    asset_root: "{{ '~/.local/share/homelab/artifacts' | expanduser }}"
+    estate_receipt: "{{ context.expansion_estate or (profile.refs.estate | default(none)) }}"
+    site_revision: "{{ launch.data.site | default(none) }}"
+    debian_resolver: "{{ site_revision.debian_resolver | default('') }}"
+    node_domain: "{{ profile.network.node_domain | default('') }}"
+    node_suffix: "{{ '.' + node_domain if node_domain else '' }}"
+    guest_dns_domain: "{{ node_domain or profile.network.api_domain | default('') }}"
+    site: "{{ (site_revision | dict2items | rejectattr('key', 'in', ['review_sha256', 'debian_resolver', 'debian_operator_keys']) | items2dict)
+      if site_revision is not none else site_record.data }}"
+    site_phase: "{{ phase if site_revision is none else site_admission.data }}"
+    restore_published_vip: "{{ site_revision is not none and site.production.vrid is defined }}"
+    upstream: "{{ playbook_dir }}/k8s-yaml-manifest-init/manifests/upstream"
+    ingress_pins: "{{ dict(lookup('file', upstream + '/CHECKSUMS').splitlines()
+      | select('search', '  ./nginx-ingress/') | map('split') | map('reverse')) }}"
+    ingress_image: "{{ releases.deployment_images['docker.io/nginx/nginx-ingress:5.7.1'] }}"
+    media_image: "{{ releases.deployment_images['docker.io/library/nginx:1.30.1-alpine'] }}"
+    health_image: "{{ releases.deployment_images['docker.io/curlimages/curl:8.20.0'] }}"
+    serve_site: "{{ site_revision.receipt is defined or
+      scoped_site | intersect(['apps','public_tls','storage_replica_ro','ingress_ha']) | length > 0 }}"
+    ingress_guests: "{{ observed_clusters | map('regex_replace', '$', '-w1') | list }}"
+    independent_media: "{{ [site.replicas.values() | map(attribute='server') | unique | length,
+      site.replicas.values() | map(attribute='failure_domain') | unique | length]
+      == [observed_clusters | length, observed_clusters | length] }}"
+    vip_list: "{{ [{'address': discovered_service_address, 'vrid': site.production.vrid, 'preferred': observed_clusters | first}]
+      if restore_published_vip else ([] if site_revision is not none else
+      ([profile.policy.service_vip] if profile.policy.service_vip is defined else site.vips | default([]))) }}"
+    vip: "{{ vip_list[0] }}"
+    backup_clusters: "{{ observed_clusters | reject('equalto', vip.preferred) | list }}"
+    backend_addresses: "{{ direct_owners.keys() | sort }}"
+    sample_count: "{{ 4 * (observed_clusters | length) }}"
+    vip_failover: "{{ not restore_published_vip and (profile.policy.service_vip is defined or site.failover | default(false)) }}"
+    curl_base: [/usr/bin/curl, --noproxy, '*', -sS, --max-time, '10', --retry, '2', --retry-connrefused, --retry-max-time, '15']
+    fqdn_pattern: '^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$'
+    want_bridge: "{{ full_run or (selected_sections | intersect(['bridge', 'vms', 'k8s', 'reconcile', 'site', 'verify']) | length > 0) }}"
+    want_vms: "{{ full_run or (selected_sections | intersect(['vms', 'k8s', 'reconcile', 'site', 'verify']) | length > 0) }}"
+    want_k8s: "{{ full_run or (selected_sections | intersect(['k8s', 'reconcile', 'site', 'verify']) | length > 0) }}"
+  tasks:
+    - block:
+        - name: Reconcile the admitted LAN scope
+          ansible.builtin.include_tasks: ansible/stages.yaml
+          vars: {repeat_pass: "{{ selected_sections == ['verify'] }}", parallel_guest_boot: true}
+          when: launch.data.installed and not discover_only
+      rescue: &publish_refusal
+        - ansible.builtin.include_tasks: ansible/refused_checkpoint.yaml
+
+
+- name: Wait for SSH and observe the admitted guests in parallel
+  hosts: "{{ 'homelab_guests' if 'homelab_guests' in groups else 'all:!all' }}"
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [vms, k8s, reconcile, site, verify]
+  vars:
+    stage: {wait_for_ready: true}
+  tasks:
+    - ansible.builtin.include_role:
+        name: guest_observe
+
+- name: Reconcile guest runtime and Kubernetes clusters after authenticated read-back
+  hosts: homelab_controller
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [vms, k8s, reconcile, site, verify]
+  vars: *installation
+  tasks:
+    - block:
+        - name: Verify guest SSH and DHCP identities for VMS-only section test
+          ansible.builtin.include_tasks: ansible/guest_observations.yaml
+          when: launch.data.installed and not discover_only and want_vms and not want_k8s and layout
+        - name: Summarize VMS section result
+          ansible.builtin.debug:
+            msg: "Section [vms] completed. Verified {{ nodes | length }} active KVM guest(s): {{ nodes | map(attribute='name') | list }}."
+          when: launch.data.installed and not discover_only and want_vms and not want_k8s and layout
+        - ansible.builtin.include_tasks: ansible/lan_checkpoint.yaml
+          vars: {repeat_pass: "{{ selected_sections == ['verify'] }}", parallel_guest_boot: true}
+          when: launch.data.installed and not discover_only and want_k8s
+      rescue: *publish_refusal
+
+
+- import_playbook: ansible/discover.yaml
+  vars: *discovery
+  when: hostvars[controller].core_result.data.repeat | default(false)
+  tags: [k8s, reconcile, site, verify]
+
+- name: Verify LAN zero-effect repeat and reconcile requested site
+  hosts: homelab_controller
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [discover, prerequisites, host, bridge, vms, k8s, reconcile, site, verify]
+  vars: *installation
+  tasks:
+    - block:
+        - name: Repeat the same LAN observations without effects
+          ansible.builtin.include_tasks: ansible/stages.yaml
+          vars: {repeat_pass: true}
+          when: want_k8s and (core_result.data.repeat | default(false))
+
+        - name: Reconcile automatic compaction after the first verified greenfield pass
+          ansible.builtin.include_tasks: ansible/stages.yaml
+          vars: {repeat_pass: false}
+          when: want_k8s and launch.data.installed and context.automatic_compaction and compact.data | default(none) is none
+
+        - name: Repeat compact deployment observations without effects
+          ansible.builtin.include_tasks: ansible/stages.yaml
+          vars: {repeat_pass: true}
+          when: want_k8s and (core_result.data.repeat | default(false))
+
+        - name: Reconcile the requested site after LAN verification
+          ansible.builtin.include_tasks: ansible/site.yaml
+          vars: {repeat_pass: false}
+          when: (full_run or 'site' in selected_sections) and launch.data.installed and (site_revision is not none or scoped_site | length > 0)
+
+        - name: Repeat the site observations without effects
+          ansible.builtin.include_tasks: ansible/site.yaml
+          vars: {repeat_pass: true}
+          when: (full_run or 'site' in selected_sections) and launch.data.installed and site_result.data.repeat | default(false)
+
+        - name: Summarize observed guest memory in MiB
+          ansible.builtin.debug: {var: vm_memory_mib}
+          when: vm_memory_mib is defined
+
+        - name: Summarize capacity available after current commitments
+          ansible.builtin.debug: {msg: "{{ allocation.data.capacity }}"}
+          when: allocation.data.capacity is defined
+      rescue: *publish_refusal
+
+    - name: Remove temporary observation workspace
+      ansible.builtin.file:
+        path: "{{ homelab_work }}"
+        state: absent
+      when: homelab_work is defined
+      changed_when: false
+      tags: [always]
+
+    - name: Report the private reconciliation result
+      ansible.builtin.assert:
+        that: report.status == 'PASS' and report.exit == 0
+        success_msg: "Private reconciliation result: {{ launch.data.tilde_report_path }}"
+        fail_msg: "{{ report.reason | default(report.status) }}. Private reconciliation result: {{ launch.data.tilde_report_path }}"
+      vars:
+        report: "{{ launch.data.report_path | homelab_private_json }}"
+      when: full_run or not launch.data.installed or (selected_sections | intersect(['k8s', 'reconcile', 'site', 'verify']) | length > 0)
+      tags: [always]

@@ -1,0 +1,20 @@
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-envoy-gateway-tls-secrets
+  namespace: nginx-ingress
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      namespace: envoy-gateway-system
+  to:
+    - group: ""
+      kind: Secret
+      name: public-tls-primary
+    - group: ""
+      kind: Secret
+      name: public-tls-secondary
+    - group: ""
+      kind: Secret
+      name: public-tls-tertiary

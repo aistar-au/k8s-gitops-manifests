@@ -1,0 +1,47 @@
+---
+- ansible.builtin.set_fact:
+    homelab_result: null
+    stage: "{{ stage_ticket.data.inputs }}"
+  no_log: true
+
+- name: Run read-only observation or the local credential role
+  ansible.builtin.include_role:
+    name: "{{ stage_ticket.data.role }}"
+    apply:
+      delegate_to: "{{ stage_target }}"
+      timeout: "{{ job.timeout | default(300) }}"
+      environment:
+        PATH: "{{ lookup('env', 'PATH') if stage_target == mac_id else '/usr/sbin:/usr/bin:/sbin:/bin' }}"
+        LC_ALL: C
+  when: stage_ticket.data.role not in ({} | homelab_effect_roles) or stage_ticket.data.role == 'guest_identity'
+
+- name: Execute Linux effects under target-local admission
+  ansible.builtin.include_tasks:
+    file: "{{ 'worker_execute.yaml' if stage_ticket.data.role == 'workers' else 'target_execute.yaml' }}"
+  when: stage_ticket.data.role in ({} | homelab_effect_roles) and stage_ticket.data.role != 'guest_identity' and
+    not (stage_ticket.data.role == 'r4_api_dns' and launch.data.api_dns.become_password_file is not defined)
+
+- name: Execute scoped R4 DNS through native tasks without a target Python dependency
+  ansible.builtin.include_role:
+    name: r4_api_dns
+    apply: {delegate_to: "{{ stage_target }}"}
+  when: stage_ticket.data.role == 'r4_api_dns' and launch.data.api_dns.become_password_file is not defined
+
+- ansible.builtin.set_fact:
+    stage_results: "{{ stage_results | combine({stage_target: homelab_result}) }}"
+  no_log: true
+
+- name: Verify accepted bridge repairs before completing their successor journal
+  when: stage_ticket.data.role == 'bridge_apply' and stage_ticket.data.identity.binding.kind | default('') == 'repair-stage-v1'
+  block:
+    - ansible.builtin.include_role:
+        name: bridge_observe
+        apply: {delegate_to: "{{ stage_target }}"}
+      vars: {stage: {uplink: "{{ stage_ticket.data.inputs.lan.uplink }}", wait: true}}
+    - ansible.builtin.assert:
+        that:
+          - homelab_result | homelab_bridge_matches(stage_ticket.data.inputs.lan, true)
+          - homelab_result.native_recovery and homelab_result.persistent
+    - ansible.builtin.set_fact:
+        stage_results: "{{ stage_results | combine({stage_target: homelab_result}) }}"
+      no_log: true

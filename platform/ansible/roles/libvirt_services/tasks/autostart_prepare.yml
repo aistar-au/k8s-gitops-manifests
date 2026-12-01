@@ -1,0 +1,60 @@
+---
+- name: Prepare root-owned recovery storage before any daemon can autostart guests
+  ansible.builtin.file: {path: "{{ libvirt_recovery }}", state: directory, owner: root, group: root, mode: '0700'}
+- ansible.builtin.stat: {path: "{{ item }}", follow: false}
+  loop: [/etc/libvirt/qemu, /etc/libvirt/qemu/autostart, "{{ libvirt_recovery }}/autostart-before.json"]
+  register: libvirt_autostart_custody
+- name: Require protected real directories and an owner-only retained policy record
+  ansible.builtin.assert:
+    that: not item.stat.exists or (item.stat.uid == 0 and not item.stat.islnk and
+      ((item.stat.isdir and item.item != libvirt_recovery + '/autostart-before.json') or
+       (item.stat.isreg and item.stat.mode == '0600' and item.item == libvirt_recovery + '/autostart-before.json')))
+  loop: "{{ libvirt_autostart_custody.results }}"
+- name: Inventory persistent guest autostart links before connecting to libvirt
+  ansible.builtin.find:
+    paths: /etc/libvirt/qemu/autostart
+    patterns: '*.xml'
+    file_type: link
+    follow: false
+  register: libvirt_autostart_links
+- ansible.builtin.stat: {path: "{{ item.path }}", follow: false}
+  loop: "{{ libvirt_autostart_links.files }}"
+  register: libvirt_autostart_stats
+- ansible.builtin.slurp: {src: "{{ item.path }}"}
+  loop: "{{ libvirt_autostart_links.files }}"
+  register: libvirt_autostart_definitions
+  no_log: true
+- name: Bind each autostart link to its owned UUID and recorded target
+  ansible.builtin.set_fact:
+    libvirt_current_autostarts: "{{ libvirt_autostart_stats.results | homelab_libvirt_autostarts(
+      libvirt_autostart_definitions.results | map(attribute='content') | map('b64decode') | list,
+      stage.owned_guests, stage.allow_quiesce) }}"
+- ansible.builtin.stat: {path: "/etc/libvirt/qemu/{{ item.name }}.xml", follow: false}
+  loop: "{{ libvirt_current_autostarts }}"
+  register: libvirt_autostart_targets
+- ansible.builtin.assert:
+    that: item.stat.isreg and not item.stat.islnk and item.stat.uid == 0
+  loop: "{{ libvirt_autostart_targets.results }}"
+- name: Preserve the original autostart policy before suspending it
+  ansible.builtin.copy:
+    dest: "{{ libvirt_recovery }}/autostart-before.json"
+    content: "{{ {'contract': libvirt_contract.sha256, 'links': libvirt_current_autostarts} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0600'
+    force: false
+- ansible.builtin.slurp: {src: "{{ libvirt_recovery }}/autostart-before.json"}
+  register: libvirt_autostart_record
+- ansible.builtin.set_fact:
+    libvirt_original_autostarts: "{{ libvirt_autostart_record.content | b64decode | from_json }}"
+- name: Refuse changed autostart ownership during an interrupted migration
+  ansible.builtin.assert:
+    that:
+      - libvirt_original_autostarts.contract == libvirt_contract.sha256
+      - libvirt_current_autostarts | difference(libvirt_original_autostarts.links) | length == 0
+      - libvirt_original_autostarts.links | map(attribute='uuid') | difference(stage.owned_guests | map(attribute='uuid') | list) | length == 0
+- ansible.builtin.command: {argv: [/usr/bin/sync, -f, "{{ libvirt_recovery }}/autostart-before.json"]}
+  changed_when: false
+- name: Suspend only the recorded owned autostarts until preservation and reboot checks finish
+  ansible.builtin.file: {path: "{{ item.path }}", state: absent}
+  loop: "{{ libvirt_current_autostarts }}"

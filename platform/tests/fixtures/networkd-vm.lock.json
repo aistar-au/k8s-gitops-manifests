@@ -1,0 +1,18 @@
+{
+  "image": {
+    "url": "https://cloud.debian.org/images/cloud/trixie/20261123-2671/debian-13-genericcloud-arm64-20261123-2671.qcow2",
+    "sha512": "3942cc527cb142f1cd8f5382b6411e9fe5e8f06b8f33cc2800faef9dff658fbdec4f0ac395a4eae02e8e1706f9dd71224ebbee8d5c5f763773d39e75a1321d81",
+    "manifest": "https://cloud.debian.org/images/cloud/trixie/20261123-2671/SHA512SUMS"
+  },
+  "sdk_packages": {
+    "systemd-resolved": "257.13-1~deb13u1",
+    "libpam-systemd": "257.13-1~deb13u1",
+    "dbus-user-session": "1.16.2-2",
+    "bind9-dnsutils": "1:9.20.30-1~deb13u1"
+  },
+  "network_packages": {
+    "network-manager": "1.52.1-1",
+    "systemd": "257.13-1~deb13u1",
+    "ifupdown2": "3.0.0-1.3"
+  }
+}

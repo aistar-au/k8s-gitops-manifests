@@ -1,0 +1,125 @@
+{% set replica = site.replicas[cluster] %}
+{% set hosts = site.origin.checks | sort if site.origin is defined else [site.fqdn] %}
+{% set prefix = site.http_prefix | default('') %}
+{% set config %}
+pid /tmp/nginx.pid;
+events {}
+http {
+    include /etc/nginx/mime.types;
+{% if site.origin is defined %}
+    map $host $known_application_host {
+        default 0;
+{% for host in hosts %}
+        {{ host }} 1;
+{% endfor %}
+    }
+    map $http_upgrade $origin_connection {
+        default upgrade;
+        '' close;
+    }
+{% endif %}
+    access_log /dev/stdout;
+    error_log /dev/stderr warn;
+    client_body_temp_path /tmp/client;
+    proxy_temp_path /tmp/proxy;
+    fastcgi_temp_path /tmp/fastcgi;
+    uwsgi_temp_path /tmp/uwsgi;
+    scgi_temp_path /tmp/scgi;
+    server {
+        listen 8080;
+        location ~ (^|/)\. { deny all; }
+        location {{ prefix }}/ {
+            alias /srv/media/;
+            disable_symlinks on;
+        }
+{% if site.origin is defined %}
+        location / {
+            if ($known_application_host = 0) { return 404; }
+            proxy_pass https://{{ site.origin.address }}:443;
+            proxy_ssl_server_name on;
+            proxy_ssl_name $host;
+            proxy_ssl_verify on;
+            proxy_ssl_verify_depth 3;
+            proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+            proxy_set_header Host $host;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto https;
+            proxy_http_version 1.1;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection $origin_connection;
+            proxy_redirect off;
+        }
+{% endif %}
+    }
+}
+{% endset %}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: homelab-media}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: nginx, namespace: homelab-media}
+data:
+  nginx.conf: {{ config | to_json }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: media, namespace: homelab-media}
+spec:
+  replicas: 2
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: homelab-media}}
+  template:
+    metadata:
+      labels: {app: homelab-media}
+      annotations: {homelab.io/nginx-config-sha256: {{ config | hash('sha256') | to_json }} }
+    spec:
+      automountServiceAccountToken: false
+{% if site.origin is defined and site_addresses is defined %}
+      hostAliases: [{ip: {{ site_addresses[site.origin.address] | to_json }}, hostnames: [{{ site.origin.address | to_json }}]}]
+{% endif %}
+      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists}]
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector: {matchLabels: {app: homelab-media}}
+              topologyKey: kubernetes.io/hostname
+      securityContext: {runAsNonRoot: true, runAsUser: 101, seccompProfile: {type: RuntimeDefault}}
+      volumes:
+        - name: dataset
+          nfs: {server: {{ replica.server | to_json }}, path: {{ replica.export | to_json }}, readOnly: true}
+        - {name: nginx, configMap: {name: nginx}}
+      containers:
+        - name: nginx
+          image: {{ media_image | to_json }}
+          command: [nginx, -g, "daemon off;"]
+          ports: [{containerPort: 8080}]
+          resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: dataset, mountPath: /srv/media, readOnly: true}
+            - {name: nginx, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf}
+          readinessProbe: {httpGet: {path: {{ (prefix + site.probe_path) | to_json }}, port: 8080}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: media, namespace: homelab-media}
+spec: {selector: {app: homelab-media}, ports: [{port: 8080, targetPort: 8080}]}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: media, namespace: homelab-media}
+spec:
+  ingressClassName: nginx
+  tls: [{hosts: {{ hosts | to_json }}, secretName: restored-production-tls}]
+  rules:
+{% for host in hosts %}
+    - host: {{ host | to_json }}
+      http:
+        paths:
+          - path: {{ ('/' if site.origin is defined else prefix or '/') | to_json }}
+            pathType: Prefix
+            backend: {service: {name: media, port: {number: 8080}}}
+{% endfor %}

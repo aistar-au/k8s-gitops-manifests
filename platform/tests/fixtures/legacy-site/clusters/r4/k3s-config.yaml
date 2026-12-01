@@ -1,0 +1,16 @@
+# Production K3s server config for BPI-R4 ARM64 (4 GiB RAM, ext4 NVMe).
+# Mirrors tests/r4-k3s.yaml: disable bundled controllers and helm-controller so
+# committed YAML manifests (not K3s packaged add-ons) define the data plane.
+flannel-backend: host-gw
+snapshotter: overlayfs
+disable-helm-controller: true
+disable:
+  - traefik
+  - servicelb
+  - local-storage
+kubelet-arg:
+  - "container-log-max-size=10Mi"
+  - "container-log-max-files=3"
+  - "image-gc-high-threshold=80"
+  - "image-gc-low-threshold=60"
+  - "eviction-hard=memory.available<100Mi,nodefs.available<10%"

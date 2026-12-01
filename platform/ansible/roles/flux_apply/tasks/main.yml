@@ -1,0 +1,25 @@
+---
+- name: Recheck scoped controller authorization at role entry
+  homelab_stage:
+    expected_roles: [flux_apply]
+  no_log: true
+  tags: [always]
+
+- name: Adopt reviewed manifest-only Flux configuration
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=45s,
+           apply, --server-side, --field-manager=homelab-flux-bootstrap, -f, -]
+    stdin: "{{ stage.manifest }}"
+  no_log: true
+
+- name: Verify admitted Flux reconciliation
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", wait,
+           -n, "{{ stage.namespace }}", --for=condition=Ready, --timeout=240s,
+           "kustomization/{{ stage.name }}"]
+  changed_when: false
+
+- name: Record observed Flux readiness
+  ansible.builtin.set_fact:
+    homelab_result:
+      ready: true
