@@ -1,11 +1,11 @@
 # k8s-gitops-manifests
 
-Public, reusable Infrastructure-as-Code repository for an Ansible-managed Kubernetes platform: byte-verified upstream manifests, portable Ansible roles and fixtures, Kustomize gateway and application stacks, and disposable integration tests.
+Public, reusable Infrastructure-as-Code repository for a managed Kubernetes platform: byte-verified upstream manifests, portable automation roles and fixtures, Kustomize gateway and application stacks, and disposable integration tests.
 
 ## Architecture
 
 - **Networking & Gateway:** **Calico BGP**, **FRR/ECMP**, and **Envoy Gateway** (Calico handles cluster networking and `/32` service advertisements, FRR handles multipath routing, and Envoy serves in-cluster HTTP/HTTPS traffic).
-- **Lifecycle & GitOps:** **Ansible** owns host provisioning, cluster bootstrap, credentials, storage, and recovery. Python helpers handle observation, validation, and planning. Once bootstrapped, **Flux** reconciles the selected Kubernetes resources.
+- **Lifecycle & GitOps:** **Automation** owns host provisioning, cluster bootstrap, credentials, storage, and recovery. Python helpers handle observation, validation, and planning. Once bootstrapped, **Flux** reconciles the selected Kubernetes resources.
 - **Workloads:** Includes Kustomize roots for **NGINX** (static media), **Jellyfin**, **Transmission**, **Prometheus**, and **Blackbox Exporter**.
 - **Retired components:** F5 NGINX Ingress, Keepalived, VRRP, and the legacy forwarding gateway are excluded from active deployment paths. Legacy source retained for regression coverage under [platform/](platform/README.md) is quarantined behind unconditional execution refusals.
 
@@ -29,7 +29,7 @@ Tracked in [PINNED_VERSIONS](k8s-yaml-manifest-init/manifests/upstream/PINNED_VE
 | --- | --- |
 | [k8s-yaml-manifest-init/manifests/upstream/](k8s-yaml-manifest-init/manifests/upstream/) | Byte-verified upstream manifests and checksums for Calico, Envoy Gateway, Flux, cert-manager, and metrics-server. |
 | [kubernetes/](kubernetes/README.md) | 22 Kustomize roots covering controllers, Calico BGP, TLS, Envoy Gateway, Flux stages, CoreDNS, and applications. |
-| [platform/](platform/README.md) | Shareable Ansible playbooks, roles, Jinja templates, verification keyrings, and offline/native regression fixtures. |
+| [platform/](platform/README.md) | Shareable Automation playbooks, roles, Jinja templates, verification keyrings, and offline/native regression fixtures. |
 | [kvm/releases.lock.json](kvm/releases.lock.json), [kvm/toolchain.lock.json](kvm/toolchain.lock.json), [kubernetes/images.lock.json](kubernetes/images.lock.json) | Pinned versions, artifact URLs, checksums, and container image digests. |
 | [tests/kubernetes/roots.yaml](tests/kubernetes/roots.yaml) | Inventory of all Kustomize roots and bootstrap inputs. |
 | [release/](release/COVERAGE.md) | Release metadata ([version.json](release/version.json)), source/YAML inventories ([source-scope.json](release/source-scope.json), [yaml-inventory.json](release/yaml-inventory.json)), and the [coverage contract](release/COVERAGE.md). |
@@ -41,7 +41,7 @@ The [release workflow](.github/workflows/release-candidate.yml) gates the `v0.2.
 | Workflow | What it verifies |
 | --- | --- |
 | [iac-validation.yml](.github/workflows/iac-validation.yml) | Source/YAML inventories, Jinja/YAML parsing, `actionlint`, `gitleaks`, Kustomize builds, and strict native + vendored-CRD schema checks. |
-| [ansible-iac.yml](.github/workflows/ansible-iac.yml) | Hash-locked Ansible Core `2.22.0`, playbook/task syntax, offline and native contract fixtures on Linux `amd64` and `arm64`, retired-path refusals, and source-archive digest preservation. |
+| [automation-iac.yml](.github/workflows/automation-iac.yml) | Hash-locked automation Core `2.22.0`, playbook/task syntax, offline and native contract fixtures on Linux `amd64` and `arm64`, retired-path refusals, and source-archive digest preservation. |
 | [kubernetes-integration.yml](.github/workflows/kubernetes-integration.yml) | Vendored CRD admission, server dry-run of all 22 Kustomize roots, cert-manager/Envoy/metrics readiness, disposable CA certificates, and Flux reconciliation/drift/pruning/refusal behavior. |
 | [bgp-integration.yml](.github/workflows/bgp-integration.yml) | Three-peer FRR lab verifying `/32` advertisement, Linux ECMP, withdrawal, and re-advertisement. |
 | [gateway-integration.yml](.github/workflows/gateway-integration.yml) | Three-node `kind` cluster with native Calico (no IPIP/VXLAN) and Envoy Gateway: cross-node static media traffic, host refusal, backend failover/recovery, and Prometheus/Blackbox probes. |
@@ -78,7 +78,7 @@ kustomize build tests/kubernetes/gateway --load-restrictor LoadRestrictionsNone
 kustomize build tests/kubernetes/applications --load-restrictor LoadRestrictionsNone
 ```
 
-For portable Ansible checks, see [platform/README.md](platform/README.md#run-the-public-checks). Full integration suites require Docker and `kind`.
+For portable automation checks, see [platform/README.md](platform/README.md#run-the-public-checks). Full integration suites require Docker and `kind`.
 
 ## Consuming a Release
 
