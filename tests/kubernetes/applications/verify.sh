@@ -97,20 +97,13 @@ for pid in $(pidof transmission-daemon); do
 done
 OWNERSHIP
 
-# The daemon's dump mode parses settings and exits without starting a second
-# service. Filter inside the pod, including when checking as its actual user.
-for identity in root abc; do
-  kubectl -n kit-apps exec -i deployment/transmission -- /bin/bash -o pipefail -s \
-    -- "$identity" "$transmission_policy_query" \
-    > "$CI_EVIDENCE/transmission-parsed-policy-$identity.json" <<'PARSED_POLICY'
-if [[ "$1" = abc ]]; then
-  s6-setuidgid abc /usr/bin/transmission-daemon --config-dir /config --dump-settings 2>/dev/null
-else
-  /usr/bin/transmission-daemon --config-dir /config --dump-settings 2>/dev/null
-fi | jq -ec "select(type == \"object\") | $2"
-PARSED_POLICY
-  test -s "$CI_EVIDENCE/transmission-parsed-policy-$identity.json"
-done
+# Read the live daemon through its loopback interface. The observer filters
+# credentials, session headers and RPC bodies inside the pod. This diagnostic
+# does not replace or relax the independent client authentication tests below.
+kubectl -n kit-apps exec -i deployment/transmission -- /bin/bash -s \
+  < tests/kubernetes/applications/observe-transmission.sh \
+  > "$CI_EVIDENCE/transmission-live-policy.json"
+test -s "$CI_EVIDENCE/transmission-live-policy.json"
 
 # The mounted credentials and CSRF token stay inside the disposable client.
 # Neither appears in kubectl argv, stdout, artifacts, or response-header logs.
