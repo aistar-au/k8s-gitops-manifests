@@ -49,7 +49,7 @@ printf 'jellyfin-public-api PASS\n' >> "$CI_EVIDENCE/checks.txt"
 # Keep both supported key spellings so a publisher/config-format mismatch is
 # visible. Credential values, password hashes and session tokens never leave
 # the pod; only credential-presence booleans are returned.
-kubectl -n kit-apps exec deployment/transmission -- jq -c '{
+transmission_policy_query='{
   legacy:{
     authentication_required:.["rpc-authentication-required"],
     ip_whitelist_enabled:.["rpc-whitelist-enabled"],
@@ -74,7 +74,43 @@ kubectl -n kit-apps exec deployment/transmission -- jq -c '{
     url:.rpc_url},
   username_present:((.["rpc-username"] // .rpc_username // "") | length > 0),
   password_present:((.["rpc-password"] // .rpc_password // "") | length > 0)
-}' /config/settings.json > "$CI_EVIDENCE/transmission-access-policy.json"
+}'
+kubectl -n kit-apps exec deployment/transmission -- jq -c "$transmission_policy_query" \
+  /config/settings.json > "$CI_EVIDENCE/transmission-access-policy.json"
+
+kubectl -n kit-apps exec -i deployment/transmission -- /bin/sh -s \
+  > "$CI_EVIDENCE/transmission-config-ownership.txt" <<'OWNERSHIP'
+set -eu
+printf 'exec_uid=%s exec_gid=%s\n' "$(id -u)" "$(id -g)"
+printf 'abc_uid=%s abc_gid=%s\n' "$(id -u abc)" "$(id -g abc)"
+stat -c 'config_directory uid=%u gid=%g mode=%a' /config
+stat -c 'config_file uid=%u gid=%g mode=%a' /config/settings.json
+for pid in $(pidof transmission-daemon); do
+  awk '/^(Name|Uid|Gid):/ {print}' "/proc/$pid/status"
+  tr '\000' '\n' < "/proc/$pid/cmdline" |
+    awk '
+      previous == "-g" || previous == "--config-dir" {expected_config = ($0 == "/config")}
+      $0 == "-f" || $0 == "--foreground" {foreground = 1}
+      {previous = $0}
+      END {printf "expected_config_argument=%s foreground_argument=%s\n", expected_config ? "true" : "false", foreground ? "true" : "false"}
+    '
+done
+OWNERSHIP
+
+# The daemon's dump mode parses settings and exits without starting a second
+# service. Filter inside the pod, including when checking as its actual user.
+for identity in root abc; do
+  kubectl -n kit-apps exec -i deployment/transmission -- /bin/bash -o pipefail -s \
+    -- "$identity" "$transmission_policy_query" \
+    > "$CI_EVIDENCE/transmission-parsed-policy-$identity.json" <<'PARSED_POLICY'
+if [[ "$1" = abc ]]; then
+  s6-setuidgid abc /usr/bin/transmission-daemon --config-dir /config --dump-settings 2>/dev/null
+else
+  /usr/bin/transmission-daemon --config-dir /config --dump-settings 2>/dev/null
+fi | jq -ec "select(type == \"object\") | $2"
+PARSED_POLICY
+  test -s "$CI_EVIDENCE/transmission-parsed-policy-$identity.json"
+done
 
 # The mounted credentials and CSRF token stay inside the disposable client.
 # Neither appears in kubectl argv, stdout, artifacts, or response-header logs.
@@ -146,7 +182,9 @@ wait_response() {
       /IP not whitelisted/ {ip++}
       /brute force protection active/ {brute++}
       /failed authentication/ {auth++}
-      END {printf "{\"ip_not_whitelisted\":%d,\"brute_force_active\":%d,\"failed_authentication\":%d}\n", ip, brute, auth}
+      /[Pp]ermission denied/ {permission++}
+      /[Cc]ouldn.t (read|save)/ {file_error++}
+      END {printf "{\"ip_not_whitelisted\":%d,\"brute_force_active\":%d,\"failed_authentication\":%d,\"permission_denied\":%d,\"file_error\":%d}\n", ip, brute, auth, permission, file_error}
     ' > "$CI_EVIDENCE/transmission-refusal-counts.json" || true
   printf '%s failed: expected HTTP %s\n' "$phase" "$expected" >&2
   return 1
