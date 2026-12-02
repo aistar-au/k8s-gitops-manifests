@@ -59,14 +59,34 @@ fi
 
 daemon_sha=$(sha256sum /usr/bin/transmission-daemon | cut -d ' ' -f1)
 loader_sha=$(sha256sum /lib/ld-musl-x86_64.so.1 | cut -d ' ' -f1)
+profiles='[]'
+for pid in $(pidof transmission-daemon); do
+  current=$(cat "/proc/$pid/attr/current" 2>/dev/null || true)
+  if [[ -z "$current" ]]; then
+    current=$(s6-setuidgid abc cat "/proc/$pid/attr/current" 2>/dev/null || true)
+  fi
+  case "$current" in
+    *transmission-daemon*) profile=distribution-transmission ;;
+    *cri-containerd.apparmor.d*) profile=containerd-runtime-default ;;
+    *docker-default*) profile=docker-default ;;
+    unconfined) profile=unconfined ;;
+    '') profile=unavailable ;;
+    *) profile=other-confined-profile ;;
+  esac
+  enforced=false
+  if [[ "$current" == *'(enforce)'* ]]; then enforced=true; fi
+  profiles=$(jq -c --arg profile "$profile" --argjson enforced "$enforced" \
+    '. + [{profile:$profile,enforced:$enforced}]' <<< "$profiles")
+done
 jq -n --arg unauthenticated "$unauthenticated_status" \
   --arg authenticated "$authenticated_status" --arg rpc "$rpc_status" \
   --arg daemon_sha "$daemon_sha" --arg loader_sha "$loader_sha" \
-  --slurpfile live "$scratch/session.json" '{
+  --argjson profiles "$profiles" --slurpfile live "$scratch/session.json" '{
     loopback_unauthenticated_status:$unauthenticated,
     loopback_authenticated_handshake_status:$authenticated,
     loopback_rpc_status:$rpc,
     daemon_sha256:$daemon_sha,
     loader_sha256:$loader_sha,
+    daemon_profiles:$profiles,
     live:$live[0]
   }'

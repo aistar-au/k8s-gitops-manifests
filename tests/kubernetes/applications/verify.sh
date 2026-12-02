@@ -104,6 +104,10 @@ kubectl -n kit-apps exec -i deployment/transmission -- /bin/bash -s \
   < tests/kubernetes/applications/observe-transmission.sh \
   > "$CI_EVIDENCE/transmission-live-policy.json"
 test -s "$CI_EVIDENCE/transmission-live-policy.json"
+jq -e '.daemon_profiles | length == 1 and
+  all(.[]; .profile == "containerd-runtime-default" and .enforced == true)' \
+  "$CI_EVIDENCE/transmission-live-policy.json" >/dev/null
+printf 'transmission-container-apparmor-profile PASS\n' >> "$CI_EVIDENCE/checks.txt"
 
 # The mounted credentials and CSRF token stay inside the disposable client.
 # Neither appears in kubectl argv, stdout, artifacts, or response-header logs.
