@@ -1,87 +1,62 @@
 # gitops-manifests-kit
 
-Reusable, public infrastructure-as-code source for an Ansible-managed Kubernetes
-platform: pinned upstream manifests, shareable Ansible roles and fixtures,
-Kustomize application and gateway resources, and disposable integration tests.
+Public, reusable Infrastructure-as-Code kit for an Ansible-managed Kubernetes platform: byte-verified upstream manifests, portable Ansible roles and fixtures, Kustomize gateway and application stacks, and disposable integration tests.
 
-The **v0.2.0 candidate** expands the v0.1.0 upstream-manifest bundle to cover the
-complete shareable IaC source surface. Every one of the **328 source YAML-like
-inputs** has a disposition in [release/source-scope.json](release/source-scope.json).
-Every YAML-like file in the published tree has a validation category in
-[release/yaml-inventory.json](release/yaml-inventory.json). The detailed
-[coverage contract](release/COVERAGE.md) separates syntax, schema, API admission,
-controller behavior and application traffic checks.
+## Architecture
 
-This document describes the candidate and its required gates. Successful CI for
-a particular commit must be established by that commit's workflow run; no current
-CI success is asserted here. The existing **v0.1.0 tag remains unchanged**.
+- **Networking & Gateway:** **Calico BGP**, **FRR/ECMP**, and **Envoy Gateway** (Calico handles cluster networking and `/32` service advertisements, FRR handles multipath routing, and Envoy serves in-cluster HTTP/HTTPS traffic).
+- **Lifecycle & GitOps:** **Ansible** owns host provisioning, cluster bootstrap, credentials, storage, and recovery. Python helpers handle observation, validation, and planning. Once bootstrapped, **Flux** reconciles the selected Kubernetes resources.
+- **Workloads:** Includes Kustomize roots for **NGINX** (static media), **Jellyfin**, **Transmission**, **Prometheus**, and **Blackbox Exporter**.
+- **Retired components:** F5 NGINX Ingress, Keepalived, VRRP, and the legacy forwarding gateway are excluded from active deployment paths. Legacy source retained for regression coverage under [platform/](platform/README.md) is quarantined behind unconditional execution refusals.
 
-## Platform direction
+All addresses, domains, ASNs, and credentials in this repository are documentation-only examples. Consumers provide their own overlays, enrollment, secrets, and storage bindings.
 
-The supported gateway design uses **Calico BGP, FRR/ECMP and Envoy Gateway**.
-Calico supplies cluster networking and eligible service-address advertisements;
-FRR supplies routing and multipath forwarding; Envoy supplies the in-cluster
-application gateway. **NGINX remains the static-media application server.**
+## Pinned Upstream Versions
 
-F5 NGINX Ingress, Keepalived, VRRP and the old forwarding gateway are excluded
-from the current deployment resources. Historical source needed for regression
-coverage is explicitly quarantined or guarded by unconditional effect refusals
-inside [platform/](platform/README.md). Its presence does not select it for a new
-deployment.
+Tracked in [PINNED_VERSIONS](k8s-yaml-manifest-init/manifests/upstream/PINNED_VERSIONS) and verified against [CHECKSUMS](k8s-yaml-manifest-init/manifests/upstream/CHECKSUMS):
 
-Ansible remains the single infrastructure and lifecycle path. Python helpers
-observe, validate and plan. After an admitted ownership handoff, Flux can reconcile
-the selected Kubernetes resources. The examples contain documentation addresses
-and domains; consumers supply their own reviewed overlays, enrollment, credentials,
-storage and effect authority.
-
-## Contents
-
-| Location | Contents and intended use |
+| Component | Version |
 | --- | --- |
-| [Upstream manifests](k8s-yaml-manifest-init/manifests/upstream/) | Byte-verified native Calico, Envoy Gateway and Gateway API CRDs, Flux's source/kustomize controllers, cert-manager and metrics-server. |
-| [Kubernetes source](kubernetes/README.md) | Twenty-two current Kustomize roots for controllers, Calico configuration, gateway, certificates, Flux, DNS and applications. Includes static media, Jellyfin, Transmission, Prometheus and Blackbox. |
-| [Ansible platform](platform/README.md) | All 165 source Ansible YAML files, 8 YAML Jinja templates and 64 source test YAML files, with required helpers, roles, package indexes, public verification keyrings and fixtures. |
-| [Release locks](kvm/releases.lock.json), [toolchain lock](kvm/toolchain.lock.json), [application image pins](kubernetes/images.lock.json) | Versions, artifact URLs, hashes and image digests. Binary archives and container image layers are acquired separately. |
-| [Platform source coverage](platform/source-coverage.json) | Source mapping, public transformations, exported digests, retired-source classifications and shared dependency links. |
-| [Kubernetes root inventory](tests/kubernetes/roots.yaml) | Every current Kustomize root, independent stages and the native Calico/K3s bootstrap inputs. |
-| [Release policy](release/version.json) and [release workflow](.github/workflows/release-candidate.yml) | Candidate identity, required gates and creation of the annotated release tag at the tested commit. |
+| Calico | `v3.33.0` |
+| Envoy Gateway (+ Gateway API CRDs) | `v1.10.0` |
+| Flux (source & kustomize controllers) | `v2.10.1` |
+| cert-manager | `v1.21.3` |
+| metrics-server | `v0.9.1` |
 
-No private site values, enrolled SSH identities, private evidence or checked-in
-Secret payloads are included. Credential dependencies remain explicit external
-Secret references. Disposable tests create synthetic credentials only at runtime.
+## Repository Layout
 
-## Seven required public test lanes
-
-The [release workflow](.github/workflows/release-candidate.yml) requires every lane
-below, including **both Linux architectures** in the Ansible matrix.
-
-| Lane | Required observations |
+| Path | Description |
 | --- | --- |
-| [Inventory and schemas](.github/workflows/iac-validation.yml) | Complete source/public inventories; YAML and template parsing; publication checks; workflow/shell validation; every public Kustomize render; strict native and vendored-CRD resource schemas. |
-| [Portable Ansible](.github/workflows/ansible-iac.yml) | Exact hash-locked Core 2.22.0; all playbook/task syntax; inherited offline and native contract fixtures on Linux amd64 and ARM64; retired-effect refusals; source-archive digest preservation; deterministic synthetic planning. |
-| [Kubernetes, controllers and Flux](.github/workflows/kubernetes-integration.yml) | Vendored CRD establishment; server dry-run admission of all 22 current Kubernetes roots; actual cert-manager/Envoy/metrics readiness; three disposable example-CA certificates; anonymous exact-commit Flux reconciliation, drift correction, pruning and strict missing-variable refusal. |
-| [FRR routing](.github/workflows/bgp-integration.yml) | Three isolated FRR processes, service `/32` advertisement, Linux ECMP, withdrawal and re-advertisement. |
-| [Calico and Envoy traffic](.github/workflows/gateway-integration.yml) | Three-node kind using native Calico without IPIP/VXLAN; real Envoy controller/proxies; cross-node static-media traffic; unmatched-host refusal, backend loss/recovery and Prometheus/Blackbox probe transitions. |
-| [Jellyfin and Transmission](.github/workflows/application-integration.yml) | Actual pinned application bases in disposable kind; readiness and Jellyfin health/public API; Transmission authentication/CSRF refusal and successful read-only JSON-RPC requests using synthetic credentials. |
-| [Upstream release review](.github/workflows/upstream-refresh.yml) | Vendored checksum and lock verification, plus upstream release reporting without automatically changing pins. |
+| [k8s-yaml-manifest-init/manifests/upstream/](k8s-yaml-manifest-init/manifests/upstream/) | Byte-verified upstream manifests and checksums for Calico, Envoy Gateway, Flux, cert-manager, and metrics-server. |
+| [kubernetes/](kubernetes/README.md) | 22 Kustomize roots covering controllers, Calico BGP, TLS, Envoy Gateway, Flux stages, CoreDNS, and applications. |
+| [platform/](platform/README.md) | Shareable Ansible playbooks, roles, Jinja templates, verification keyrings, and offline/native regression fixtures. |
+| [kvm/releases.lock.json](kvm/releases.lock.json), [kvm/toolchain.lock.json](kvm/toolchain.lock.json), [kubernetes/images.lock.json](kubernetes/images.lock.json) | Pinned versions, artifact URLs, checksums, and container image digests. |
+| [tests/kubernetes/roots.yaml](tests/kubernetes/roots.yaml) | Inventory of all Kustomize roots and bootstrap inputs. |
+| [release/](release/COVERAGE.md) | Release metadata ([version.json](release/version.json)), source/YAML inventories ([source-scope.json](release/source-scope.json), [yaml-inventory.json](release/yaml-inventory.json)), and the [coverage contract](release/COVERAGE.md). |
 
-These reusable calls are made **inside the public kit's release workflow**. No
-private repository is checked out, and this change adds no `workflow_call` caller
-to a private repository. A private consumer pins an accepted kit commit and keeps
-its site-specific checks in its own appropriate execution environment.
+## CI & Verification Lanes
 
-## Run local source checks
+The [release workflow](.github/workflows/release-candidate.yml) gates the `v0.2.0` tag on seven test lanes:
 
-The following commands target **Linux amd64** with Python 3.13 and its venv support
-installed. The validation-tool installer pins Linux amd64 binaries. Other hosts
-can use matching supported tools or the public workflow.
+| Workflow | What it verifies |
+| --- | --- |
+| [iac-validation.yml](.github/workflows/iac-validation.yml) | Source/YAML inventories, Jinja/YAML parsing, `actionlint`, `gitleaks`, Kustomize builds, and strict native + vendored-CRD schema checks. |
+| [ansible-iac.yml](.github/workflows/ansible-iac.yml) | Hash-locked Ansible Core `2.22.0`, playbook/task syntax, offline and native contract fixtures on Linux `amd64` and `arm64`, retired-path refusals, and source-archive digest preservation. |
+| [kubernetes-integration.yml](.github/workflows/kubernetes-integration.yml) | Vendored CRD admission, server dry-run of all 22 Kustomize roots, cert-manager/Envoy/metrics readiness, disposable CA certificates, and Flux reconciliation/drift/pruning/refusal behavior. |
+| [bgp-integration.yml](.github/workflows/bgp-integration.yml) | Three-peer FRR lab verifying `/32` advertisement, Linux ECMP, withdrawal, and re-advertisement. |
+| [gateway-integration.yml](.github/workflows/gateway-integration.yml) | Three-node `kind` cluster with native Calico (no IPIP/VXLAN) and Envoy Gateway: cross-node static media traffic, host refusal, backend failover/recovery, and Prometheus/Blackbox probes. |
+| [application-integration.yml](.github/workflows/application-integration.yml) | Pinned Jellyfin and Transmission workloads in `kind`: health/public API, auth/CSRF refusal, and read-only JSON-RPC checks using synthetic runtime credentials. |
+| [upstream-refresh.yml](.github/workflows/upstream-refresh.yml) | Checksum and lock integrity verification plus upstream release checks (read-only; never auto-bumps pins). |
+
+## Running Local Checks
+
+The local validation tooling targets **Linux `amd64`** with Python 3.13 (`venv` enabled):
 
 ```bash
 python3.13 -m venv /tmp/gitops-kit-validation
 /tmp/gitops-kit-validation/bin/python -m pip install \
   --require-hashes --only-binary=:all: -r tests/validation-requirements.lock
-export PATH=/tmp/gitops-kit-validation/bin:$PATH
+export PATH="/tmp/gitops-kit-validation/bin:$PATH"
 
 export KIT_VALIDATION_TOOLS="$(mktemp -d /tmp/gitops-kit-tools.XXXXXXXX)"
 bash .github/scripts/install-validation-tools.sh
@@ -95,13 +70,7 @@ KIT_VALIDATION_EVIDENCE=/tmp/gitops-kit-evidence \
   bash .github/scripts/validate-kubernetes.sh
 ```
 
-For the exact Core installation and all portable Ansible commands, follow the
-[platform instructions](platform/README.md#run-the-public-checks). They include
-the source-archive fixture that proves shared locks and upstream payloads survive
-staging as regular files with the same source digest. Full fixture execution
-requires an environment supporting Ansible's local RPC sockets.
-
-To inspect an application or gateway overlay without starting a cluster:
+To inspect Kustomize renders without starting a cluster:
 
 ```bash
 kustomize build kubernetes/examples/all --load-restrictor LoadRestrictionsNone
@@ -109,36 +78,16 @@ kustomize build tests/kubernetes/gateway --load-restrictor LoadRestrictionsNone
 kustomize build tests/kubernetes/applications --load-restrictor LoadRestrictionsNone
 ```
 
-The combined example is a render/review root. Installation sequencing and readiness
-belong to the admitted lifecycle. Actual disposable integration runs require the
-Docker/kind execution environment described by their workflows and fixture READMEs.
+For portable Ansible checks, see [platform/README.md](platform/README.md#run-the-public-checks). Full integration suites require Docker and `kind`.
 
-## Release and consumption
+## Consuming a Release
 
-The push-triggered release workflow creates **annotated `v0.2.0`** only after all
-seven required lanes succeed for the same candidate SHA. Immediately before tag
-creation it checks the live `release/v0.2.0-iac` branch head still equals that SHA.
-It refuses to overwrite an existing tag; an existing annotated `v0.2.0` is accepted
-only when it already identifies that same tested commit. Manual dispatch runs the
-checks without enabling the push-only tag-creation job.
+Pin an immutable commit SHA peeled from a verified release tag (for example `v0.2.0` or [v0.1.0](https://github.com/aistar-au/gitops-manifests-kit/tree/v0.1.0)) in your Git submodule or Flux `GitRepository` source. The example Flux graph ships suspended until you bind your own approved commit and enable each stage.
 
-Consumers should inspect the successful run and peel the accepted tag to its full
-commit SHA, then use that immutable revision in their submodule or Flux source.
-The Flux example remains suspended until the installation owner supplies and
-admits its immutable source binding. [v0.1.0](https://github.com/aistar-au/gitops-manifests-kit/tree/v0.1.0)
-and its original commit remain available; this candidate does not rewrite them.
+### Scope Boundaries
 
-Hardware deployment, physical routing, R4/K3s, NFS persistence, external DNS/ACME,
-live FRR and real recovery acceptance remain **NOT_TESTED by these public lanes**.
-Optional image acquisition, a full native source build and CVE scanning are also
-outside the required release claims. See [release/COVERAGE.md](release/COVERAGE.md)
-for the exact boundaries of each fixture.
+Public CI covers disposable containers and `kind` clusters only. Hardware provisioning, physical routing, live FRR/R4/K3s estates, NFS persistence, external DNS/ACME, and live recovery are **out of scope** for these public lanes—see [release/COVERAGE.md](release/COVERAGE.md) for exact boundaries.
 
-## Updating pins or source
+## Updating Upstream Pins
 
-Follow [the upstream pin contract](k8s-yaml-manifest-init/manifests/upstream/GITOPS_UPSTREAM_PINS.md),
-update the relevant lock and [version catalogue](k8s-yaml-manifest-init/manifests/upstream/PINNED_VERSIONS),
-and regenerate the upstream [checksums](k8s-yaml-manifest-init/manifests/upstream/CHECKSUMS).
-Review source-disposition and published-inventory changes together with any new
-files. Re-run every required lane for the resulting commit before creating a new
-release; prior-tag results do not supply evidence for changed source.
+Follow [GITOPS_UPSTREAM_PINS.md](k8s-yaml-manifest-init/manifests/upstream/GITOPS_UPSTREAM_PINS.md): update [PINNED_VERSIONS](k8s-yaml-manifest-init/manifests/upstream/PINNED_VERSIONS) and the relevant lockfiles, regenerate [CHECKSUMS](k8s-yaml-manifest-init/manifests/upstream/CHECKSUMS), update the inventory files if paths change, and verify all seven CI lanes pass on the resulting commit before tagging a release.
