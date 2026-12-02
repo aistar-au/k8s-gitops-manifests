@@ -8,7 +8,7 @@ set +x
 test "$CI_CLUSTER" = gitops-kit-applications
 test "$(kubectl config current-context)" = "kind-$CI_CLUSTER"
 mkdir -p "$CI_EVIDENCE"
-trap 'result=$?; printf "%s\n" "$result" > "$CI_EVIDENCE/verification-exit"' EXIT
+trap 'printf "%s\n" "$?" > "$CI_EVIDENCE/verification-exit"' EXIT
 
 kubectl -n kit-apps rollout status deployment/jellyfin --timeout=600s
 kubectl -n kit-apps rollout status deployment/transmission --timeout=360s
@@ -44,6 +44,68 @@ jq -e --arg expected "$expected_jellyfin" '
   (.Id | type == "string" and length > 0)' <<< "$info" >/dev/null
 jq '{Version,ProductName,StartupWizardCompleted}' <<< "$info" > "$CI_EVIDENCE/jellyfin-public-info.json"
 printf 'jellyfin-public-api PASS\n' >> "$CI_EVIDENCE/checks.txt"
+
+# Observe only public access-policy fields from the effective daemon config.
+# Keep both supported key spellings so a publisher/config-format mismatch is
+# visible. Credential values, password hashes and session tokens never leave
+# the pod; only credential-presence booleans are returned.
+transmission_policy_query='{
+  legacy:{
+    authentication_required:.["rpc-authentication-required"],
+    ip_whitelist_enabled:.["rpc-whitelist-enabled"],
+    ip_whitelist:.["rpc-whitelist"],
+    host_whitelist_enabled:.["rpc-host-whitelist-enabled"],
+    host_whitelist:.["rpc-host-whitelist"],
+    anti_brute_force_enabled:.["anti-brute-force-enabled"],
+    anti_brute_force_threshold:.["anti-brute-force-threshold"],
+    bind_address:.["rpc-bind-address"],
+    port:.["rpc-port"],
+    url:.["rpc-url"]},
+  current:{
+    authentication_required:.rpc_authentication_required,
+    ip_whitelist_enabled:.rpc_whitelist_enabled,
+    ip_whitelist:.rpc_whitelist,
+    host_whitelist_enabled:.rpc_host_whitelist_enabled,
+    host_whitelist:.rpc_host_whitelist,
+    anti_brute_force_enabled:.anti_brute_force_enabled,
+    anti_brute_force_threshold:.anti_brute_force_threshold,
+    bind_address:.rpc_bind_address,
+    port:.rpc_port,
+    url:.rpc_url},
+  username_present:((.["rpc-username"] // .rpc_username // "") | length > 0),
+  password_present:((.["rpc-password"] // .rpc_password // "") | length > 0)
+}'
+kubectl -n kit-apps exec deployment/transmission -- jq -c "$transmission_policy_query" \
+  /config/settings.json > "$CI_EVIDENCE/transmission-access-policy.json"
+
+kubectl -n kit-apps exec -i deployment/transmission -- /bin/sh -s \
+  > "$CI_EVIDENCE/transmission-config-ownership.txt" <<'OWNERSHIP'
+set -eu
+printf 'exec_uid=%s exec_gid=%s\n' "$(id -u)" "$(id -g)"
+printf 'abc_uid=%s abc_gid=%s\n' "$(id -u abc)" "$(id -g abc)"
+stat -c 'config_directory uid=%u gid=%g mode=%a' /config
+stat -c 'config_file uid=%u gid=%g mode=%a' /config/settings.json
+for pid in $(pidof transmission-daemon); do
+  awk '/^(Name|Uid|Gid):/ {print}' "/proc/$pid/status"
+  tr '\000' '\n' < "/proc/$pid/cmdline" |
+    awk '
+      previous == "-g" || previous == "--config-dir" {expected_config = ($0 == "/config")}
+      $0 == "-f" || $0 == "--foreground" {foreground = 1}
+      {previous = $0}
+      END {printf "expected_config_argument=%s foreground_argument=%s\n", expected_config ? "true" : "false", foreground ? "true" : "false"}
+    '
+done
+OWNERSHIP
+
+# Read the live daemon through its loopback interface. The observer filters
+# credentials, session headers and RPC bodies inside the pod. This diagnostic
+# does not replace or relax the independent client authentication tests below.
+kubectl -n kit-apps exec -i deployment/transmission -- /bin/bash -s \
+  < tests/kubernetes/applications/observe-transmission.sh \
+  > "$CI_EVIDENCE/transmission-live-policy.json"
+test -s "$CI_EVIDENCE/transmission-live-policy.json"
+# kind does not support nested AppArmor enforcement. Preserve the observed
+# profile as diagnostic evidence; this lane makes no confinement claim.
 
 # The mounted credentials and CSRF token stay inside the disposable client.
 # Neither appears in kubectl argv, stdout, artifacts, or response-header logs.
@@ -108,6 +170,17 @@ wait_response() {
     fi
     sleep 2
   done
+  # Reduce daemon diagnostics to fixed counters inside the pipeline. Never
+  # export raw daemon lines, which may contain configuration or auth data.
+  kubectl -n kit-apps logs deployment/transmission --tail=300 2>/dev/null |
+    awk '
+      /IP not whitelisted/ {ip++}
+      /brute force protection active/ {brute++}
+      /failed authentication/ {auth++}
+      /[Pp]ermission denied/ {permission++}
+      /[Cc]ouldn.t (read|save)/ {file_error++}
+      END {printf "{\"ip_not_whitelisted\":%d,\"brute_force_active\":%d,\"failed_authentication\":%d,\"permission_denied\":%d,\"file_error\":%d}\n", ip, brute, auth, permission, file_error}
+    ' > "$CI_EVIDENCE/transmission-refusal-counts.json" || true
   printf '%s failed: expected HTTP %s\n' "$phase" "$expected" >&2
   return 1
 }

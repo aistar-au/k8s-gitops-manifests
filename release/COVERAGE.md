@@ -130,6 +130,9 @@ runs the immutable application images from the reusable bases in a one-node kind
 cluster. The [overlay](../tests/kubernetes/applications/README.md) substitutes
 disposable storage/placement and creates synthetic Transmission credentials at
 runtime. Both Deployments must become available at their current generations.
+The runner is explicitly `ubuntu-24.04`; runner image and observed AppArmor
+profile are recorded. kind does not support nested AppArmor enforcement, so
+this lane makes no AppArmor confinement claim and changes no host policy.
 
 Jellyfin must return its expected health response and public system information.
 Transmission must reject absent/wrong credentials with HTTP 401, require its

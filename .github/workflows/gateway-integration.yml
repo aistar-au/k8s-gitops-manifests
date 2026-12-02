@@ -4,6 +4,7 @@ on:
     branches: [main, 'release/**']
     paths:
       - '.github/workflows/gateway-integration.yml'
+      - '.github/scripts/hash-evidence.sh'
       - 'kubernetes/**'
       - 'tests/kubernetes/gateway/**'
       - 'k8s-yaml-manifest-init/manifests/upstream/**'
@@ -11,6 +12,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/gateway-integration.yml'
+      - '.github/scripts/hash-evidence.sh'
       - 'kubernetes/**'
       - 'tests/kubernetes/gateway/**'
       - 'k8s-yaml-manifest-init/manifests/upstream/**'
@@ -142,7 +144,7 @@ jobs:
             kind delete cluster --name "$CI_CLUSTER"
           fi
           rm -f -- "$KUBECONFIG"
-          (cd "$CI_EVIDENCE"; find . -maxdepth 1 -type f ! -name CHECKSUMS -print0 | sort -z | xargs -0 sha256sum > CHECKSUMS)
+          bash .github/scripts/hash-evidence.sh "$CI_EVIDENCE"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

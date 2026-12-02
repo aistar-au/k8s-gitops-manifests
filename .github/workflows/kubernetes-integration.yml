@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/kubernetes-integration.yml'
+      - '.github/scripts/hash-evidence.sh'
       - 'tests/fixtures/ci-flux/**'
       - 'kubernetes/**'
       - 'tests/kubernetes/roots.yaml'
@@ -13,6 +14,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/kubernetes-integration.yml'
+      - '.github/scripts/hash-evidence.sh'
       - 'tests/fixtures/ci-flux/**'
       - 'kubernetes/**'
       - 'tests/kubernetes/roots.yaml'
@@ -243,7 +245,7 @@ jobs:
           printf '%s\n' 'Intended coverage: kind Kubernetes v1.37.0; vendored CRDs and Flux fixtures; all public Kubernetes roots server-dry-run admission; cert-manager, Envoy and metrics-server readiness; disposable example-CA certificates. A scope description is not a success result: inspect the job and step outcomes. No live estate, external BGP, NFS persistence or production ACME. kind-only metrics kubelet TLS exception.' > "$CI_EVIDENCE/scope.txt"
           jq -n --arg admission "$ADMISSION_OUTCOME" --arg certificates "$CERTIFICATES_OUTCOME" \
             '{controller_readiness_and_all_root_admission:$admission,fixture_certificate_issuance:$certificates}' > "$CI_EVIDENCE/step-outcomes.json"
-          (cd "$CI_EVIDENCE"; find . -maxdepth 1 -type f ! -name CHECKSUMS -print0 | sort -z | xargs -0 sha256sum > CHECKSUMS)
+          bash .github/scripts/hash-evidence.sh "$CI_EVIDENCE"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

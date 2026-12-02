@@ -6,6 +6,13 @@ replaces only storage, placement and CI memory limits, and adds a temporary
 Transmission configuration and HTTP client. Jellyfin is limited to 2 GiB and
 Transmission to 512 MiB in this lane. NFS is not part of this fixture.
 
+The workflow pins the supported `ubuntu-24.04` runner family. Ubuntu 26.04's
+distribution Transmission profile can interfere with custom configuration paths
+inside nested containers, and kind does not support nested AppArmor enforcement.
+The fixture leaves host policies and the reusable application bases unchanged.
+It records the runner image version and the daemon's observed AppArmor profile
+for diagnosis; this lane does not establish production AppArmor confinement.
+
 The workflow generates synthetic alphanumeric credentials after creating the
 cluster. The application and client consume them through a runtime-created
 Secret. Client requests read credentials inside the pod; neither credentials nor
@@ -36,7 +43,9 @@ Transmission 4.1's JSON-RPC 2.0 protocol and snake_case fields rather than the
 older 4.0 protocol.
 
 Evidence includes the exact checkout SHA, tool/server versions, image IDs,
-readiness, HTTP status observations and selected nonsecret API fields. A green
+runner image version, readiness, HTTP status observations, the classified
+AppArmor profile and selected nonsecret API fields. Credentials, full settings
+files, raw RPC headers and raw Transmission logs are excluded. A green
 result establishes isolated startup, service connectivity and these read-only
 API behaviors. It does not establish playback/transcoding, torrent transfers,
 NFS semantics, restart persistence, production credentials, ingress/TLS or a
@@ -48,12 +57,16 @@ Source references:
 - [Pinned publisher init service](https://github.com/linuxserver/docker-transmission/blob/4.1.4-r0-ls371/root/etc/s6-overlay/s6-rc.d/init-transmission-config/run)
 - [Pinned publisher settings defaults](https://github.com/linuxserver/docker-transmission/blob/4.1.4-r0-ls371/root/defaults/settings.json)
 - [Jellyfin public system endpoint](https://github.com/jellyfin/jellyfin/blob/v12.4/Jellyfin.Api/Controllers/SystemController.cs)
+- [GitHub runner image families](https://github.com/actions/runner-images#available-images)
+- [kind AppArmor support boundary](https://github.com/kubernetes-sigs/kind/issues/3704)
+- [Transmission Ubuntu 26.04 AppArmor report](https://github.com/transmission/transmission/issues/8794)
 
 Local static checks:
 
 ```sh
 kustomize build tests/kubernetes/applications
 bash -n tests/kubernetes/applications/verify.sh
+bash -n tests/kubernetes/applications/observe-transmission.sh
 actionlint .github/workflows/application-integration.yml
 ```
 

@@ -58,10 +58,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ansible-evidence"
           for suite in offline native-checks public-retired public-source-archive; do
             set +e
-            ansible-playbook -i localhost, "tests/$suite.yaml" > "$RUNNER_TEMP/$suite.log" 2>&1
-            result=$?
+            ansible-playbook -i localhost, "tests/$suite.yaml" 2>&1 | tee "$RUNNER_TEMP/$suite.log"
+            pipeline_status=("${PIPESTATUS[@]}")
+            result=${pipeline_status[0]}
             set -e
-            cat "$RUNNER_TEMP/$suite.log"
+            if [ "${pipeline_status[1]}" -ne 0 ] && [ "$result" -eq 0 ]; then result=${pipeline_status[1]}; fi
             printf '%s\n' "$result" > "$RUNNER_TEMP/ansible-evidence/$suite.exit"
             grep -E '^localhost +: ok=[0-9]+' "$RUNNER_TEMP/$suite.log" > "$RUNNER_TEMP/ansible-evidence/$suite.recap" || true
             if [ "$result" -ne 0 ]; then exit "$result"; fi
