@@ -1,0 +1,82 @@
+---
+# The reboot journal proves dispatch and authenticated reconnection. LAN acceptance
+# also requires these read-only witnesses on first execution, resume and repeat.
+# Do not gate this whole file on a journal state changed by apply_stage.yaml:
+# inherited block conditions are re-evaluated before every included task.
+- name: Freeze reboot dispatch decision and pre-dispatch guest evidence
+  ansible.builtin.set_fact:
+    ubuntu_reboot_needed: "{{ (phase | homelab_journal_stage('reboot-' + guest)).state | default('') != 'done' }}"
+    ubuntu_pre_reboot: "{{ guest_evidence[guest] }}"
+  no_log: true
+
+- name: Dispatch an unfinished Ubuntu reboot through the admitted role
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job:
+      role: guest_reboot
+      name: "reboot-{{ guest }}"
+      targets: "{{ {guest: guests[guest]} }}"
+      phase: "{{ phase }}"
+      timeout: 180
+  when: ubuntu_reboot_needed
+
+- name: Re-observe Ubuntu guest identity, lan0 lease and routes
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job:
+      role: guest_observe
+      targets: "{{ {guest: guests[guest]} }}"
+      args: {wait_for_ready: true}
+
+- name: Require preserved guest identity and lease and a new boot after fresh dispatch
+  ansible.builtin.assert:
+    that:
+      - post_reboot.instance == guest_node.uuid
+      - not ubuntu_reboot_needed or post_reboot.boot_id != ubuntu_pre_reboot.boot_id
+      - verified_lease.address == ubuntu_pre_reboot.address
+      - verified_lease.mac == guest_node.mac
+    fail_msg: Ubuntu postboot identity, lease or boot-change evidence is incomplete.
+  vars:
+    guest_node: "{{ nodes | selectattr('name', 'equalto', guest) | first }}"
+    post_reboot: "{{ role_result.data[guest] }}"
+    verified_lease: "{{ post_reboot | homelab_guest_lease(guest_node, ubuntu_pre_reboot, lan) }}"
+  no_log: true
+
+- name: Retain validated Ubuntu postboot identity until all witnesses pass
+  ansible.builtin.set_fact:
+    ubuntu_postboot_identity: "{{ role_result.data[guest] | homelab_guest_lease(guest_node, ubuntu_pre_reboot, lan) }}"
+  vars:
+    guest_node: "{{ nodes | selectattr('name', 'equalto', guest) | first }}"
+  no_log: true
+
+- name: Observe postboot serial console and configured lan0 resolvers
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job:
+      role: local_probe
+      targets: "{{ {guest: guests[guest]} }}"
+      args:
+        commands: "{{ [['/usr/bin/systemctl', 'is-active', 'serial-getty@ttyS0.service'],
+          ['/usr/bin/systemctl', 'is-enabled', 'serial-getty@ttyS0.service'],
+          ['/usr/bin/test', '-c', '/dev/ttyS0']]
+          + ([['/usr/bin/resolvectl', 'dns', 'lan0']] if lan.target_resolvers is defined else []) }}"
+
+- name: Require an active persistent ttyS0 console after Ubuntu reboot
+  ansible.builtin.assert:
+    that:
+      - role_result.data[guest].stdout[0] | trim == 'active'
+      - role_result.data[guest].stdout[1] | trim == 'enabled'
+    fail_msg: Ubuntu postboot serial console is not active and enabled.
+
+- name: Require configured lan0 resolvers after Ubuntu reboot
+  ansible.builtin.assert:
+    that:
+      - lan.target_resolvers | difference(role_result.data[guest].stdout[3].split()) | length == 0
+    fail_msg: Ubuntu postboot lan0 resolvers differ from the admitted configuration.
+  when: lan.target_resolvers is defined
+  no_log: true
+
+- name: Publish guest evidence only after every Ubuntu postboot witness passes
+  ansible.builtin.set_fact:
+    guest_evidence: "{{ guest_evidence | combine({guest: ubuntu_postboot_identity}) }}"
+  no_log: true

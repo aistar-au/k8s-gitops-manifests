@@ -1,0 +1,74 @@
+---
+- name: Select the private proposal directory
+  ansible.builtin.set_fact:
+    proposal_directory: "{{ proposal_root if proposal_root == proposal_config
+      else proposal_root + '/' + (proposal_host | lower).removesuffix('.') }}"
+  vars:
+    proposal_config: "{{ homelab_workspace.config | default(lookup('env', 'HOME') + '/.config/homelab') }}"
+
+- name: Require a literal homelab root and a valid discovered hostname
+  ansible.builtin.assert:
+    that:
+      - proposal_root is match('^/.+/homelab(?:/profiles/[a-z0-9][a-z0-9-]{0,47})?$') and '..' not in proposal_root.split('/')
+      - proposal_root.endswith('/homelab') or proposal_root == homelab_workspace.config | default('')
+      - (proposal_host | lower).removesuffix('.') | length <= 253
+      - (proposal_host | lower).removesuffix('.') is match('^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$')
+
+- name: Read the proposal directories without following links
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop: "{{ [proposal_root, proposal_directory] | unique }}"
+  register: proposal_dirs
+
+- name: Read the controller account ID
+  ansible.builtin.command: {argv: [/usr/bin/id, -u]}
+  changed_when: false
+  register: proposal_account
+
+- name: Require private operator-owned proposal directories
+  ansible.builtin.assert:
+    that: not item.stat.exists or (item.stat.isdir and item.stat.uid == proposal_account.stdout | int
+      and item.stat.mode is match('^0[0-7]00$'))
+  loop: "{{ proposal_dirs.results }}"
+  loop_control: {label: "{{ item.item }}"}
+
+- name: Prepare the proposal directories when absent
+  ansible.builtin.file:
+    path: "{{ item.item }}"
+    state: directory
+    mode: '0700'
+  loop: "{{ proposal_dirs.results }}"
+  loop_control: {label: "{{ item.item }}"}
+  when: not item.stat.exists
+
+- name: Check for the launcher's existing SSH identity
+  ansible.builtin.stat:
+    path: "{{ lookup('env', 'HOME') }}/.ssh/id_ed25519"
+    follow: false
+    get_checksum: false
+  register: proposal_seed
+
+- name: Render the two-cluster proposal without replacing a reviewed draft
+  register: proposal_created
+  ansible.builtin.template:
+    src: discovery_proposal.yaml.j2
+    dest: "{{ proposal_directory }}/homelab.yaml.proposed"
+    mode: '0600'
+    force: false
+
+- name: Read the newly generated proposal for display
+  ansible.builtin.slurp: {src: "{{ proposal_directory }}/homelab.yaml.proposed"}
+  register: displayed_proposal
+  when: proposal_created.changed
+
+- name: Display the proposed YAML for review
+  ansible.builtin.debug: {msg: "{{ (displayed_proposal.content | b64decode).splitlines() }}"}
+  when: proposal_created.changed
+
+- name: Show where to review the proposal
+  ansible.builtin.debug:
+    msg:
+      - "Review {{ proposal_directory }}/homelab.yaml.proposed"
+      - "Fill in the FQDN fields and review the deployment scopes. The Debian cluster names derive from its FQDN."
+      - "Save the reviewed file as {{ homelab_workspace.profile | default('~/.config/homelab/homelab.yaml') }} and run {{ homelab_workspace.command | default('ansible-playbook -i inventory.ini deploy.yml') }}."

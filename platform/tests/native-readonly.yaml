@@ -1,0 +1,46 @@
+---
+- name: Bind existing enrolled physical hosts for native read-only verification
+  hosts: homelab_controller
+  gather_facts: false
+  tasks:
+    - name: Read the existing private enrollment without creating or activating a profile
+      ansible.builtin.set_fact:
+        enrolled: "{{ (lookup('file', '~/.config/homelab/homelab.yaml') | from_yaml)
+          | homelab_make_inventory(false, '/tmp/homelab-readonly-observations') }}"
+      no_log: true
+    - name: Bind the existing strict SSH endpoints
+      ansible.builtin.add_host:
+        name: "{{ item.key }}"
+        groups: homelab_readonly
+        ansible_connection: "{{ item.value.ansible_connection }}"
+        ansible_host: "{{ item.value.ansible_host | default(omit) }}"
+        ansible_user: "{{ item.value.ansible_user | default(omit) }}"
+        ansible_python_interpreter: "{{ item.value.ansible_python_interpreter }}"
+        ansible_ssh_private_key_file: "{{ item.value.ansible_ssh_private_key_file | default(omit) }}"
+        ansible_ssh_common_args: "{{ item.value.ansible_ssh_common_args | default(omit) }}"
+      loop: "{{ enrolled.all.hosts | dict2items }}"
+      changed_when: false
+      no_log: true
+
+- name: Observe the enrolled Debian dependency state without infrastructure effects
+  hosts: homelab_readonly
+  gather_facts: false
+  tasks:
+    - name: Read current native platform, resolver, KVM and writer state
+      ansible.builtin.raw: |
+        set -eu
+        uname -srm
+        /usr/bin/python3 --version
+        cat /etc/resolv.conf
+        ls -ln /dev/kvm
+        getent group kvm
+        getent passwd libvirt-qemu
+        systemctl is-active libvirtd.service virtqemud.service || true
+        systemctl list-units --all --plain --no-legend 'homelab-*'
+        /usr/bin/sudo -n -l
+      when: ansible_connection == 'ssh'
+      register: native_readonly
+      changed_when: false
+    - ansible.builtin.debug:
+        var: native_readonly.stdout_lines
+      when: native_readonly.stdout_lines is defined

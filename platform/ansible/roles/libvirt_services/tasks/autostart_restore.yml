@@ -1,0 +1,15 @@
+---
+- name: Restore each retained owned autostart link without replacing a foreign object
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    src: "{{ item.target }}"
+    state: link
+    force: false
+    follow: false
+    owner: "{{ item.uid }}"
+    group: "{{ item.gid }}"
+  loop: "{{ libvirt_original_autostarts.links }}"
+- name: Restore the retained policy in the active driver without starting stopped guests
+  ansible.builtin.command:
+    argv: ["{{ libvirt_restore_cli | default(libvirt_prefix + '/bin/virsh') }}", -c, 'qemu:///system', autostart, "{{ item.uuid }}"]
+  loop: "{{ libvirt_original_autostarts.links }}"

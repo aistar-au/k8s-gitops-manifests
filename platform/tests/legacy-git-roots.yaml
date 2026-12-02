@@ -1,0 +1,36 @@
+---
+- name: Create a disposable immutable Git source for the sanitized legacy graph
+  ansible.builtin.tempfile: {state: directory, prefix: kit-legacy-git.}
+  register: legacy_git
+- name: Verify every declared Flux root at an actual immutable synthetic revision
+  block:
+    - ansible.builtin.copy:
+        src: "{{ playbook_dir }}/fixtures/legacy-site/{{ item }}"
+        dest: "{{ legacy_git.path }}/"
+        mode: preserve
+      loop: [clusters, domains]
+    - ansible.builtin.command:
+        argv: "{{ item }}"
+        chdir: "{{ legacy_git.path }}"
+      loop:
+        - [git, init, --quiet]
+        - [git, add, --, clusters, domains]
+        - [git, -c, user.name=Public fixture, -c, user.email=fixture@example.test,
+           -c, commit.gpgSign=false, commit, --quiet, -m, Synthetic immutable source]
+    - ansible.builtin.command:
+        argv: [git, rev-parse, HEAD]
+        chdir: "{{ legacy_git.path }}"
+      register: legacy_git_revision
+      changed_when: false
+    - name: Bind the synthetic source reference to the committed graph
+      ansible.builtin.set_fact:
+        legacy_source: "{{ (lookup('file', playbook_dir + '/fixtures/legacy-site/clusters/debian-a/flux-system/gitrepository.yaml') | from_yaml)
+          | combine({'spec': {'ref': {'commit': legacy_git_revision.stdout}}}, recursive=true) }}"
+    - name: Verify each Flux root exists at its pinned synthetic Git revision
+      ansible.builtin.command:
+        argv: [git, -C, "{{ legacy_git.path }}", cat-file, -e,
+               "{{ legacy_source.spec.ref.commit }}:{{ item.spec.path | regex_replace('^./', '') }}/kustomization.yaml"]
+      loop: "{{ lookup('file', playbook_dir + '/fixtures/legacy-site/clusters/debian-a/flux-system/kustomizations.yaml') | from_yaml_all | select('mapping') | list }}"
+      changed_when: false
+  always:
+    - ansible.builtin.file: {path: "{{ legacy_git.path }}", state: absent}

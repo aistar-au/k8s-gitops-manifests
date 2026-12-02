@@ -1,0 +1,22 @@
+apiVersion: crd.projectcalico.org/v1
+kind: BGPFilter
+metadata:
+  name: r4-service-only
+spec:
+  # Initial IPv4-only service: never export Pod CIDRs or a default route.
+  exportV4:
+    - action: Accept
+      matchOperator: Equal
+      cidr: "${GATEWAY_VIP}/32"
+    - action: Reject
+  # Accept only the approved client return prefix (e.g. the NAT SSID subnet).
+  # Additional prefixes require explicit reviewed policy changes.
+  importV4:
+    - action: Accept
+      matchOperator: Equal
+      cidr: "${BGP_CLIENT_CIDR}"
+    - action: Reject
+  exportV6:
+    - action: Reject
+  importV6:
+    - action: Reject

@@ -1,0 +1,529 @@
+---
+- name: Allocate disposable checkout and home workspaces for completed-bridge continuation tests
+  ansible.builtin.tempfile: {state: directory, prefix: homelab-bridge-cont.}
+  register: bridge_cont_fixture
+  changed_when: false
+
+- name: Verify bounded completed-bridge pre-allocation continuation, interruptions and refusals
+  vars:
+    repo_root: "{{ homelab_checkout | default((playbook_dir + '/..') | realpath) }}"
+    source_tree_paths:
+      - inventory.ini
+      - ansible.cfg
+      - ansible
+      - kvm/toolchain.lock.json
+      - kvm/releases.lock.json
+      - kvm/templates
+      - keys/ubuntu-cloudimg-keyring.gpg
+      - keys/ubuntu-archive-keyring.gpg
+      - k8s-cluster-prep/templates/meta-data.template
+      - k8s-yaml-manifest-init/manifests/upstream
+    clone_homes:
+      - empty-ledger
+      - altered-ledger
+      - broken-chain
+      - extra-pool
+      - introduced-guest
+      - existing-plan
+      - altered-bridge
+      - missing-bridge
+      - changed-profile
+      - changed-locks
+      - bad-pred-sig
+      - bridge-missing-obs
+      - bridge-drifted-obs
+      - reopen-bridge
+      - happy
+      - chained
+    cont_profile:
+      schema_version: 2
+      policy:
+        installation: site-cont
+        unattended: true
+        guest_image: ubuntu
+        require: [k8s_lan]
+        limits: {clusters: [2, 3], workers_per_cluster: [2, 2], vms_total: 9}
+        scale: {up: auto, down: declared-only, cooldown: 30m}
+        layout: {debian: [debian-a, debian-b], tart: mac-tart}
+        distributions: {debian: kubeadm, tart: kubeadm, r4: k3s}
+      hosts:
+        - {id: controller.example.test, address: self, roles: [vm, verifier], authorize: [discover, verify-lan], wipe: []}
+        - id: provider.example.test
+          address: provider.example.test
+          roles: [vm]
+          authorize: [discover, prerequisites, bridge, pool, vm, kubernetes, lan-dns, guest-ssh]
+          wipe: []
+          transport:
+            type: ssh
+            user: d
+            identity_file: ~/.config/homelab/controller-ed25519
+            known_hosts_file: ~/.ssh/known_hosts
+      network:
+        public_domain: example.test
+        guest_login: d
+        guest_sudo: true
+        lan:
+          cidr: 192.0.2.0/24
+          verifier: 192.0.2.36
+          verifier_interface: en0
+          uplink: enp0s31f6
+          mac: 52:54:00:aa:bb:cc
+          nm_uuid: 11111111-2222-4333-8444-555555555555
+          dhcp_cidr: 192.0.2.46/24
+          static: []
+          gateway: 192.0.2.1
+          server: 192.0.2.1
+          resolvers: [192.0.2.1]
+          target_resolvers: [192.0.2.92, 1.1.1.1]
+          metric: 100
+        clusters:
+          debian-a: {pods: 172.16.0.0/16, services: 10.96.0.0/16}
+          debian-b: {pods: 172.17.0.0/16, services: 10.97.0.0/16}
+          mac-tart: {pods: 172.18.0.0/16, services: 10.98.0.0/16}
+      refs:
+        installation_envelope: ~/.local/state/homelab/installations/site-cont/installation-envelope-request.json
+  block:
+    - name: Create isolated Source A checkout parent directories and operator home
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0700'
+      loop:
+        - "{{ bridge_cont_fixture.path }}/checkout-a/kvm"
+        - "{{ bridge_cont_fixture.path }}/checkout-a/keys"
+        - "{{ bridge_cont_fixture.path }}/checkout-a/k8s-cluster-prep/templates"
+        - "{{ bridge_cont_fixture.path }}/checkout-a/k8s-yaml-manifest-init/manifests"
+        - "{{ bridge_cont_fixture.path }}/checkout-a/tests/fixtures"
+        - "{{ bridge_cont_fixture.path }}/home-base/.config/homelab"
+        - "{{ bridge_cont_fixture.path }}/home-base/.ssh"
+        - "{{ bridge_cont_fixture.path }}/home-base/.local/state/homelab"
+      changed_when: false
+
+    - name: Copy exact production source paths into disposable Source A checkout
+      ansible.builtin.command:
+        argv: [/bin/cp, -RL, "{{ repo_root }}/{{ item }}", "{{ bridge_cont_fixture.path }}/checkout-a/{{ item }}"]
+      loop: "{{ source_tree_paths }}"
+      loop_control: {label: "{{ item }}"}
+      changed_when: false
+
+    - name: Install continuation fixture entrypoint as deploy.yml in disposable Source A checkout
+      ansible.builtin.copy:
+        src: "{{ repo_root }}/tests/fixtures/bridge-continuation-play.yaml"
+        dest: "{{ bridge_cont_fixture.path }}/checkout-a/deploy.yml"
+        mode: '0644'
+      changed_when: false
+
+    - name: Write private canonical profile and known_hosts in isolated base home
+      ansible.builtin.copy:
+        dest: "{{ item.dest }}"
+        content: "{{ item.content }}"
+        mode: '0600'
+      loop:
+        - dest: "{{ bridge_cont_fixture.path }}/home-base/.config/homelab/homelab.yaml"
+          content: "{{ cont_profile | to_nice_yaml }}"
+        - dest: "{{ bridge_cont_fixture.path }}/home-base/.ssh/known_hosts"
+          content: "provider.example.test ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGJ5cGFzc2ZpeHR1cmVrZXk=\n"
+      loop_control: {label: "{{ item.dest | basename }}"}
+      changed_when: false
+
+    - name: Generate disposable SSH transport and rogue signing keys via OpenSSH
+      ansible.builtin.command:
+        argv: [/usr/bin/ssh-keygen, -q, -t, ed25519, -N, '', -f, "{{ item }}"]
+      loop:
+        - "{{ bridge_cont_fixture.path }}/home-base/.config/homelab/controller-ed25519"
+        - "{{ bridge_cont_fixture.path }}/rogue-key"
+      changed_when: false
+
+    - name: Execute Source A through completed prerequisites and owned bridge with failed allocation before plan publication
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -IB, -m, ansible.cli.playbook, -i, inventory.ini, deploy.yml]
+        chdir: "{{ bridge_cont_fixture.path }}/checkout-a"
+      environment:
+        HOME: "{{ bridge_cont_fixture.path }}/home-base"
+        HOMELAB_CONT_MODE: source_a_checkpoint
+      changed_when: false
+
+    - name: Stat Source A historical journals, signatures and non-existent guest plan
+      ansible.builtin.stat:
+        path: "{{ bridge_cont_fixture.path }}/home-base/{{ item }}"
+        checksum_algorithm: sha256
+      loop:
+        - .local/state/homelab/installations/site-cont/installation-envelope-request.json
+        - .local/state/homelab/installations/site-cont/installation-envelope-request.json.sig
+        - .local/state/homelab/installations/site-cont/prerequisites.json
+        - .local/state/homelab/installations/site-cont/bridge-transaction.json
+        - .local/state/homelab/installations/site-cont/ownership.json
+        - .config/homelab/operational-authority/site-cont/grant.json
+        - .local/state/homelab/installations/site-cont/plan.json
+        - .local/state/homelab/installations/site-cont/transaction.json
+      register: source_a_stats
+
+    - name: Verify Source A completed prerequisites and bridge without publishing a guest plan
+      vars:
+        state_base: "{{ bridge_cont_fixture.path }}/home-base/.local/state/homelab/installations/site-cont"
+        pre_a: "{{ (state_base + '/prerequisites.json') | homelab_private_json }}"
+        bri_a: "{{ (state_base + '/bridge-transaction.json') | homelab_private_json }}"
+        led_a: "{{ (state_base + '/ownership.json') | homelab_private_json }}"
+      ansible.builtin.assert:
+        that:
+          - not source_a_stats.results[6].stat.exists
+          - not source_a_stats.results[7].stat.exists
+          - pre_a.stages['host-packages'].state == 'done'
+          - pre_a.stages['libvirt-services'].state == 'done'
+          - bri_a.stages.bridge.state == 'done'
+          - led_a | length == 1
+          - led_a[0].event.type == 'bridge'
+          - led_a[0].event.key == 'provider.example.test'
+
+    - name: Create Source B, Source C and lock-modified checkouts
+      ansible.builtin.command:
+        argv: [/bin/cp, -R, "{{ bridge_cont_fixture.path }}/checkout-a", "{{ bridge_cont_fixture.path }}/checkout-{{ item }}"]
+      loop: [b, c, locks]
+      changed_when: false
+
+    - name: Advance executable source digests in Source B, Source C and lock-modified checkouts
+      ansible.builtin.lineinfile:
+        path: "{{ bridge_cont_fixture.path }}/checkout-{{ item }}/deploy.yml"
+        line: "# continuation-revision-{{ item }}"
+        insertafter: EOF
+      loop: [b, c, locks]
+      changed_when: false
+
+    - name: Modify release lock in checkout-locks to test changed-locks refusal
+      vars:
+        orig_locks: "{{ lookup('ansible.builtin.file', bridge_cont_fixture.path + '/checkout-locks/kvm/releases.lock.json') | from_json }}"
+      ansible.builtin.copy:
+        dest: "{{ bridge_cont_fixture.path }}/checkout-locks/kvm/releases.lock.json"
+        content: "{{ orig_locks | combine({'kubernetes': ['1.99.0']}) | to_nice_json }}\n"
+        mode: '0644'
+      changed_when: false
+
+    - name: Compute distinct read-only source digests for Source A, Source B and Source C
+      ansible.builtin.set_fact:
+        source_a_sha: "{{ (bridge_cont_fixture.path + '/checkout-a') | homelab_source_digest }}"
+        source_b_sha: "{{ (bridge_cont_fixture.path + '/checkout-b') | homelab_source_digest }}"
+        source_c_sha: "{{ (bridge_cont_fixture.path + '/checkout-c') | homelab_source_digest }}"
+        source_a_ledger: "{{ (bridge_cont_fixture.path + '/home-base/.local/state/homelab/installations/site-cont/ownership.json') | homelab_private_json }}"
+        source_a_digests: "{{ dict((source_a_stats.results[:4] + [source_a_stats.results[5]]) | map(attribute='item') | zip((source_a_stats.results[:4] + [source_a_stats.results[5]]) | map(attribute='stat.checksum'))) }}"
+
+    - ansible.builtin.assert:
+        that:
+          - ([source_a_sha, source_b_sha, source_c_sha] | unique | length) == 3
+
+    - name: Clone Source A operator home into isolated test homes preserving private modes
+      ansible.builtin.command:
+        argv: [/bin/cp, -Rp, "{{ bridge_cont_fixture.path }}/home-base", "{{ bridge_cont_fixture.path }}/home-{{ item }}"]
+      loop: "{{ clone_homes }}"
+      changed_when: false
+
+    - name: Apply refusal-case mutations in isolated clone homes using pure Ansible tasks
+      vars:
+        base_state: "{{ bridge_cont_fixture.path }}/home-base/.local/state/homelab/installations/site-cont"
+        orig_led: "{{ (base_state + '/ownership.json') | homelab_private_json }}"
+        orig_bri: "{{ (base_state + '/bridge-transaction.json') | homelab_private_json }}"
+        altered_bridge_ev:
+          previous: "{{ none }}"
+          event:
+            type: bridge
+            key: provider.example.test
+            value:
+              machine_id: "{{ orig_led[0].event.value.machine_id }}"
+              configuration_sha256: "{{ 'f' * 64 }}"
+        extra_pool_ev:
+          previous: "{{ orig_led[0].sha256 }}"
+          event: {type: pool, key: site-cont, value: {name: site-cont}}
+        extra_guest_ev:
+          previous: "{{ orig_led[0].sha256 }}"
+          event: {type: guest, key: debian-a-cp, value: {name: debian-a-cp, cluster: debian-a, role: control-plane}}
+      ansible.builtin.copy:
+        dest: "{{ bridge_cont_fixture.path }}/home-{{ item.home }}/{{ item.rel }}"
+        content: "{{ item.content }}"
+        mode: '0600'
+      loop:
+        - home: empty-ledger
+          rel: .local/state/homelab/installations/site-cont/ownership.json
+          content: "[]\n"
+        - home: altered-ledger
+          rel: .local/state/homelab/installations/site-cont/ownership.json
+          content: "{{ [altered_bridge_ev | combine({'sha256': altered_bridge_ev | homelab_digest})] | to_nice_json }}\n"
+        - home: broken-chain
+          rel: .local/state/homelab/installations/site-cont/ownership.json
+          content: "{{ [orig_led[0] | combine({'sha256': '0' * 64})] | to_nice_json }}\n"
+        - home: extra-pool
+          rel: .local/state/homelab/installations/site-cont/ownership.json
+          content: "{{ (orig_led + [extra_pool_ev | combine({'sha256': extra_pool_ev | homelab_digest})]) | to_nice_json }}\n"
+        - home: introduced-guest
+          rel: .local/state/homelab/installations/site-cont/ownership.json
+          content: "{{ (orig_led + [extra_guest_ev | combine({'sha256': extra_guest_ev | homelab_digest})]) | to_nice_json }}\n"
+        - home: existing-plan
+          rel: .local/state/homelab/installations/site-cont/plan.json
+          content: "{{ {'binding': {'source_sha256': source_a_sha}, 'plan': {'guest_image': 'ubuntu', 'nodes': [], 'sha256': 'a' * 64}} | to_nice_json }}\n"
+        - home: altered-bridge
+          rel: .local/state/homelab/installations/site-cont/bridge-transaction.json
+          content: "{{ orig_bri | combine({'binding': {'plan_sha256': 'e' * 64}}, recursive=true) | to_nice_json }}\n"
+        - home: changed-profile
+          rel: .config/homelab/homelab.yaml
+          content: "{{ cont_profile | combine({'network': {'public_domain': 'second.example.test'}}, recursive=true) | to_nice_yaml }}"
+      loop_control: {label: "{{ item.home }}"}
+      changed_when: false
+
+    - name: Remove bridge-transaction.json in missing-bridge refusal home
+      ansible.builtin.file:
+        path: "{{ bridge_cont_fixture.path }}/home-missing-bridge/.local/state/homelab/installations/site-cont/bridge-transaction.json"
+        state: absent
+      changed_when: false
+
+    - name: Forge untrusted predecessor signature in bad-pred-sig home
+      block:
+        - ansible.builtin.copy:
+            src: "{{ bridge_cont_fixture.path }}/home-bad-pred-sig/.local/state/homelab/installations/site-cont/installation-envelope-request.json"
+            dest: "{{ bridge_cont_fixture.path }}/rogue-req.json"
+            mode: '0600'
+          changed_when: false
+        - ansible.builtin.command:
+            argv: [/usr/bin/ssh-keygen, -Y, sign, -f, "{{ bridge_cont_fixture.path }}/rogue-key", -n, homelab-deploy, "{{ bridge_cont_fixture.path }}/rogue-req.json"]
+          changed_when: false
+        - ansible.builtin.copy:
+            src: "{{ bridge_cont_fixture.path }}/rogue-req.json.sig"
+            dest: "{{ bridge_cont_fixture.path }}/home-bad-pred-sig/.local/state/homelab/installations/site-cont/installation-envelope-request.json.sig"
+            mode: '0600'
+          changed_when: false
+
+    - name: Verify every inadmissible pre-allocation continuation or drifted bridge read-back is refused
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -IB, -m, ansible.cli.playbook, -i, inventory.ini, deploy.yml]
+        chdir: "{{ bridge_cont_fixture.path }}/{{ item.checkout | default('checkout-b') }}"
+      environment:
+        HOME: "{{ bridge_cont_fixture.path }}/home-{{ item.home }}"
+        HOMELAB_CONT_MODE: "{{ item.mode | default('source_b_converge') }}"
+        HOMELAB_CONT_BRIDGE_STATE: "{{ item.bridge_state | default('valid') }}"
+      register: refusal_runs
+      failed_when: false
+      changed_when: false
+      loop:
+        - {home: empty-ledger, expect: single pre-allocation bridge ownership record}
+        - {home: altered-ledger, expect: bridge ownership record differs}
+        - {home: broken-chain, expect: ownership ledger chain is inconsistent}
+        - {home: extra-pool, expect: single pre-allocation bridge ownership record}
+        - {home: introduced-guest, expect: cannot be changed on an installed estate}
+        - {home: existing-plan, expect: only permitted before guest allocation}
+        - {home: altered-bridge, expect: enrolled grant does not cover this pending call}
+        - {home: missing-bridge, expect: resume from the signed source}
+        - {home: changed-profile, expect: enrolled grant does not cover this pending call}
+        - {home: changed-locks, checkout: checkout-locks, expect: enrolled grant does not cover this pending call}
+        - {home: bad-pred-sig, expect: signature rejected}
+        - {home: reopen-bridge, mode: refuse_reopen_bridge, expect: completed owned bridge cannot re-open a bridge transaction}
+        - {home: bridge-missing-obs, bridge_state: missing, expect: retained bridge must be read back and verified}
+        - {home: bridge-drifted-obs, bridge_state: drifted, expect: retained bridge must be read back and verified}
+      loop_control: {label: "{{ item.home }}"}
+
+    - name: Assert every refusal case exited non-zero with the expected refusal message
+      ansible.builtin.assert:
+        that:
+          - item.rc != 0
+          - "(item.stdout + item.stderr) is search(item.item.expect)"
+      loop: "{{ refusal_runs.results }}"
+      loop_control: {label: "{{ item.item.home }}"}
+
+    - name: Interrupt Source B after successor envelope signing (before lineage publication)
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -IB, -m, ansible.cli.playbook, -i, inventory.ini, deploy.yml]
+        chdir: "{{ bridge_cont_fixture.path }}/checkout-b"
+      environment:
+        HOME: "{{ bridge_cont_fixture.path }}/home-happy"
+        HOMELAB_CONT_MODE: source_b_interrupt_after_sign
+      changed_when: false
+
+    - name: Confirm installation-lineage.json still points to Source A after pre-lineage interruption
+      ansible.builtin.assert:
+        that:
+          - ((bridge_cont_fixture.path + '/home-happy/.local/state/homelab/installations/site-cont/installation-lineage.json') | homelab_private_json).scope.source_sha256 == source_a_sha
+
+    - name: Clone pre-lineage interrupted home for successor-signature, bridge-evidence and guest-injection refusal checks
+      ansible.builtin.command:
+        argv: [/bin/cp, -Rp, "{{ bridge_cont_fixture.path }}/home-happy", "{{ bridge_cont_fixture.path }}/home-{{ item }}"]
+      loop: [bad-succ-sig, post-sign-bridge, post-sign-guest]
+      changed_when: false
+
+    - name: Forge untrusted successor signature, tampered historical bridge evidence and post-signing guest record
+      vars:
+        sb_prefix: "{{ source_b_sha[:12] }}"
+        orig_led: "{{ (bridge_cont_fixture.path + '/home-happy/.local/state/homelab/installations/site-cont/ownership.json') | homelab_private_json }}"
+        orig_bri: "{{ (bridge_cont_fixture.path + '/home-happy/.local/state/homelab/installations/site-cont/bridge-transaction.json') | homelab_private_json }}"
+        guest_ev:
+          previous: "{{ orig_led[0].sha256 }}"
+          event: {type: guest, key: debian-a-cp, value: {name: debian-a-cp, cluster: debian-a, role: control-plane}}
+      block:
+        - ansible.builtin.copy:
+            src: "{{ bridge_cont_fixture.path }}/home-bad-succ-sig/.local/state/homelab/installations/site-cont/installation-envelope-{{ sb_prefix }}.json"
+            dest: "{{ bridge_cont_fixture.path }}/rogue-succ.json"
+            mode: '0600'
+          changed_when: false
+        - ansible.builtin.command:
+            argv: [/usr/bin/ssh-keygen, -Y, sign, -f, "{{ bridge_cont_fixture.path }}/rogue-key", -n, homelab-deploy, "{{ bridge_cont_fixture.path }}/rogue-succ.json"]
+          changed_when: false
+        - ansible.builtin.copy:
+            src: "{{ bridge_cont_fixture.path }}/rogue-succ.json.sig"
+            dest: "{{ bridge_cont_fixture.path }}/home-bad-succ-sig/.local/state/homelab/installations/site-cont/installation-envelope-{{ sb_prefix }}.json.sig"
+            mode: '0600'
+          changed_when: false
+        - ansible.builtin.copy:
+            dest: "{{ bridge_cont_fixture.path }}/home-post-sign-bridge/.local/state/homelab/installations/site-cont/bridge-transaction.json"
+            content: "{{ orig_bri | combine({'stages': {'bridge': {'state': 'done', 'evidence': 'e' * 64}}}, recursive=true) | to_nice_json }}\n"
+            mode: '0600'
+          changed_when: false
+        - ansible.builtin.copy:
+            dest: "{{ bridge_cont_fixture.path }}/home-post-sign-guest/.local/state/homelab/installations/site-cont/ownership.json"
+            content: "{{ (orig_led + [guest_ev | combine({'sha256': guest_ev | homelab_digest})]) | to_nice_json }}\n"
+            mode: '0600'
+          changed_when: false
+
+    - name: Run post-signing tampering refusal checks
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -IB, -m, ansible.cli.playbook, -i, inventory.ini, deploy.yml]
+        chdir: "{{ bridge_cont_fixture.path }}/checkout-b"
+      environment:
+        HOME: "{{ bridge_cont_fixture.path }}/home-{{ item.home }}"
+        HOMELAB_CONT_MODE: source_b_converge
+      register: post_sign_refusals
+      failed_when: false
+      changed_when: false
+      loop:
+        - {home: bad-succ-sig, expect: signature rejected}
+        - {home: post-sign-bridge, expect: signature rejected}
+        - {home: post-sign-guest, expect: cannot be changed on an installed estate}
+      loop_control: {label: "{{ item.home }}"}
+
+    - ansible.builtin.assert:
+        that:
+          - item.rc != 0
+          - "(item.stdout + item.stderr) is search(item.item.expect)"
+      loop: "{{ post_sign_refusals.results }}"
+      loop_control: {label: "{{ item.item.home }}"}
+
+    - name: Interrupt Source B after lineage and replacement prerequisite publication (before allocation)
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -IB, -m, ansible.cli.playbook, -i, inventory.ini, deploy.yml]
+        chdir: "{{ bridge_cont_fixture.path }}/checkout-b"
+      environment:
+        HOME: "{{ bridge_cont_fixture.path }}/home-happy"
+        HOMELAB_CONT_MODE: source_b_interrupt_after_lineage
+      changed_when: false
+
+    - name: Inject guest after lineage publication (before plan.json) in isolated clone and confirm refusal
+      vars:
+        orig_led: "{{ (bridge_cont_fixture.path + '/home-happy/.local/state/homelab/installations/site-cont/ownership.json') | homelab_private_json }}"
+        guest_ev:
+          previous: "{{ orig_led[0].sha256 }}"
+          event: {type: guest, key: debian-a-cp, value: {name: debian-a-cp, cluster: debian-a, role: control-plane}}
+      block:
+        - ansible.builtin.command:
+            argv: [/bin/cp, -Rp, "{{ bridge_cont_fixture.path }}/home-happy", "{{ bridge_cont_fixture.path }}/home-post-lineage-guest"]
+          changed_when: false
+        - ansible.builtin.copy:
+            dest: "{{ bridge_cont_fixture.path }}/home-post-lineage-guest/.local/state/homelab/installations/site-cont/ownership.json"
+            content: "{{ (orig_led + [guest_ev | combine({'sha256': guest_ev | homelab_digest})]) | to_nice_json }}\n"
+            mode: '0600'
+          changed_when: false
+        - ansible.builtin.command:
+            argv: ["{{ ansible_playbook_python }}", -IB, -m, ansible.cli.playbook, -i, inventory.ini, deploy.yml]
+            chdir: "{{ bridge_cont_fixture.path }}/checkout-b"
+          environment:
+            HOME: "{{ bridge_cont_fixture.path }}/home-post-lineage-guest"
+            HOMELAB_CONT_MODE: source_b_converge
+          register: post_lineage_guest_run
+          failed_when: false
+          changed_when: false
+        - ansible.builtin.assert:
+            that:
+              - post_lineage_guest_run.rc != 0
+              - "(post_lineage_guest_run.stdout + post_lineage_guest_run.stderr) is search('cannot be changed on an installed estate')"
+
+    - name: Resume interrupted Source B to full allocation and deployment admission
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -IB, -m, ansible.cli.playbook, -i, inventory.ini, deploy.yml]
+        chdir: "{{ bridge_cont_fixture.path }}/checkout-b"
+      environment:
+        HOME: "{{ bridge_cont_fixture.path }}/home-happy"
+        HOMELAB_CONT_MODE: source_b_converge
+      changed_when: false
+
+    - name: Verify chained pre-allocation continuation (Source A -> Source B -> Source C)
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -IB, -m, ansible.cli.playbook, -i, inventory.ini, deploy.yml]
+        chdir: "{{ bridge_cont_fixture.path }}/{{ item.checkout }}"
+      environment:
+        HOME: "{{ bridge_cont_fixture.path }}/home-chained"
+        HOMELAB_CONT_MODE: "{{ item.mode }}"
+      loop:
+        - {checkout: checkout-b, mode: source_b_interrupt_after_lineage}
+        - {checkout: checkout-c, mode: source_c_converge}
+      loop_control: {label: "{{ item.checkout }}:{{ item.mode }}"}
+      changed_when: false
+
+    - name: Stat historical files in converged Source B and chained Source C homes
+      ansible.builtin.stat:
+        path: "{{ bridge_cont_fixture.path }}/home-{{ item[0] }}/{{ item[1] }}"
+        checksum_algorithm: sha256
+      loop: "{{ ['happy', 'chained'] | product(source_a_digests.keys() | list) | list }}"
+      loop_control: {label: "{{ item[0] }}:{{ item[1] | basename }}"}
+      register: post_converge_stats
+
+    - name: Assert historical journals and signatures remain byte-for-byte unchanged
+      ansible.builtin.assert:
+        that:
+          - item.stat.checksum == source_a_digests[item.item[1]]
+      loop: "{{ post_converge_stats.results }}"
+      loop_control: {label: "{{ item.item[0] }}:{{ item.item[1] | basename }}"}
+
+    - name: Stat absence of duplicate bridge journals on Source B and Source C
+      ansible.builtin.stat:
+        path: "{{ bridge_cont_fixture.path }}/{{ item }}"
+      loop:
+        - "home-happy/.local/state/homelab/installations/site-cont/bridge-transaction-{{ source_b_sha[:12] }}.json"
+        - "home-chained/.local/state/homelab/installations/site-cont/bridge-transaction-{{ source_c_sha[:12] }}.json"
+      register: extra_bridge_stats
+
+    - name: Assert successor lineage bindings, retained prerequisite stages and 6-VM Ubuntu allocation
+      vars:
+        sb_prefix: "{{ source_b_sha[:12] }}"
+        sc_prefix: "{{ source_c_sha[:12] }}"
+        state_b: "{{ bridge_cont_fixture.path }}/home-happy/.local/state/homelab/installations/site-cont"
+        state_c: "{{ bridge_cont_fixture.path }}/home-chained/.local/state/homelab/installations/site-cont"
+        env_b: "{{ (state_b + '/installation-envelope-' + sb_prefix + '.json') | homelab_private_json }}"
+        pre_b: "{{ (state_b + '/prerequisites-' + sb_prefix + '.json') | homelab_private_json }}"
+        lin_b: "{{ (state_b + '/installation-lineage.json') | homelab_private_json }}"
+        plan_b: "{{ (state_b + '/plan.json') | homelab_private_json }}"
+        tx_b: "{{ (state_b + '/transaction.json') | homelab_private_json }}"
+        led_b: "{{ (state_b + '/ownership.json') | homelab_private_json }}"
+        env_c: "{{ (state_c + '/installation-envelope-' + sc_prefix + '.json') | homelab_private_json }}"
+        plan_c: "{{ (state_c + '/plan.json') | homelab_private_json }}"
+        tx_c: "{{ (state_c + '/transaction.json') | homelab_private_json }}"
+        led_c: "{{ (state_c + '/ownership.json') | homelab_private_json }}"
+      ansible.builtin.assert:
+        that:
+          - not extra_bridge_stats.results[0].stat.exists
+          - not extra_bridge_stats.results[1].stat.exists
+          - env_b.scope.source_sha256 == source_b_sha
+          - env_b.scope.continuation.predecessor == source_a_sha
+          - lin_b.scope == env_b.scope
+          - pre_b.stages == ((state_b + '/prerequisites.json') | homelab_private_json).stages
+          - plan_b.binding.source_sha256 == source_b_sha
+          - plan_b.plan.guest_image == 'ubuntu'
+          - plan_b.plan.nodes | length == 6
+          - tx_b.binding.source_sha256 == source_b_sha
+          - tx_b.binding.envelope_scope == env_b.scope
+          - tx_b.stages.pool.state == 'done'
+          - led_b[:1] == source_a_ledger
+          - led_b[1].event.type == 'pool'
+          - env_c.scope.continuation.predecessor == source_b_sha
+          - plan_c.binding.source_sha256 == source_c_sha
+          - tx_c.binding.source_sha256 == source_c_sha
+          - tx_c.stages.pool.state == 'done'
+          - led_c[:1] == source_a_ledger
+          - led_c[1].event.type == 'pool'
+  always:
+    - ansible.builtin.file:
+        path: "{{ bridge_cont_fixture.path }}"
+        state: absent
+      changed_when: false

@@ -1,0 +1,44 @@
+---
+- ansible.builtin.tempfile: {state: directory, prefix: homelab-native-contracts.}
+  register: native_contract_fixture
+- name: Exercise the native package transport and planning refusals
+  block:
+    - ansible.builtin.copy:
+        dest: "{{ native_contract_fixture.path }}/systemd.deb"
+        content: "fixture archive bytes\n"
+        mode: '0600'
+    - ansible.builtin.command:
+        argv: [/usr/bin/tar, -czf, "{{ native_contract_fixture.path }}/valid.tar.gz", -C,
+               "{{ native_contract_fixture.path }}", systemd.deb]
+    - ansible.builtin.copy:
+        dest: "{{ native_contract_fixture.path }}/systemd.deb"
+        content: "changed archive bytes\n"
+        mode: '0600'
+    - ansible.builtin.command:
+        argv: [/usr/bin/tar, -czf, "{{ native_contract_fixture.path }}/tampered.tar.gz", -C,
+               "{{ native_contract_fixture.path }}", systemd.deb]
+    - ansible.builtin.copy:
+        dest: "{{ native_contract_fixture.path }}/foreign.deb"
+        content: "unadmitted archive\n"
+        mode: '0600'
+    - ansible.builtin.command:
+        argv: [/usr/bin/tar, -czf, "{{ native_contract_fixture.path }}/foreign.tar.gz", -C,
+               "{{ native_contract_fixture.path }}", foreign.deb]
+    - ansible.builtin.file:
+        path: "{{ native_contract_fixture.path }}/systemd.deb"
+        state: absent
+    - ansible.builtin.file:
+        path: "{{ native_contract_fixture.path }}/systemd.deb"
+        src: foreign.deb
+        state: link
+    - ansible.builtin.command:
+        argv: [/usr/bin/tar, -czf, "{{ native_contract_fixture.path }}/linked.tar.gz", -C,
+               "{{ native_contract_fixture.path }}", systemd.deb]
+    - ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -IB, "{{ playbook_dir }}/test-native-contracts.py", "{{ native_contract_fixture.path }}"]
+      changed_when: false
+      register: native_contract_result
+    - ansible.builtin.debug: {msg: "{{ native_contract_result.stdout }}"}
+  environment: {COPYFILE_DISABLE: '1'}
+  always:
+    - ansible.builtin.file: {path: "{{ native_contract_fixture.path }}", state: absent}

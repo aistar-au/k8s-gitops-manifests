@@ -1,0 +1,77 @@
+---
+- name: Inspect the original protected-resource witness
+  ansible.builtin.stat: {path: "{{ libvirt_recovery }}/protected-before.json", follow: false}
+  register: libvirt_protected_record
+- ansible.builtin.assert:
+    that: not libvirt_protected_record.stat.exists or (libvirt_protected_record.stat.isreg and
+      libvirt_protected_record.stat.uid == 0 and libvirt_protected_record.stat.mode == '0600')
+- name: Read an existing preservation witness before interrupted migration recovery
+  ansible.builtin.slurp: {src: "{{ libvirt_recovery }}/protected-before.json"}
+  register: libvirt_protected_blob
+  when: libvirt_protected_record.stat.exists
+- name: Capture persistent domain definitions while every image writer is quiescent
+  ansible.builtin.command:
+    argv: ["{{ libvirt_old_cli }}", --readonly, -c, 'qemu:///system', dumpxml, --inactive, "{{ item }}"]
+  loop: "{{ libvirt_original.domains[0] }}"
+  register: libvirt_protected_definitions
+  changed_when: false
+  no_log: true
+  when: not libvirt_protected_record.stat.exists
+- ansible.builtin.set_fact:
+    libvirt_protected_disk_paths: "{{ libvirt_protected_definitions.results | map(attribute='stdout') | list | homelab_domain_paths }}"
+  when: not libvirt_protected_record.stat.exists
+- ansible.builtin.stat: {path: "{{ item }}", follow: true}
+  loop: "{{ libvirt_protected_disk_paths | default([]) }}"
+  register: libvirt_protected_disk_stats
+  when: not libvirt_protected_record.stat.exists
+- name: Inspect complete image backing chains without changing image contents
+  ansible.builtin.command:
+    argv: [/usr/bin/qemu-img, info, --output=json, --backing-chain, "{{ item.item }}"]
+  loop: "{{ libvirt_protected_disk_stats.results | default([]) }}"
+  when: not libvirt_protected_record.stat.exists and item.stat.isreg
+  register: libvirt_protected_chains
+  changed_when: false
+- name: Inventory retained definitions, credentials, NVRAM and TPM state
+  ansible.builtin.find:
+    paths: [/etc/libvirt/qemu, /etc/libvirt/secrets, /etc/libvirt/storage,
+            /etc/pki/libvirt, /var/lib/libvirt/qemu/nvram, /var/lib/libvirt/swtpm]
+    recurse: true
+    hidden: true
+    follow: false
+    file_type: any
+  register: libvirt_protected_files
+  no_log: true
+  when: not libvirt_protected_record.stat.exists
+- name: Bind protected paths to the retained snapshot on recovery
+  ansible.builtin.set_fact:
+    libvirt_protection_paths: "{{ (libvirt_protected_blob.content | b64decode | from_json).paths
+      if libvirt_protected_record.stat.exists else
+      (libvirt_protected_disk_paths + (libvirt_protected_chains.results | selectattr('stdout', 'defined')
+        | map(attribute='stdout') | list | homelab_backing_paths) +
+        (libvirt_protected_files.files | rejectattr('isdir') | map(attribute='path') | list)) | unique | sort }}"
+- name: Observe protected bytes, numeric owners and ACLs through read-only Python
+  ansible.builtin.command:
+    argv: ["{{ ansible_playbook_python }}", -IB, "{{ homelab_checkout }}/ansible/libvirt_protection.py"]
+    stdin: "{{ {'paths': libvirt_protection_paths, 'mutation_paths': libvirt_payload.keys() | list,
+      'accounts': ['libvirt-qemu']} | to_json }}"
+  register: libvirt_protected_observation
+  changed_when: false
+  no_log: true
+- name: Preserve the first quiescent resource witness without rewriting it on recovery
+  ansible.builtin.copy:
+    dest: "{{ libvirt_recovery }}/protected-before.json"
+    content: "{{ {'contract': libvirt_contract.sha256, 'paths': libvirt_protection_paths,
+      'observation': libvirt_protected_observation.stdout | from_json} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0600'
+    force: false
+- ansible.builtin.slurp: {src: "{{ libvirt_recovery }}/protected-before.json"}
+  register: libvirt_protected_expected
+- name: Require preserved VM data, keys, ACLs and numeric identities before starting guests
+  ansible.builtin.assert:
+    that:
+      - (libvirt_protected_expected.content | b64decode | from_json).contract == libvirt_contract.sha256
+      - (libvirt_protected_expected.content | b64decode | from_json).observation == libvirt_protected_observation.stdout | from_json
+    fail_msg: Migration changed or lost a protected resource; retain its recovery witness and keep guests quiescent.
+  no_log: true

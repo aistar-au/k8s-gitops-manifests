@@ -1,0 +1,53 @@
+---
+- name: Inspect default ifupdown configuration without changing the global service
+  ansible.builtin.stat: {path: /etc/network/interfaces, follow: false}
+  register: bridge_interfaces_file
+- ansible.builtin.find:
+    paths: /etc/network/interfaces.d
+    file_type: file
+    hidden: true
+  register: bridge_interfaces_parts
+- ansible.builtin.set_fact:
+    bridge_ifupdown_changes: []
+    bridge_ifupdown_names: "{{ [stage.lan.uplink, 'br-lan'] + (stage.lan.additional_interfaces | default({})).keys() | list }}"
+- ansible.builtin.assert:
+    that: not bridge_interfaces_file.stat.exists or bridge_interfaces_file.stat.isreg | default(false)
+    fail_msg: The default ifupdown source requires a supported regular-file handover.
+- ansible.builtin.slurp: {src: "{{ item.path }}"}
+  loop: "{{ ([bridge_interfaces_file.stat] if bridge_interfaces_file.stat.isreg | default(false) else []) + bridge_interfaces_parts.files }}"
+  register: bridge_interfaces_contents
+  no_log: true
+- name: Derive only automatic activation changes for the owned NICs
+  ansible.builtin.assert:
+    that: item.item.uid == 0
+    fail_msg: A scoped ifupdown activation entry has an unrecorded configuration owner.
+  loop: "{{ bridge_interfaces_contents.results }}"
+  when: item.content | b64decode != (item.content | b64decode | homelab_ifupdown_release(bridge_ifupdown_names))
+  no_log: true
+- name: Derive the scoped activation projection without replacing unrelated configuration
+  ansible.builtin.set_fact:
+    bridge_ifupdown_changes: "{{ bridge_ifupdown_changes + [{'path': item.source, 'mode': item.item.mode,
+      'before': item.content, 'after': proposed, 'after_sha256': proposed | hash('sha256')}] }}"
+  vars:
+    proposed: "{{ item.content | b64decode | homelab_ifupdown_release(bridge_ifupdown_names) }}"
+  loop: "{{ bridge_interfaces_contents.results }}"
+  when: item.content | b64decode != proposed
+  no_log: true
+- name: Preserve the original scoped ifupdown activation before its first change
+  ansible.builtin.copy:
+    dest: "{{ bridge_directory }}/ifupdown-before.json"
+    content: "{{ bridge_ifupdown_changes | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0600'
+    force: false
+  when: bridge_ifupdown_changes | length > 0
+  no_log: true
+- name: Remove automatic ifupdown ownership of the selected NICs while preserving other stanzas
+  ansible.builtin.copy:
+    dest: "{{ item.path }}"
+    content: "{{ item.after }}"
+    mode: "{{ item.mode }}"
+    follow: false
+  loop: "{{ bridge_ifupdown_changes }}"
+  no_log: true

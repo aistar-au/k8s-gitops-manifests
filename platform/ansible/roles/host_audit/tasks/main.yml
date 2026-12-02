@@ -1,0 +1,61 @@
+---
+- name: Inspect enrolled account and hypervisor prerequisites
+  ansible.builtin.command:
+    argv: "{{ item }}"
+    expand_argument_vars: false
+  loop:
+    - [/usr/bin/dpkg, --print-architecture]
+    - [/usr/bin/dpkg, --audit]
+    - [/usr/bin/dpkg-query, -W, '-f=${db:Status-Abbrev} ${Package} ${Version}\n']
+    - [/usr/bin/ps, -eo, 'comm=']
+    - [/usr/bin/systemctl, list-units, '--type=service,socket', --all, --plain, --no-legend, 'virt*', 'libvirt*']
+    - [/usr/bin/ls, -ld, --, /etc/libvirt, /var/lib/libvirt, /run/libvirt, /opt/homelab/libvirt]
+    - [/usr/bin/id, -un]
+    - [/usr/bin/test, -e, /usr/sbin/policy-rc.d]
+    - [/usr/bin/test, -L, /usr/sbin/policy-rc.d]
+  changed_when: false
+  failed_when: false
+  register: audit
+  no_log: true
+
+- name: Require successful package database and process observations
+  ansible.builtin.assert:
+    that: audit.results[0:4] | rejectattr('rc', 'equalto', 0) | list | length == 0
+    fail_msg: Unable to read the Debian architecture, dpkg audit, package inventory or process inventory.
+
+- name: Record host prerequisite observations
+  ansible.builtin.set_fact:
+    homelab_result:
+      architecture: "{{ audit.results[0].stdout }}"
+      dpkg_audit: "{{ audit.results[1].stdout }}"
+      packages: "{{ audit.results[2].stdout_lines }}"
+      processes: "{{ audit.results[3].stdout_lines | select('match', '^(qemu|virtqemud|libvirtd|virtnetworkd|virtstoraged)') | list }}"
+      services: "{{ audit.results[4].stdout_lines }}"
+      paths: "{{ audit.results[5].stdout_lines }}"
+      account: "{{ audit.results[6].stdout }}"
+      activation_policy: "{{ audit.results[7].rc != 1 or audit.results[8].rc != 1 }}"
+
+- name: Observe exact libvirt unit overrides for source-bound review
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    checksum_algorithm: sha256
+  loop: "{{ stage.override_paths | default([]) }}"
+  register: package_override
+  no_log: true
+
+- name: Require review candidates to be root-owned units
+  ansible.builtin.assert:
+    that:
+      - item.stat.uid == 0
+      - item.stat.islnk or (item.stat.isreg and not item.stat.wgrp and not item.stat.woth)
+  loop: "{{ package_override.results | selectattr('stat.exists') }}"
+  no_log: true
+
+- name: Return precise identities of existing service and socket overrides
+  ansible.builtin.set_fact:
+    homelab_result: >-
+      {{ homelab_result | combine({'unit_overrides': (homelab_result.unit_overrides | default({})) |
+      combine({item.item: ({'link': item.stat.lnk_target} if item.stat.islnk else {'sha256': item.stat.checksum})})}) }}
+  loop: "{{ package_override.results | selectattr('stat.exists') }}"
+  no_log: true

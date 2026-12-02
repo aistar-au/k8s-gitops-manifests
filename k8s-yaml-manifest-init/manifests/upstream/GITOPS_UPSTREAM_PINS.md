@@ -4,7 +4,7 @@ The following official upstream releases, digests, and CRD schemas were verified
 All PR #41 custom resources (`BGPConfiguration`, `BGPPeer`, `BGPFilter`, `IPPool`, `GatewayClass`,
 `EnvoyProxy`, `Gateway`, `ReferenceGrant`, `HTTPRoute`) passed strict OpenAPI v3 validation
 (10/10 passed, 0 failed) against the extracted upstream CRDs from Calico `v3.33.0`,
-Envoy Gateway `v1.10.0`, and Gateway API `v1.6.3`.
+Envoy Gateway `v1.10.0`, and Gateway API `v1.6.1`.
 
 ## 1. Flux v2 `v2.10.1` (Two Controllers Only)
 
@@ -22,7 +22,7 @@ flux install \
 echo "a107a9479aad7b177b61e2b400e3e73e62de2bf8e2d6de3f8f7f465962a1e9a5  k8s-yaml-manifest-init/manifests/upstream/flux/install.yaml" | sha256sum -c -
 ```
 
-## 2. Envoy Gateway `v1.10.0` (Includes Gateway API v1.6.3 CRDs)
+## 2. Envoy Gateway `v1.10.0` (Includes Gateway API v1.6.1 CRDs)
 
 - Release: https://github.com/envoyproxy/gateway/releases/tag/v1.10.0
 - Asset URL: https://github.com/envoyproxy/gateway/releases/download/v1.10.0/install.yaml

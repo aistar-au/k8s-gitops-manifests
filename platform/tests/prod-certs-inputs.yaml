@@ -1,0 +1,169 @@
+---
+- name: Allocate private production certificate command fixtures
+  ansible.builtin.tempfile: {state: directory, prefix: homelab-certs-test.}
+  register: prod_certs_test
+
+- name: Exercise production certificate selection and shared-resource protection offline
+  vars:
+    all_prod_domains: "{{ (lookup('file', playbook_dir + '/prod-certs.yaml') | from_yaml)[0].vars.all_prod_domains }}"
+    requested_domains: [second.example.test, third.example.test]
+    cert_namespace: nginx-ingress
+    issuer_namespace: cert-manager
+    field_manager: homelab-certs-test
+    cf_api_token: offline-fixture-token-not-a-secret
+    kubeconfig_path: "{{ prod_certs_test.path }}/config"
+    kubectl_bin: "{{ prod_certs_test.path }}/kubectl"
+    cert_test_log: "{{ prod_certs_test.path }}/calls"
+    fixture_issuer: "{{ lookup('file', playbook_dir + '/fixtures/legacy-site/clusters/debian-a/infrastructure/cert-manager/cluster-issuer.yaml') | from_yaml }}"
+  environment:
+    CERT_TEST_LOG: "{{ cert_test_log }}"
+    CERT_TEST_MODE: "{{ cert_test_mode | default('ready') }}"
+  block:
+    - name: Bind all Kubernetes commands to a disposable offline probe
+      ansible.builtin.copy:
+        dest: "{{ kubectl_bin }}"
+        mode: '0700'
+        content: |
+          #!/bin/sh
+          set -eu
+          printf '%s\n' "$*" >> "$CERT_TEST_LOG"
+          case " $* " in
+            *" get crd certificates.cert-manager.io "*)
+              case "$CERT_TEST_MODE" in
+                api-error) printf 'fixture API authorization failure\n' >&2; exit 7 ;;
+                absent) exit 0 ;;
+                *) printf 'customresourcedefinition.apiextensions.k8s.io/certificates.cert-manager.io\n' ;;
+              esac ;;
+            *" get namespace "*) printf 'namespace/present\n' ;;
+            *" get secret cloudflare-api-token "*)
+              if [ "$CERT_TEST_MODE" = wrong-token ]; then
+                printf '%s\n' '{{ {"kind": "Secret", "type": "Opaque", "metadata": {"name": "cloudflare-api-token", "namespace": issuer_namespace}, "data": {"api-token": "different-offline-token" | b64encode}} | to_json }}'
+              else
+                printf '%s\n' '{{ {"kind": "Secret", "type": "Opaque", "metadata": {"name": "cloudflare-api-token", "namespace": issuer_namespace}, "data": {"api-token": cf_api_token | b64encode}} | to_json }}'
+              fi ;;
+            *" get clusterissuer letsencrypt-prod "*)
+              if [ "$CERT_TEST_MODE" = wrong-issuer ]; then
+                printf '%s\n' '{{ fixture_issuer | combine({"spec": {"acme": {"server": "https://acme-staging.invalid/directory"}}}, recursive=true) | to_json }}'
+              else
+                printf '%s\n' '{{ fixture_issuer | to_json }}'
+              fi ;;
+            *" get secret letsencrypt-prod-account "*) printf 'secret/letsencrypt-prod-account\n' ;;
+            *" rollout status "*) printf 'fixture deployment available\n' ;;
+            *" apply "*)
+              input=''
+              while [ "$#" -gt 0 ]; do
+                if [ "$1" = -f ]; then shift; input=$1; break; fi
+                shift
+              done
+              if [ "$input" = - ]; then
+                body=$(cat)
+                case "$body" in
+                  *'"kind": "Namespace"'*) printf 'stdin:Namespace\n' >> "$CERT_TEST_LOG" ;;
+                  *'"kind": "Secret"'*) printf 'stdin:Secret\n' >> "$CERT_TEST_LOG" ;;
+                  *) printf 'unexpected stdin manifest\n' >&2; exit 8 ;;
+                esac
+              elif [ ! -f "$input" ]; then
+                printf 'unexpected manifest path\n' >&2; exit 9
+              fi ;;
+            *) printf 'unexpected fixture command\n' >&2; exit 10 ;;
+          esac
+
+    - name: Refuse empty, unknown, mixed, and duplicate domain selections
+      ansible.builtin.include_tasks: fixtures/prod-certs-invalid-selection.yaml
+      loop:
+        - []
+        - ['']
+        - [unknown.example.test]
+        - [second.example.test, unknown.example.test]
+        - [second.example.test, second.example.test]
+      loop_control: {loop_var: invalid_selection}
+
+    - name: Prove rejected selections issued no Kubernetes command
+      ansible.builtin.stat: {path: "{{ cert_test_log }}"}
+      register: cert_selection_log
+    - ansible.builtin.assert:
+        that: not cert_selection_log.stat.exists
+
+    - name: Accept the two-domain selection
+      ansible.builtin.include_tasks: prod-certs-selection.yaml
+    - ansible.builtin.assert:
+        that: not prod_certs_bootstrap_shared
+
+    - name: Execute the production shared-dependency tasks for the filtered run
+      ansible.builtin.include_tasks: prod-certs-shared.yaml
+
+    - name: Prove filtered issuance only observes shared dependencies
+      ansible.builtin.assert:
+        that:
+          - "' apply ' not in calls"
+          - "'get secret cloudflare-api-token' in calls"
+          - "'get clusterissuer letsencrypt-prod' in calls"
+          - "'get secret letsencrypt-prod-account' in calls"
+          - "'rollout status deployment/cert-manager-webhook' in calls"
+      vars:
+        calls: "{{ lookup('file', cert_test_log) }}"
+
+    - name: Refuse absent shared infrastructure during filtered issuance
+      vars: {cert_test_mode: absent}
+      block:
+        - ansible.builtin.include_tasks: prod-certs-shared.yaml
+        - ansible.builtin.fail: {msg: A filtered run accepted missing cert-manager.}
+      rescue:
+        - ansible.builtin.assert:
+            that: ansible_failed_task.name == 'Require existing cert-manager before a filtered run'
+
+    - name: Refuse token replacement during filtered issuance
+      vars: {cert_test_mode: wrong-token}
+      block:
+        - ansible.builtin.include_tasks: prod-certs-shared.yaml
+        - ansible.builtin.fail: {msg: A filtered run accepted a different shared token.}
+      rescue:
+        - ansible.builtin.assert:
+            that: ansible_failed_task.name == 'Require the installed token to match before selected-domain issuance'
+
+    - name: Refuse issuer-policy replacement during filtered issuance
+      vars: {cert_test_mode: wrong-issuer}
+      block:
+        - ansible.builtin.include_tasks: prod-certs-shared.yaml
+        - ansible.builtin.fail: {msg: A filtered run accepted a different shared issuer.}
+      rescue:
+        - ansible.builtin.assert:
+            that: ansible_failed_task.name == 'Require the existing issuer to use the expected production account and DNS solver'
+
+    - name: Prove every filtered refusal preserved shared resources
+      ansible.builtin.assert:
+        that: "' apply ' not in lookup('file', cert_test_log)"
+
+    - name: Select all domains for explicit shared bootstrap
+      ansible.builtin.include_tasks: prod-certs-selection.yaml
+      vars:
+        requested_domains: "{{ all_prod_domains | map(attribute='name') | list }}"
+    - ansible.builtin.assert:
+        that: prod_certs_bootstrap_shared
+
+    - name: Refuse a failed CRD lookup instead of installing over an API error
+      vars: {cert_test_mode: api-error}
+      block:
+        - ansible.builtin.include_tasks: prod-certs-shared.yaml
+        - ansible.builtin.fail: {msg: A failed API lookup was treated as absent cert-manager.}
+      rescue:
+        - ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Check whether cert-manager CRDs are already installed'
+              - ansible_failed_result.rc == 7
+              - "' apply ' not in lookup('file', cert_test_log)"
+
+    - name: Exercise shared bootstrap after a successful absent CRD lookup
+      vars: {cert_test_mode: absent}
+      block:
+        - ansible.builtin.include_tasks: prod-certs-shared.yaml
+        - ansible.builtin.assert:
+            that:
+              - calls.splitlines() | select('search', ' apply ') | list | length == 4
+              - calls.splitlines() | select('equalto', 'stdin:Namespace') | list | length == 1
+              - calls.splitlines() | select('equalto', 'stdin:Secret') | list | length == 1
+          vars:
+            calls: "{{ lookup('file', cert_test_log) }}"
+  always:
+    - name: Remove private production certificate fixtures
+      ansible.builtin.file: {path: "{{ prod_certs_test.path }}", state: absent}

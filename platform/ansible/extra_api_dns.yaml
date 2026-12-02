@@ -1,0 +1,16 @@
+---
+- name: Observe the additional API name independently of its completed journal
+  ansible.builtin.include_tasks: observe_dns_record.yaml
+  vars:
+    dns_record: {resolver: "{{ launch.data.api_dns.resolver }}", fqdn: "{{ extra_api_item.fqdn }}", address: "{{ guest_evidence[cp].address }}"}
+- name: Reconcile the additional API certificate name against its authenticated lease
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job:
+      role: r4_api_dns
+      name: "api-dns-{{ cluster }}-{{ extra_api_item.key }}"
+      targets: "{{ launch.data.api_dns.targets }}"
+      phase: "{{ phase }}"
+      observation: {needs_apply: "{{ not r4_dns_current.converged }}"}
+      args: {cluster: "{{ cluster }}", fqdn: "{{ extra_api_item.fqdn }}", address: "{{ guest_evidence[cp].address }}",
+             resolver: "{{ launch.data.api_dns.resolver }}"}

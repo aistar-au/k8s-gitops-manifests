@@ -1,0 +1,13 @@
+---
+flannel-backend: none
+disable-network-policy: true
+disable:
+- traefik
+- servicelb
+- local-storage
+disable-helm-controller: true
+snapshotter: overlayfs
+cluster-cidr: 172.20.0.0/16
+service-cidr: 172.21.0.0/16
+cluster-dns: 172.21.0.10
+secrets-encryption: true

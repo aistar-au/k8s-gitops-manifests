@@ -1,0 +1,84 @@
+---
+- name: Admit the signed worker resize and retirement against the verified deployment and ledger
+  homelab_admit_compaction: &compaction_inputs
+    machine_id: "{{ context.debian_facts.machine_id }}"
+    locks: "{{ context.locks }}"
+    desired: "{{ desired_sha }}"
+    host_packages: "{{ host_packages }}"
+    estate: "{{ estate }}"
+    facts: "{{ context.debian_facts }}"
+  register: compact
+  no_log: true
+
+- ansible.builtin.include_tasks: publish_checkpoint.yaml
+  vars: {checkpoint: "{{ compact }}"}
+  when: compact.documents | default({}) | length > 0
+
+- name: Use the enrolled grant to sign the exact compact request
+  when: compact.data.signing is defined
+  block:
+    - ansible.builtin.include_tasks: sign_request.yaml
+      vars: {signing: "{{ compact.data.signing }}"}
+    - homelab_admit_compaction: *compaction_inputs
+      register: signed_compaction
+      no_log: true
+    - ansible.builtin.include_tasks: publish_checkpoint.yaml
+      vars: {checkpoint: "{{ signed_compaction }}"}
+      when: signed_compaction.documents | default({}) | length > 0
+    - ansible.builtin.set_fact: {compact: "{{ signed_compaction }}"}
+      no_log: true
+
+- name: Resume exact worker retirements and resizes in the signed order
+  when: compact.data is not none and not compact.data.completed
+  vars:
+    compaction_verification: true
+    phase: "{{ compact.data.base_phase }}"
+    allocation: {data: "{{ compact.data.seal }}"}
+  block:
+    - ansible.builtin.assert:
+        that:
+          - pool_observation.path_exists
+          - pool | homelab_verify_pool((estate | homelab_libvirt_records)[1], true)
+    - ansible.builtin.include_tasks: keys.yaml
+    - ansible.builtin.set_fact:
+        prior_dhcp: "{{ (context.state + '/guest-dhcp-current.json') | homelab_private_json }}"
+        missing_macs: {}
+      no_log: true
+    - ansible.builtin.assert:
+        that:
+          - prior_dhcp.plan_sha256 == compact.data.seal.plan.sha256
+          - prior_dhcp.source_sha256 == context.source
+    - ansible.builtin.include_tasks: retire_worker.yaml
+      loop: "{{ compact.data.phase.binding.retire | default([]) }}"
+      loop_control: {loop_var: retire, label: "{{ retire.name }}"}
+      vars:
+        retire_stage: "{{ retire | homelab_retire_stage_name }}"
+    - ansible.builtin.include_tasks: compact_worker.yaml
+      loop: "{{ compact.data.phase.binding.resize }}"
+      loop_control: {loop_var: resize, label: "{{ resize.name }}"}
+      vars:
+        memory_stage: "{{ resize | homelab_stage_name }}"
+    - name: Reobserve libvirt inventory after worker reconciliation
+      ansible.builtin.include_tasks: apply_stage.yaml
+      vars:
+        job: {role: libvirt_inventory, targets: "{{ debian }}"}
+      when: (compact.data.phase.binding.retire | default([]) | length) > 0
+    - ansible.builtin.set_fact:
+        estate: "{{ role_result.data[host_id] }}"
+      when: (compact.data.phase.binding.retire | default([]) | length) > 0
+      no_log: true
+    - name: Seal compact ownership after serial live read-back
+      homelab_record_owner:
+        kind: compaction
+        key: "{{ compact.data.phase.binding.memory_intent_sha256 }}"
+        value: "{{ compact.data.phase }}"
+      register: ownership_update
+      no_log: true
+    - ansible.builtin.include_tasks: publish_checkpoint.yaml
+      vars: {checkpoint: "{{ ownership_update }}"}
+      when: ownership_update.documents | length > 0
+    - ansible.builtin.set_fact:
+        domains: "{{ (estate | homelab_libvirt_records)[0] }}"
+        cluster_evidence: {}
+        guest_evidence: {}
+      no_log: true

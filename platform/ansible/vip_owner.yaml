@@ -1,0 +1,11 @@
+---
+- name: Wait for exclusive ownership using every ingress worker's native state
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: local_probe, targets: "{{ dict(ingress_guests | zip(ingress_guests | map('extract', guests))) }}", timeout: 65,
+          args: {commands: [[/usr/sbin/ip, -j, address, show, dev, lan0]], vip: "{{ vip.address }}", owner: "{{ expected_owner }}-w1"}}
+
+- name: Verify production HTTPS through the observed VIP owner
+  ansible.builtin.include_tasks: https.yaml
+  vars:
+    https_owners: "{{ {vip.address: expected_owner} }}"

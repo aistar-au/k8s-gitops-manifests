@@ -1,0 +1,6 @@
+---
+# Keep the exact memory-specific effect authority, not another executor.
+- name: Reconcile memory through the existing guest role
+  ansible.builtin.include_role:
+    name: kvm_guest
+    tasks_from: resize

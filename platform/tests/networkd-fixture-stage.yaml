@@ -1,0 +1,65 @@
+---
+- name: Bind the native fixture stage to its exact machine and source
+  ansible.builtin.command: {argv: [/usr/bin/cat, /etc/machine-id]}
+  delegate_to: "{{ fixture_target | default('networkd-fixture.internal') }}"
+  changed_when: false
+  register: fixture_machine
+- ansible.builtin.set_fact:
+    fixture_binding:
+      installation: "{{ fixture_id }}"
+      debian_machine_id: "{{ fixture_machine.stdout }}"
+      source_sha256: "{{ homelab_checkout | homelab_source_digest }}"
+      role: "{{ fixture_role }}"
+      inputs_sha256: "{{ fixture_inputs | homelab_digest }}"
+- ansible.builtin.set_fact:
+    fixture_request:
+      "{{ fixture_binding | combine({'nonce': (fixture_id + fixture_role + (fixture_inputs | homelab_digest)) | hash('md5'),
+      'effects': [fixture_effect], 'expires': now(utc=true, fmt='%Y-%m-%dT23:59:59+00:00')}) }}"
+    fixture_request_path: "{{ fixture_work.path }}/request-{{ fixture_binding | homelab_digest }}.json"
+- ansible.builtin.copy:
+    dest: "{{ fixture_request_path }}"
+    content: "{{ fixture_request | to_nice_json }}\n"
+    mode: '0600'
+    force: false
+- ansible.builtin.command:
+    argv: [/usr/bin/ssh-keygen, -Y, sign, -f, "{{ fixture_work.path }}/approval", -n, homelab-deploy, "{{ fixture_request_path }}"]
+    creates: "{{ fixture_request_path }}.sig"
+- ansible.builtin.set_fact:
+    stage_ticket:
+      data:
+        role: "{{ fixture_role }}"
+        stage: "{{ fixture_role }}"
+        source: "{{ fixture_binding.source_sha256 }}"
+        inputs: "{{ fixture_inputs }}"
+        targets: ["{{ fixture_target | default('networkd-fixture.internal') }}"]
+        endpoints: "{{ {fixture_target | default('networkd-fixture.internal'):
+          {'ansible_host': '127.0.0.1', 'ansible_port': fixture_port}} }}"
+        receipt: "{{ fixture_request_path }}"
+        identity:
+          binding: "{{ fixture_binding }}"
+          nonce: "{{ fixture_request.nonce }}"
+          receipt_sha256: "{{ lookup('file', fixture_request_path, rstrip=false) | hash('sha256') }}"
+      authority:
+        document: "{{ lookup('file', fixture_request_path, rstrip=false) }}"
+        signature: "{{ lookup('file', fixture_request_path + '.sig', rstrip=false) }}"
+        signers: "homelab-fixture {{ lookup('file', fixture_work.path + '/approval.pub') }}\n"
+        principal: homelab-fixture
+    stage_target: "{{ fixture_target | default('networkd-fixture.internal') }}"
+    job: {role: "{{ fixture_role }}", timeout: "{{ fixture_timeout | default(600) }}",
+          observation: "{{ fixture_observation | default({}) }}"}
+    bridge_directory: /var/lib/homelab/bridge
+  no_log: true
+- name: Execute the production target adapter with the fixture's signed authority
+  block:
+    - ansible.builtin.include_tasks: ../ansible/target_execute.yaml
+  rescue:
+    - name: Read the disposable fixture's native target diagnostics
+      ansible.builtin.command:
+        argv: [/usr/bin/journalctl, --no-pager, -n, '100', -u, homelab-effect.service,
+               -u, homelab-bridge-dispatch.service, -u, homelab-bridge-rollback.service]
+      delegate_to: "{{ fixture_target | default('networkd-fixture.internal') }}"
+      become: true
+      register: fixture_failure_journal
+      changed_when: false
+    - ansible.builtin.debug: {var: fixture_failure_journal.stdout_lines}
+    - ansible.builtin.fail: {msg: The native target adapter failed in the isolated fixture.}

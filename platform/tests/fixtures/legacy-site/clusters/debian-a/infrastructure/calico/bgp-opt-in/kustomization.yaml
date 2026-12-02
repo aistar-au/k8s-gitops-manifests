@@ -1,0 +1,27 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Replace the default Calico base under the SAME Flux inventory owner.
+# Do not reconcile the default BGPConfiguration from a second Kustomization.
+# Reference ../bgpconfiguration.yaml directly (referencing `..` triggers a Kustomize directory cycle).
+resources:
+  - ../bgpconfiguration.yaml
+  - bgppeer.yaml
+  - bgpfilter.yaml
+  - ippool.yaml
+patches:
+  - target:
+      group: crd.projectcalico.org
+      version: v1
+      kind: BGPConfiguration
+      name: default
+    patch: |-
+      apiVersion: crd.projectcalico.org/v1
+      kind: BGPConfiguration
+      metadata:
+        name: default
+      spec:
+        asNumber: ${BGP_CLUSTER_ASN}
+        nodeToNodeMeshEnabled: true
+        serviceLoadBalancerAggregation: Disabled
+        serviceLoadBalancerIPs:
+          - cidr: "${GATEWAY_VIP}/32"

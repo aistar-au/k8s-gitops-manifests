@@ -1,0 +1,86 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: ci-controllers
+  namespace: flux-system
+spec:
+  interval: 1m
+  timeout: 2m
+  path: ./tests/fixtures/ci-flux/controllers
+  sourceRef:
+    kind: GitRepository
+    name: ci-source
+  prune: true
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: ci-config
+  namespace: flux-system
+spec:
+  interval: 1m
+  timeout: 2m
+  path: ./tests/fixtures/ci-flux/config
+  sourceRef:
+    kind: GitRepository
+    name: ci-source
+  prune: true
+  wait: true
+  dependsOn:
+    - name: ci-controllers
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: ci-vars
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: ci-domains
+  namespace: flux-system
+spec:
+  interval: 1m
+  timeout: 2m
+  path: ./tests/fixtures/ci-flux/domains
+  sourceRef:
+    kind: GitRepository
+    name: ci-source
+  prune: true
+  wait: true
+  dependsOn:
+    - name: ci-config
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: ci-ingress
+  namespace: flux-system
+spec:
+  interval: 1m
+  timeout: 2m
+  path: ./tests/fixtures/ci-flux/ingress
+  sourceRef:
+    kind: GitRepository
+    name: ci-source
+  prune: true
+  wait: true
+  dependsOn:
+    - name: ci-domains
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: ci-apps
+  namespace: flux-system
+spec:
+  interval: 1m
+  timeout: 2m
+  path: ./tests/fixtures/ci-flux/apps
+  sourceRef:
+    kind: GitRepository
+    name: ci-source
+  prune: true
+  wait: true
+  dependsOn:
+    - name: ci-ingress

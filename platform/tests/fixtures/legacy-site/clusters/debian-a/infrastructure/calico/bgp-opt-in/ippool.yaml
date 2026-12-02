@@ -1,0 +1,16 @@
+apiVersion: crd.projectcalico.org/v1
+kind: IPPool
+metadata:
+  name: gateway-vip-pool
+spec:
+  # The workload IPPool remains bootstrap-owned. This pool is only for the
+  # explicitly approved, DHCP-excluded IPv4 service address.
+  cidr: "${GATEWAY_VIP}/32"
+  blockSize: 32
+  ipipMode: Never
+  vxlanMode: Never
+  natOutgoing: false
+  assignmentMode: Manual
+  allowedUses:
+    - LoadBalancer
+  nodeSelector: all()

@@ -1,0 +1,21 @@
+---
+- name: Refuse retired VRRP and F5 gateway effects in the public export
+  ansible.builtin.fail:
+    msg: >-
+      RETIRED_GATEWAY: this retained source is syntax and regression coverage only.
+      The current gateway contract uses Calico BGP, FRR/ECMP and Envoy Gateway.
+- name: Recheck scoped controller authorization at role entry
+  homelab_stage:
+    expected_roles: [site_images]
+  no_log: true
+  tags: [always]
+
+- name: Load the selected ingress and site image digests
+  ansible.builtin.include_role:
+    name: guest_runtime
+    tasks_from: images
+
+- name: Record the verified local site image names
+  ansible.builtin.set_fact:
+    homelab_result:
+      imports: "{{ stage.image_refs | sort }}"

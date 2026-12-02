@@ -1,0 +1,19 @@
+---
+- name: Read addresses already assigned on the enrolled host
+  ansible.builtin.command:
+    argv: [/usr/sbin/ip, -j, -4, address, show]
+  register: vip_host_addresses
+  changed_when: false
+
+- name: Check for a live LAN claimant before assigning either service address
+  become: true
+  ansible.builtin.command:
+    argv: "{{ ['/usr/bin/python3', '-I', '-c', lookup('ansible.builtin.file', 'probe.py')] + stage.addresses }}"
+  register: vip_probe
+  changed_when: false
+
+- name: Return observed conflicting addresses
+  ansible.builtin.set_fact:
+    homelab_result:
+      claimed: "{{ ((vip_host_addresses.stdout | from_json | map(attribute='addr_info') | flatten
+        | map(attribute='local') | list | intersect(stage.addresses)) + vip_probe.stdout_lines) | unique }}"

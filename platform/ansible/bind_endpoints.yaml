@@ -1,0 +1,16 @@
+---
+- name: Bind {{ job.role }} to its reviewed endpoints
+  ansible.builtin.add_host:
+    name: "{{ endpoint.key }}"
+    groups: "{{ endpoint_group | default(omit) }}"
+    ansible_connection: "{{ endpoint.value.ansible_connection }}"
+    ansible_python_interpreter: "{{ endpoint.value.ansible_python_interpreter }}"
+    ansible_host: "{{ endpoint.value.ansible_host | default(omit) }}"
+    ansible_user: "{{ endpoint.value.ansible_user | default(omit) }}"
+    ansible_become: "{{ endpoint.value.ansible_become | default(omit) }}"
+    ansible_ssh_private_key_file: "{{ endpoint.value.ansible_ssh_private_key_file | default(omit) }}"
+    ansible_ssh_common_args: "{{ endpoint.value.ansible_ssh_common_args | default(omit) }}"
+  loop: "{{ (job.targets | combine(job.delegates | default({}))) | dict2items }}"
+  loop_control: {loop_var: endpoint}
+  no_log: true
+  changed_when: false

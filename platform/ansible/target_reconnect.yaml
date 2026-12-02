@@ -1,0 +1,7 @@
+---
+- name: Reconnect after the admitted transition or its bounded automatic rollback
+  ansible.builtin.wait_for_connection:
+    timeout: "{{ ({} | homelab_bridge_timing).reconnect if stage_ticket.data.role == 'bridge_apply' else 90 }}"
+    connect_timeout: 5
+    sleep: 2
+  delegate_to: "{{ execution_target | default(stage_target) }}"

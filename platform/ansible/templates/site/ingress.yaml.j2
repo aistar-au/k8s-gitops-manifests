@@ -1,0 +1,23 @@
+{% set namespace_manifest = './nginx-ingress/ns-and-sa.yaml' %}
+{% for name in [namespace_manifest] + (ingress_pins | reject('equalto', namespace_manifest) | list) %}
+{% set raw = lookup('ansible.builtin.file', upstream + '/' + name, rstrip=false) %}
+{% if name.endswith('/nginx-ingress.yaml') %}
+{% set ingress = raw | from_yaml %}
+{% set container = ingress.spec.template.spec.containers | first %}
+{% set ports = [] %}
+{% for port in container.ports %}
+{%   set _ = ports.append({'name': port.name, 'containerPort': port.containerPort}) %}
+{% endfor %}
+{% set args = container.args | reject('match', '^(-report-ingress-status|-external-service)') | list %}
+{% set settings = {'hostNetwork': true, 'dnsPolicy': 'ClusterFirstWithHostNet', 'nodeSelector': {'homelab.io/ingress': 'true'},
+                   'containers': [container | combine({'image': ingress_image, 'ports': ports, 'args': args})]} %}
+{{ ingress | combine({'spec': {'template': {'spec': settings}}}, recursive=true) | to_nice_yaml(explicit_start=true) }}
+{% else %}
+{{ ('---\n' if not (raw | trim).startswith('---') else '') + raw }}
+{% endif %}
+{% endfor %}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: nginx-config, namespace: nginx-ingress}
+data: {}

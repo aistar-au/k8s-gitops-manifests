@@ -1,0 +1,6 @@
+{
+  "snapshot": "https://snapshot.debian.org/archive/debian/20261124T000000Z",
+  "release_sha256": "bfacad4ca61899ce20d4a0d439f29339f66541561b67506364efb88e27dee870",
+  "packages_xz_sha256": "be3d7d96a040eda0505c1808cccc67f183bbc05dff0842c50f88e6c396557412",
+  "packages_sha256": "2efd6103f013081f8118f4c9f228739bc97bff2e4e1de496f80458c7e72a24ac"
+}

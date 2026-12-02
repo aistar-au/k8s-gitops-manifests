@@ -1,0 +1,27 @@
+---
+- homelab_stage: {expected_roles: [workers]}
+  no_log: true
+- ansible.builtin.stat: {path: "{{ token_root }}/token", follow: false}
+  register: native_revoke_file
+- name: Revoke the owned token idempotently
+  when: native_revoke_file.stat.exists
+  block:
+    - ansible.builtin.slurp: {src: "{{ token_root }}/token"}
+      register: native_revoke_blob
+      no_log: true
+    - ansible.builtin.command:
+        argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=5s,
+               -n, kube-system, get, secret, "bootstrap-token-{{ (native_revoke_blob.content | b64decode).split('.')[0] }}", -o, json]
+      register: native_revoke_secret
+      changed_when: false
+      failed_when: native_revoke_secret.rc != 0 and 'NotFound' not in native_revoke_secret.stderr
+      no_log: true
+    - ansible.builtin.assert:
+        that: (native_revoke_secret.stdout | from_json).data['token-secret'] | b64decode == (native_revoke_blob.content | b64decode).split('.')[1]
+      when: native_revoke_secret.rc == 0
+      no_log: true
+    - ansible.builtin.command:
+        argv: ["{{ guest_bin }}/kubeadm", token, delete, "{{ (native_revoke_blob.content | b64decode).split('.')[0] }}", "--kubeconfig={{ guest_admin }}"]
+      when: native_revoke_secret.rc == 0
+      no_log: true
+- ansible.builtin.set_fact: {homelab_result: {revoked: true}}

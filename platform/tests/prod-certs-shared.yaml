@@ -1,0 +1,112 @@
+---
+- name: Check whether cert-manager CRDs are already installed
+  ansible.builtin.command:
+    argv: ["{{ kubectl_bin }}", "--kubeconfig={{ kubeconfig_path }}", --request-timeout=10s,
+           get, crd, certificates.cert-manager.io, --ignore-not-found=true, -o=name]
+  register: cm_crd_check
+  changed_when: false
+
+- name: Verify existing shared dependencies without changing them for a filtered run
+  when: not prod_certs_bootstrap_shared
+  block:
+    - name: Require existing cert-manager before a filtered run
+      ansible.builtin.assert:
+        that: cm_crd_check.stdout | trim | length > 0
+        fail_msg: A filtered certificate run requires the existing shared cert-manager installation.
+
+    - name: Require existing certificate and issuer namespaces
+      ansible.builtin.command:
+        argv: ["{{ kubectl_bin }}", "--kubeconfig={{ kubeconfig_path }}", --request-timeout=10s,
+               get, namespace, "{{ item }}", -o=name]
+      loop: "{{ [cert_namespace, issuer_namespace] | unique }}"
+      changed_when: false
+
+    - name: Read the existing shared Cloudflare token without exposing its contents
+      ansible.builtin.command:
+        argv: ["{{ kubectl_bin }}", "--kubeconfig={{ kubeconfig_path }}", --request-timeout=10s,
+               -n, "{{ issuer_namespace }}", get, secret, cloudflare-api-token, -o=json]
+      register: prod_certs_existing_token
+      changed_when: false
+      no_log: true
+
+    - name: Require the installed token to match before selected-domain issuance
+      ansible.builtin.assert:
+        that:
+          - existing_token.kind == 'Secret' and existing_token.type == 'Opaque'
+          - existing_token.metadata.name == 'cloudflare-api-token'
+          - existing_token.metadata.namespace == issuer_namespace
+          - existing_token.data['api-token'] | b64decode == cf_api_token
+        fail_msg: A filtered certificate run must use the installed Cloudflare token; shared credentials will not be replaced.
+      vars:
+        existing_token: "{{ prod_certs_existing_token.stdout | from_json }}"
+      no_log: true
+
+    - name: Read the existing production issuer policy
+      ansible.builtin.command:
+        argv: ["{{ kubectl_bin }}", "--kubeconfig={{ kubeconfig_path }}", --request-timeout=10s,
+               get, clusterissuer, letsencrypt-prod, -o=json]
+      register: prod_certs_existing_issuer
+      changed_when: false
+
+    - name: Require the existing issuer to use the expected production account and DNS solver
+      ansible.builtin.assert:
+        that:
+          - existing_issuer.kind == 'ClusterIssuer' and existing_issuer.metadata.name == 'letsencrypt-prod'
+          - existing_issuer.spec.acme.server == expected_issuer.spec.acme.server
+          - existing_issuer.spec.acme.privateKeySecretRef == expected_issuer.spec.acme.privateKeySecretRef
+          - existing_issuer.spec.acme.solvers == expected_issuer.spec.acme.solvers
+        fail_msg: A filtered certificate run requires the existing production issuer/account/solver policy; shared policy will not be replaced.
+      vars:
+        existing_issuer: "{{ prod_certs_existing_issuer.stdout | from_json }}"
+        expected_issuer: "{{ lookup('file', playbook_dir + '/fixtures/legacy-site/clusters/debian-a/infrastructure/cert-manager/cluster-issuer.yaml') | from_yaml }}"
+
+    - name: Require the existing production ACME account Secret
+      ansible.builtin.command:
+        argv: ["{{ kubectl_bin }}", "--kubeconfig={{ kubeconfig_path }}", --request-timeout=10s,
+               -n, "{{ issuer_namespace }}", get, secret, letsencrypt-prod-account, -o=name]
+      changed_when: false
+
+- name: Install vendored cert-manager only after successful absence observation for all domains
+  when:
+    - prod_certs_bootstrap_shared
+    - cm_crd_check.stdout | trim | length == 0
+  ansible.builtin.command:
+    argv: ["{{ kubectl_bin }}", "--kubeconfig={{ kubeconfig_path }}", --request-timeout=45s,
+           apply, --server-side, --field-manager=homelab-bootstrap, -f,
+           "{{ playbook_dir }}/../k8s-yaml-manifest-init/manifests/upstream/cert-manager/cert-manager.yaml"]
+
+- name: Verify cert-manager deployments before any selected Certificate is applied
+  ansible.builtin.command:
+    argv: ["{{ kubectl_bin }}", "--kubeconfig={{ kubeconfig_path }}", -n, "{{ issuer_namespace }}",
+           rollout, status, "deployment/{{ item }}", --timeout=180s]
+  loop: [cert-manager, cert-manager-cainjector, cert-manager-webhook]
+  changed_when: false
+
+- name: Reconcile shared issuance resources only when all domains are selected
+  when: prod_certs_bootstrap_shared
+  block:
+    - name: Ensure target certificate namespace exists
+      ansible.builtin.command:
+        argv: ["{{ kubectl_bin }}", "--kubeconfig={{ kubeconfig_path }}", --request-timeout=45s,
+               apply, --server-side, "--field-manager={{ field_manager }}", -f, "-"]
+        stdin: "{{ {'apiVersion': 'v1', 'kind': 'Namespace', 'metadata': {'name': cert_namespace}} | to_json }}"
+
+    - name: Reconcile Cloudflare API token Secret in cert-manager namespace
+      ansible.builtin.command:
+        argv: ["{{ kubectl_bin }}", "--kubeconfig={{ kubeconfig_path }}", --request-timeout=45s,
+               apply, --server-side, "--field-manager={{ field_manager }}", -f, "-"]
+        stdin: >-
+          {{ {
+            'apiVersion': 'v1',
+            'kind': 'Secret',
+            'type': 'Opaque',
+            'metadata': {'name': 'cloudflare-api-token', 'namespace': issuer_namespace},
+            'stringData': {'api-token': cf_api_token}
+          } | to_json }}
+      no_log: true
+
+    - name: Apply production Let's Encrypt ClusterIssuer YAML via SSA
+      ansible.builtin.command:
+        argv: ["{{ kubectl_bin }}", "--kubeconfig={{ kubeconfig_path }}", --request-timeout=45s,
+               apply, --server-side, "--field-manager={{ field_manager }}", -f,
+               "{{ playbook_dir }}/fixtures/legacy-site/clusters/debian-a/infrastructure/cert-manager/cluster-issuer.yaml"]

@@ -1,0 +1,26 @@
+---
+- name: Reconcile the separately owned bridge recovery transaction
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  tasks:
+    - homelab_bridge_admission:
+      register: bridge_authority
+      no_log: true
+    - ansible.builtin.set_fact:
+        bridge_directory: "{{ bridge_authority.data.directory }}"
+        stage: "{{ bridge_authority.data.ticket.inputs }}"
+        bridge_files: "{{ bridge_authority.data.files }}"
+        libvirt_cli: "{{ bridge_authority.data.libvirt_cli }}"
+        homelab_checkout: "{{ playbook_dir | dirname }}"
+      no_log: true
+    - ansible.builtin.slurp: {src: "{{ bridge_directory }}/state"}
+      register: bridge_state_blob
+      failed_when: false
+    - ansible.builtin.set_fact:
+        bridge_native_state: "{{ bridge_state_blob.content | default('') | b64decode | trim }}"
+    - ansible.builtin.include_role:
+        name: bridge_native
+        tasks_from: "{{ bridge_command }}"

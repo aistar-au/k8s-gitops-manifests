@@ -1,0 +1,65 @@
+---
+- name: Repair Debian installer sources and supply the Python interpreter when missing
+  ansible.builtin.raw: |
+    set -eu
+    export LC_ALL=C
+    . /etc/os-release
+    [ "$ID/$VERSION_CODENAME/$(uname -m)" = debian/trixie/x86_64 ]
+    [ "$(cat /etc/machine-id)" = {{ apt_bootstrap_machine_id | quote }} ]
+    [ -z "$(dpkg --audit)" ]
+    test -r /usr/share/keyrings/debian-archive-keyring.gpg
+    scratch=$(mktemp -d)
+    trap 'rm -rf -- "$scratch"' EXIT
+    apt_safe() {
+      /usr/bin/timeout 180 /usr/bin/apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=15 \
+        -o APT::Update::Error-Mode=any -o Acquire::AllowInsecureRepositories=false "$@"
+    }
+    {% if 'APT_READY' not in apt_probe.stdout_lines %}
+    [ ! -L /etc/apt/sources.list ]
+    cat > "$scratch/debian.list" <<'SOURCES'
+    {{ lookup('file', role_path + '/files/debian.list') }}
+    SOURCES
+    if find /etc/apt/sources.list.d -maxdepth 1 \( -name '*.list' -o -name '*.sources' \) | grep -q .; then
+      echo 'APT sources require review: active fragments are present' >&2
+      exit 1
+    fi
+    if ! cmp -s "$scratch/debian.list" /etc/apt/sources.list; then
+      if [ -e /etc/apt/sources.list ]; then
+        [ -f /etc/apt/sources.list ]
+        [ "$(stat -c %u /etc/apt/sources.list)" = 0 ]
+        if grep -Eqv '^[[:blank:]]*(#.*|deb[[:blank:]]+cdrom:.*)?$' /etc/apt/sources.list; then
+          echo 'APT sources require review: existing network or custom entries' >&2
+          exit 1
+        fi
+      fi
+      mkdir "$scratch/lists"
+      apt_safe -o Dir::Etc::sourcelist="$scratch/debian.list" -o Dir::Etc::sourceparts=- \
+        -o Dir::State::lists="$scratch/lists" update
+      if [ -e /etc/apt/sources.list ]; then
+        backup=/etc/apt/sources.list.homelab-before
+        [ ! -L "$backup" ]
+        if [ ! -e "$backup" ]; then
+          cp -p -- /etc/apt/sources.list "$backup"
+          /usr/bin/sync -f "$backup"
+        fi
+      fi
+      staged=$(mktemp /etc/apt/.homelab-sources.XXXXXXXX)
+      install -m 0644 "$scratch/debian.list" "$staged"
+      /usr/bin/sync -f "$staged"
+      mv -T -- "$staged" /etc/apt/sources.list
+      /usr/bin/sync -f /etc/apt
+    fi
+    {% endif %}
+    apt_safe update
+    if ! /usr/bin/python3 -c 'import apt' >/dev/null 2>&1; then
+      simulation=$(apt_safe -s --no-remove --no-install-recommends install python3 python3-apt)
+      if printf '%s\n' "$simulation" | grep -Eq '^Inst [^ ]+ \[|^Remv '; then
+        echo 'Python and APT bindings would change installed packages' >&2
+        exit 1
+      fi
+      DEBIAN_FRONTEND=noninteractive apt_safe -y --no-upgrade --no-remove --no-install-recommends install python3 python3-apt
+    fi
+    /usr/bin/python3 -c 'import apt'
+  register: apt_repair
+  become: true
+  no_log: true

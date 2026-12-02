@@ -1,0 +1,285 @@
+---
+- name: Inspect the durable predecessor snapshot before querying a partially replaced client
+  ansible.builtin.stat: {path: "{{ libvirt_recovery }}/before.json", follow: false}
+  register: libvirt_before_record
+- name: Read the original predecessor snapshot on migration recovery
+  ansible.builtin.slurp: {src: "{{ libvirt_recovery }}/before.json"}
+  register: libvirt_resume_before
+  when: libvirt_before_record.stat.exists
+- name: Bind recovered predecessor state without replacing its original observations
+  ansible.builtin.set_fact:
+    libvirt_original: "{{ libvirt_resume_before.content | b64decode | from_json if libvirt_before_record.stat.exists else {} }}"
+- ansible.builtin.assert:
+    that:
+      - libvirt_before_record.stat.isreg and libvirt_before_record.stat.uid == 0 and libvirt_before_record.stat.mode == '0600'
+      - libvirt_original.contract == libvirt_contract.sha256
+      - libvirt_original.domains[1] | difference(stage.owned_guests | map(attribute='uuid') | list) | length == 0
+    fail_msg: The retained migration snapshot differs from its protected contract or owned guests.
+  when: libvirt_before_record.stat.exists
+
+- name: Inspect source and predecessor clients during interrupted migration recovery
+  ansible.builtin.stat: {path: "{{ libvirt_prefix }}/bin/virsh", follow: false}
+  register: libvirt_new_cli_stat
+
+- ansible.builtin.set_fact:
+    libvirt_old_cli: "{{ libvirt_prefix + '/bin/virsh' if libvirt_new_cli_stat.stat.exists else stage.previous_cli }}"
+
+- name: Observe existing service unit definitions
+  ansible.builtin.command:
+    argv: [/usr/bin/systemctl, list-unit-files, --all, --no-legend, 'libvirt*', 'virt*']
+  register: libvirt_unit_files
+  changed_when: false
+
+- ansible.builtin.set_fact:
+    libvirt_existing_units: "{{ libvirt_unit_files.stdout_lines | map('split') | map('first') | list }}"
+    libvirt_predecessor_sockets: "{{ ['libvirtd.socket', 'virtlogd.socket', 'virtlockd.socket'] | intersect(libvirt_unit_files.stdout_lines | map('split') | map('first') | list) }}"
+
+- name: Preserve and suspend owned autostarts before any client can activate a daemon
+  ansible.builtin.include_tasks: autostart_prepare.yml
+
+- name: Inventory existing definition files without activating libvirt
+  ansible.builtin.find: {paths: /etc/libvirt/qemu, patterns: '*.xml', file_type: file, follow: false}
+  register: libvirt_definition_files
+
+- name: Observe complete system-domain identity and prior running state
+  ansible.builtin.command:
+    argv: "{{ [libvirt_old_cli, '--readonly', '-c', 'qemu:///system'] + item }}"
+  loop: [[list, --all, --uuid], [list, --uuid], [list, --all, --autostart, --uuid]]
+  register: libvirt_before_domains
+  changed_when: false
+  failed_when: false
+
+- name: Observe QEMU writers before recovering an unavailable predecessor client
+  ansible.builtin.command: {argv: [/usr/bin/pgrep, -f, '^(/[^ ]*/)?qemu-system-']}
+  register: libvirt_predecessor_writers
+  changed_when: false
+  failed_when: libvirt_predecessor_writers.rc not in [0, 1]
+- name: Bind current inventory or recover the original stopped identities after client replacement
+  ansible.builtin.set_fact:
+    libvirt_queryable: "{{ libvirt_before_domains.results | rejectattr('rc', 'equalto', 0) | list | length == 0 }}"
+    libvirt_current_domains: "{{ libvirt_before_domains.results | map(attribute='stdout_lines') | list
+      if libvirt_before_domains.results | rejectattr('rc', 'equalto', 0) | list | length == 0
+      else [libvirt_original.domains[0], [], libvirt_original.domains[2]] if libvirt_original | length > 0
+      else [[], [], []] }}"
+
+- name: Refuse unreadable existing hypervisor state or unowned running guests
+  ansible.builtin.assert:
+    that:
+      - libvirt_queryable or (libvirt_predecessor_writers.rc == 1 and
+          (libvirt_before_record.stat.exists or (not libvirt_old_cli_stat.stat.exists and stage.owned_guests | length == 0
+            and libvirt_definition_files.files | length == 0)))
+      - libvirt_current_domains[1] | difference(stage.owned_guests | map(attribute='uuid') | list) | length == 0
+      - libvirt_current_domains[1] | length == 0 or stage.allow_quiesce
+    fail_msg: Migration requires authoritative domain inventory and owned-guest shutdown authority.
+
+- name: Read installed package versions before selecting conflicts
+  ansible.builtin.command:
+    argv: [/usr/bin/dpkg-query, -W, '-f=${db:Status-Abbrev} ${Package} ${Version}\n']
+    expand_argument_vars: false
+  register: libvirt_package_rows
+  changed_when: false
+
+- name: Select installed package conflicts from the authenticated migration contract
+  ansible.builtin.set_fact:
+    libvirt_conflicts: "{{ libvirt_package_rows.stdout_lines | select('match', '^ii  libvirt') | map('split') | map(attribute=1) | list }}"
+
+- name: Simulate removal without purge or autoremove
+  ansible.builtin.command:
+    argv: "{{ ['/usr/bin/apt-get', '--simulate', 'remove'] + libvirt_conflicts }}"
+  when: libvirt_conflicts | length > 0
+  register: libvirt_removal_simulation
+  changed_when: false
+
+- name: Authenticate the exact package removal set and reverse dependencies
+  ansible.builtin.set_fact:
+    libvirt_removal: "{{ libvirt_package_rows.stdout_lines | homelab_libvirt_removal_plan(libvirt_removal_simulation.stdout_lines | default([])) }}"
+
+- name: Prepare private migration recovery storage
+  ansible.builtin.file:
+    path: "{{ libvirt_recovery }}/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  loop: ['', packages, lists, lists/partial, packages/partial]
+
+- name: Preserve the original domain and package state before quiescence
+  ansible.builtin.copy:
+    dest: "{{ libvirt_recovery }}/before.json"
+    content: "{{ {'domains': [libvirt_current_domains[0], libvirt_current_domains[1],
+        libvirt_original_autostarts.links | map(attribute='uuid') | list],
+      'packages': libvirt_removal.packages, 'contract': libvirt_contract.sha256} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0600'
+    force: false
+
+- name: Recover the original domain state after an interrupted migration
+  ansible.builtin.slurp:
+    src: "{{ libvirt_recovery }}/before.json"
+  register: libvirt_original_before
+
+- ansible.builtin.set_fact:
+    libvirt_original: "{{ libvirt_original_before.content | b64decode | from_json }}"
+
+- ansible.builtin.assert:
+    that: libvirt_original.contract == libvirt_contract.sha256
+
+- name: Configure authenticated snapshot acquisition for rollback archives
+  ansible.builtin.copy:
+    dest: "{{ libvirt_recovery }}/rollback.list"
+    content: "deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg check-valid-until=no] {{ stage.snapshot }} trixie main\n"
+    owner: root
+    group: root
+    mode: '0600'
+  when: libvirt_removal.remove | length > 0
+
+- name: Acquire signed snapshot metadata before changing package services
+  ansible.builtin.command:
+    argv: "{{ ['/usr/bin/apt-get'] + libvirt_rollback_apt + ['-o', 'APT::Update::Error-Mode=any', 'update'] }}"
+  when: libvirt_removal.remove | length > 0
+
+- name: Cache exact installed package versions for recovery before removal
+  ansible.builtin.command:
+    argv: "{{ ['/usr/bin/apt-get'] + libvirt_rollback_apt + ['--download-only', '--reinstall', '--no-remove',
+      '--no-install-recommends', '-y', 'install'] + (libvirt_removal.packages.keys() | zip(libvirt_removal.packages.values()) | map('join', '=') | list) }}"
+  when: libvirt_removal.remove | length > 0
+
+- name: Enumerate authenticated rollback archives
+  ansible.builtin.find:
+    paths: "{{ libvirt_recovery }}/packages"
+    patterns: '*.deb'
+  register: libvirt_rollback_archives
+
+- name: Inspect each exact rollback package archive
+  ansible.builtin.command:
+    argv: [/usr/bin/dpkg-deb, --show, '--showformat=${Package} ${Version}\n', "{{ item.path }}"]
+    expand_argument_vars: false
+  loop: "{{ libvirt_rollback_archives.files }}"
+  register: libvirt_rollback_versions
+  changed_when: false
+
+- name: Require every removed package to have its exact rollback archive
+  ansible.builtin.assert:
+    that: "(libvirt_removal.packages.keys() | zip(libvirt_removal.packages.values()) | map('join', ' ') | list)
+      | difference(libvirt_rollback_versions.results | map(attribute='stdout') | list) | length == 0"
+
+- name: Request graceful shutdown of authorized running guests
+  ansible.builtin.command:
+    argv: ["{{ libvirt_old_cli }}", -c, 'qemu:///system', shutdown, "{{ item }}"]
+  loop: "{{ libvirt_current_domains[1] }}"
+  when: libvirt_requires_install
+
+- name: Wait for guests to stop without forced power-off
+  ansible.builtin.command:
+    argv: ["{{ libvirt_old_cli }}", --readonly, -c, 'qemu:///system', list, --uuid]
+  register: libvirt_quiesced
+  until: libvirt_quiesced.stdout | trim == ''
+  retries: 60
+  delay: 2
+  changed_when: false
+  when: libvirt_queryable and libvirt_requires_install
+
+- name: Prove no QEMU writer remains before replacing lock or logging daemons
+  ansible.builtin.command:
+    argv: [/usr/bin/pgrep, -f, '^(/[^ ]*/)?qemu-system-']
+  register: libvirt_qemu_writers
+  changed_when: false
+  failed_when: libvirt_qemu_writers.rc != 1
+  when: libvirt_requires_install
+
+- name: Preserve existing definitions, complete image chains, credentials and ownership
+  ansible.builtin.include_tasks: preservation.yml
+
+- name: Observe protected configuration roots before archiving
+  ansible.builtin.stat: {path: "{{ item }}", follow: false}
+  loop: [/etc/libvirt, /etc/apparmor.d, /etc/systemd/system, /var/lib/libvirt, "{{ libvirt_prefix }}"]
+  register: libvirt_backup_roots
+
+- name: Archive metadata and prior payload while excluding guest images
+  ansible.builtin.command:
+    argv: "{{ ['/usr/bin/tar', '--acls', '--xattrs', '--numeric-owner', '--exclude=var/lib/libvirt/images',
+      '-cpf', libvirt_recovery + '/metadata.tar', '-C', '/'] +
+      (libvirt_backup_roots.results | selectattr('stat.exists') | map(attribute='item') | map('regex_replace', '^/', '') | list) }}"
+    creates: "{{ libvirt_recovery }}/metadata.tar"
+
+- name: Verify the recovery archive before changing live services
+  ansible.builtin.command:
+    argv: [/usr/bin/tar, --list, --file, "{{ libvirt_recovery }}/metadata.tar"]
+  changed_when: false
+
+- name: Record durable migration intent before removing package services
+  ansible.builtin.copy:
+    dest: "{{ libvirt_recovery }}/intent.json"
+    content: "{{ {'state': 'pending', 'contract': libvirt_contract.sha256, 'nonce': stage.transaction,
+      'source': stage_ticket.data.source, 'packages': libvirt_removal.packages} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0600'
+
+- name: Flush migration recovery state before service replacement
+  ansible.builtin.command: {argv: [/usr/bin/sync, -f, "{{ libvirt_recovery }}"]}
+  changed_when: false
+
+- name: Replace services under the admitted migration and restore on failure
+  when: libvirt_requires_install
+  block:
+    - name: Stop conflicting local daemon units after guest quiescence
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop: "{{ (libvirt_contract.legacy_units + ['virtlogd.service', 'virtlogd.socket', 'virtlogd-admin.socket',
+        'virtlockd.service', 'virtlockd.socket', 'virtlockd-admin.socket']) | intersect(libvirt_existing_units) }}"
+
+    - name: Remove only simulated conflicting packages while preserving configuration
+      ansible.builtin.apt:
+        name: "{{ libvirt_removal.remove }}"
+        state: absent
+        purge: false
+        autoremove: false
+        fail_on_autoremove: true
+        auto_install_module_deps: false
+      when: libvirt_removal.remove | length > 0
+
+    - name: Mask monolithic service and socket activation
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        masked: true
+      loop: "{{ libvirt_contract.legacy_units }}"
+
+    - ansible.builtin.include_tasks: source_install.yml
+    - ansible.builtin.include_tasks: source_verify.yml
+    - ansible.builtin.include_tasks: reboot.yml
+  rescue:
+    - ansible.builtin.include_tasks: rollback.yml
+    - ansible.builtin.fail:
+        msg: Source libvirt migration failed; native recovery restored the recorded predecessor state.
+
+- ansible.builtin.include_tasks: reboot.yml
+  when: not libvirt_requires_install
+
+- name: Verify protected resources after source activation and reboot before starting guests
+  ansible.builtin.include_tasks: preservation.yml
+
+- name: Observe current running state after source activation and reboot
+  ansible.builtin.command:
+    argv: ["{{ libvirt_prefix }}/bin/virsh", --readonly, -c, 'qemu:///system', list, --uuid]
+  register: libvirt_after_running
+  changed_when: false
+- name: Restore the previously running owned guests using their retained UUIDs
+  ansible.builtin.command:
+    argv: ["{{ libvirt_prefix }}/bin/virsh", -c, 'qemu:///system', start, "{{ item }}"]
+  loop: "{{ libvirt_original.domains[1] | difference(libvirt_after_running.stdout_lines) }}"
+
+- name: Restore original autostart policy only after source and reboot read-back
+  ansible.builtin.include_tasks: autostart_restore.yml
+
+- name: Commit the verified native source migration
+  ansible.builtin.copy:
+    dest: "{{ libvirt_recovery }}/committed.json"
+    content: "{{ {'contract': libvirt_contract.sha256, 'nonce': stage.transaction,
+      'preserved_domains': libvirt_original.domains[0]} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0600'

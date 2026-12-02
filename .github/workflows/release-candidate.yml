@@ -1,0 +1,61 @@
+name: Complete IaC release candidate
+on:
+  push:
+    branches: ['release/v0.2.0-iac']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-candidate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  inventory:
+    uses: ./.github/workflows/iac-validation.yml
+  ansible:
+    uses: ./.github/workflows/ansible-iac.yml
+  crds-and-flux:
+    uses: ./.github/workflows/kubernetes-integration.yml
+  frr:
+    uses: ./.github/workflows/bgp-integration.yml
+  calico-and-envoy:
+    uses: ./.github/workflows/gateway-integration.yml
+  applications:
+    uses: ./.github/workflows/application-integration.yml
+  upstream:
+    uses: ./.github/workflows/upstream-refresh.yml
+  tag-tested-release:
+    needs: [inventory, ansible, crds-and-flux, frr, calico-and-envoy, applications, upstream]
+    if: github.event_name == 'push' && github.repository == 'aistar-au/k8s-gitops-manifests' && github.ref == 'refs/heads/release/v0.2.0-iac'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Create the annotated tag only for this fully tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(jq -er '.version' release/version.json)
+          test "$version" = v0.2.0
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/release/v0.2.0-iac" --jq .object.sha)
+          test "$head" = "$GITHUB_SHA"
+          if existing=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$version" 2>/dev/null); then
+            test "$(jq -r .object.type <<< "$existing")" = tag
+            object=$(jq -er .object.sha <<< "$existing")
+            target=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object" --jq .object.sha)
+            test "$target" = "$GITHUB_SHA"
+            printf '%s already identifies the same tested commit.\n' "$version"
+          else
+            tag_object=$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/tags" \
+              -f tag="$version" \
+              -f message="$version: public IaC inventory, strict manifests, portable Ansible, Calico/Envoy and FRR checks" \
+              -f object="$GITHUB_SHA" -f type=commit --jq .sha)
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$version" -f sha="$tag_object" > /dev/null
+            printf 'Tagged %s at %s after all required checks.\n' "$version" "$GITHUB_SHA"
+          fi

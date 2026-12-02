@@ -1,0 +1,214 @@
+---
+- name: Recheck scoped controller authorization at role entry
+  homelab_stage:
+    expected_roles: [guest_runtime]
+  no_log: true
+  tags: [always]
+
+- name: Check guest initialization and kubeadm's no-swap boundary
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop:
+    - [/usr/sbin/swapon, --noheadings, --show=NAME]
+    - [/usr/bin/dpkg, --print-architecture]
+  changed_when: false
+  register: guest_platform
+
+- name: Require admitted architecture and no active swap
+  ansible.builtin.assert:
+    that:
+      - guest_platform.results[0].stdout == ''
+      - guest_platform.results[1].stdout == 'amd64'
+
+- name: Install guest OS dependencies from the authenticated snapshot
+  ansible.builtin.include_role:
+    name: host_packages
+    tasks_from: packages
+
+- name: Replace cloud-init and netplan with native systemd-networkd and purge snapd on Ubuntu guests
+  ansible.builtin.include_tasks: ubuntu_hardening.yml
+  when: stage.guest_image | default('debian') == 'ubuntu'
+
+- name: Prepare versioned native runtime directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - "{{ guest_runtime_root }}"
+    - "{{ guest_bin }}"
+    - /opt/cni/bin
+    - /etc/containerd
+
+- name: Stage pinned binaries and archives through the enrolled connection
+  ansible.builtin.copy:
+    src: "{{ item.value.path }}"
+    dest: "{{ guest_bin + '/' + item.key if item.key in stage.binaries else stage.package_dir + '/' + item.key + '.tar.gz' }}"
+    owner: root
+    group: root
+    mode: "{{ '0755' if item.key in stage.binaries else '0600' }}"
+  loop: "{{ stage.artifact_files | dict2items }}"
+
+- name: Verify staged runtime SHA-256 digests
+  ansible.builtin.stat:
+    path: "{{ guest_bin + '/' + item.key if item.key in stage.binaries else stage.package_dir + '/' + item.key + '.tar.gz' }}"
+    checksum_algorithm: sha256
+    follow: false
+  loop: "{{ stage.artifact_files | dict2items }}"
+  register: staged_runtime_file
+  failed_when: not staged_runtime_file.stat.isreg or staged_runtime_file.stat.checksum != item.value.sha256
+
+- name: Extract the pinned containerd bundle
+  ansible.builtin.unarchive:
+    src: "{{ stage.package_dir }}/containerd.tar.gz"
+    remote_src: true
+    dest: "{{ guest_runtime_root }}"
+    creates: "{{ guest_bin }}/containerd"
+    owner: root
+    group: root
+
+- name: Extract CRI tool and CNI binaries
+  ansible.builtin.unarchive:
+    src: "{{ stage.package_dir }}/{{ item.archive }}.tar.gz"
+    remote_src: true
+    dest: "{{ item.dest }}"
+    creates: "{{ item.proof }}"
+  loop:
+    - {archive: crictl, dest: "{{ guest_bin }}", proof: "{{ guest_bin }}/crictl"}
+    - {archive: cni, dest: /opt/cni/bin, proof: /opt/cni/bin/bridge}
+
+- name: Verify extracted containerd corresponds to the checked archive
+  ansible.builtin.command:
+    argv: [/usr/bin/tar, --compare, --gzip, --file, "{{ stage.package_dir }}/containerd.tar.gz", -C, "{{ guest_runtime_root }}"]
+  changed_when: false
+
+- name: Configure pinned containerd runtime
+  ansible.builtin.template:
+    src: containerd.toml.j2
+    dest: /etc/containerd/config.toml
+    mode: '0644'
+  register: containerd_configuration
+
+- name: Configure required kernel modules for every boot
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/90-homelab-kube.conf
+    mode: '0644'
+    content: |
+      overlay
+      br_netfilter
+
+- name: Load the exact required kernel modules
+  ansible.builtin.command:
+    argv: [/usr/sbin/modprobe, "{{ item }}"]
+  loop: [overlay, br_netfilter]
+  changed_when: false
+
+- name: Persist Kubernetes forwarding sysctls
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/90-homelab-kube.conf
+    mode: '0644'
+    content: |
+      net.ipv4.ip_forward = 1
+      net.bridge.bridge-nf-call-iptables = 1
+      net.bridge.bridge-nf-call-ip6tables = 1
+
+- name: Apply only the Kubernetes-owned sysctl file
+  ansible.builtin.command:
+    argv: [/usr/sbin/sysctl, -p, /etc/sysctl.d/90-homelab-kube.conf]
+  changed_when: false
+
+- name: Define containerd and kubelet services
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}.service"
+    content: "{{ item.content }}"
+    mode: '0644'
+  loop:
+    - name: containerd
+      content: |
+        [Unit]
+        Description=Pinned homelab containerd
+        After=network-online.target
+        Wants=network-online.target
+        [Service]
+        Environment=PATH={{ guest_bin }}:/usr/sbin:/usr/bin:/sbin:/bin
+        ExecStart={{ guest_bin }}/containerd --config /etc/containerd/config.toml
+        Delegate=yes
+        KillMode=process
+        Restart=on-failure
+        [Install]
+        WantedBy=multi-user.target
+    - name: kubelet
+      content: |
+        [Unit]
+        Description=Pinned homelab kubelet
+        After=containerd.service
+        Requires=containerd.service
+        [Service]
+        Environment=PATH={{ guest_bin }}:/usr/sbin:/usr/bin:/sbin:/bin
+        EnvironmentFile=-/var/lib/kubelet/kubeadm-flags.env
+        ExecStart={{ guest_bin }}/kubelet --bootstrap-kubeconfig={{ kubeadm_directory }}/bootstrap-kubelet.conf --kubeconfig={{ kubeadm_directory }}/kubelet.conf --config=/var/lib/kubelet/config.yaml $KUBELET_KUBEADM_ARGS
+        Restart=always
+        RestartSec=5s
+        [Install]
+        WantedBy=multi-user.target
+
+- name: Activate the pinned runtime
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    name: containerd.service
+    state: "{{ 'restarted' if containerd_configuration.changed else 'started' }}"
+    enabled: true
+
+- name: Enable kubelet for kubeadm and reboot
+  ansible.builtin.systemd_service:
+    name: kubelet.service
+    enabled: true
+
+- name: Confirm kubeadm computes exactly the admitted image set
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubeadm", config, images, list, --kubernetes-version, "{{ stage.kubernetes_version }}"]
+  register: kubeadm_images
+  changed_when: false
+  failed_when: kubeadm_images.rc != 0 or kubeadm_images.stdout_lines | sort != stage.images.keys() | sort
+
+- name: Resolve and verify digest-pinned Kubernetes, Calico and witness images
+  ansible.builtin.include_tasks: images.yml
+
+- name: Map kubeadm's versioned image names to the verified local objects
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/ctr", --namespace, k8s.io, images, tag, --force, "{{ item.value }}", "{{ item.key }}"]
+  loop: "{{ stage.images | dict2items }}"
+
+- name: Confirm CRI knows kubeadm's exact image aliases
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/crictl", --runtime-endpoint, 'unix:///run/containerd/containerd.sock',
+           --image-endpoint, 'unix:///run/containerd/containerd.sock', inspecti, "{{ item }}"]
+  loop: "{{ stage.images.keys() | list }}"
+  changed_when: false
+  no_log: true
+
+- name: Read installed runtime version and CRI configuration
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop:
+    - ["{{ guest_bin }}/containerd", --version]
+    - ["{{ guest_bin }}/kubelet", --version]
+    - ["{{ guest_bin }}/crictl", --runtime-endpoint, 'unix:///run/containerd/containerd.sock', info]
+  changed_when: false
+  register: runtime_check
+
+- name: Require the locked runtime and Kubernetes binaries
+  ansible.builtin.assert:
+    that:
+      - "('v' + stage.containerd_version) in runtime_check.results[0].stdout.split()"
+      - "runtime_check.results[1].stdout == 'Kubernetes ' + stage.kubernetes_version"
+
+- name: Record verified installed runtime
+  ansible.builtin.set_fact:
+    homelab_result:
+      containerd: "{{ runtime_check.results[0].stdout }}"
+      kubelet: "{{ runtime_check.results[1].stdout }}"
+      cri_ready: "{{ ((runtime_check.results[2].stdout | from_json).status.conditions
+        | selectattr('type', 'equalto', 'RuntimeReady') | first).status }}"

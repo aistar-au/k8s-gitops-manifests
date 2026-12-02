@@ -1,0 +1,39 @@
+---
+- name: Recheck guest key enrollment authority
+  homelab_stage:
+    expected_roles: [guest_identity]
+  no_log: true
+  tags: [always]
+
+- name: Inspect the owned controller identity path
+  ansible.builtin.stat:
+    path: "{{ stage.path }}"
+    follow: false
+    get_checksum: false
+  register: identity_file
+  no_log: true
+
+- name: Read effective controller operator UID
+  ansible.builtin.command:
+    argv: [/usr/bin/id, -u]
+  register: identity_owner_uid
+  changed_when: false
+  no_log: true
+
+- name: Require any existing key to be an owner-only regular file
+  ansible.builtin.assert:
+    that:
+      - not identity_file.stat.exists or
+        (identity_file.stat.isreg and identity_file.stat.mode == '0600' and identity_file.stat.uid == (identity_owner_uid.stdout | int))
+  no_log: true
+
+- name: Generate an installation-scoped automation key on the Mac
+  ansible.builtin.command:
+    argv: [/usr/bin/ssh-keygen, -q, -t, ed25519, -N, '', -C, "homelab-{{ stage.installation }}", -f, "{{ stage.path }}"]
+    creates: "{{ stage.path }}"
+  no_log: true
+
+- name: Record key preparation without returning credential bytes
+  ansible.builtin.set_fact:
+    homelab_result:
+      prepared: true

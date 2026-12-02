@@ -1,0 +1,41 @@
+---
+- name: Observe deployment and DaemonSet state directly from the API
+  ansible.builtin.command:
+    argv: "{{ [guest_bin + '/kubectl', '--kubeconfig=' + guest_admin,
+      '--request-timeout=10s', 'get'] + item + ['-o', 'json'] }}"
+  loop:
+    - [-n, homelab-media, deployment, media]
+    - [-n, homelab-media, pods, -l, 'app=homelab-media']
+    - [-n, nginx-ingress, daemonset, nginx-ingress]
+  register: site_state
+  changed_when: false
+  no_log: true
+
+- name: Observe Keepalived only after the VIP stage is applicable
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=10s,
+           get, -n, homelab-vrrp, daemonset, vrrp, -o, json]
+  when: stage.observe_vrrp | default(true)
+  register: vrrp_state
+  changed_when: false
+  no_log: true
+
+- name: Confirm that every media replica read the expected read-only dataset
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=8s,
+           -n, homelab-media, exec, "{{ item.metadata.name }}", --, /bin/sh, -ec,
+           'grep -E " /srv/media [^ ]+ ro(,| )" /proc/mounts && sha256sum "$1"', check,
+           "/srv/media{{ stage.probe_path }}"]
+  loop: "{{ (site_state.results[1].stdout | from_json)['items'] }}"
+  changed_when: false
+  register: media_bytes
+  failed_when: media_bytes.rc != 0 or not (media_bytes.stdout_lines[-1] is match('^' + stage.file_sha256 + ' '))
+  no_log: true
+
+- name: Record live pod and VLAN ownership candidates
+  ansible.builtin.set_fact:
+    homelab_result:
+      ready_replicas: "{{ (site_state.results[0].stdout | from_json).status.readyReplicas | default(0) }}"
+      media_nodes: "{{ (site_state.results[1].stdout | from_json)['items'] | map(attribute='spec.nodeName') | list }}"
+      ingress_ready: "{{ (site_state.results[2].stdout | from_json).status.numberReady | default(0) }}"
+      vrrp_ready: "{{ 0 if vrrp_state.skipped | default(false) else (vrrp_state.stdout | from_json).status.numberReady | default(0) }}"

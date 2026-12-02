@@ -1,0 +1,50 @@
+---
+- name: Refuse missing enrolled guests and existing guests without creation intent
+  ansible.builtin.assert:
+    that: >-
+      ((phase | homelab_journal_stage('vm-' + node.name)).state | default('') == 'done' and node.uuid in domains)
+      or (phase | homelab_journal_stage('vm-' + node.name)).state | default('') == 'pending'
+      or ((phase | homelab_journal_stage('vm-' + node.name)).state is not defined and node.uuid not in domains)
+
+- name: Recheck Tart slots before the sealed guest effect
+  block:
+    - name: Observe live Tart inventory on the Mac
+      ansible.builtin.include_tasks: apply_stage.yaml
+      vars:
+        job: {role: local_probe, targets: "{{ verifier }}", args: {commands: ["{{ tart_inventory_command }}"]}}
+        tart_inventory_command: "{{ (lookup('file', (homelab_checkout | default(playbook_dir + '/..')) + '/ansible/tart_inventory.yaml') | from_yaml).argv }}"
+    - name: Require the observed Tart identities to match the capacity seal
+      ansible.builtin.assert:
+        that: role_result.data[mac_id].stdout[0] | from_json | map(attribute='Name') | sort == tart
+    - name: Reconcile the admitted VM, disk, seed and automatic boot
+      ansible.builtin.include_tasks: apply_stage.yaml
+      vars:
+        guest_distro: "{{ allocation.data.plan.guest_image | default('debian') }}"
+        distro_lock: "{{ releases.greenfield_images[guest_distro] }}"
+        selected_image: "{{ distro_lock.amd64 | combine({'distro': guest_distro})
+          | combine({'signer_fingerprint': distro_lock.signer_fingerprint,
+                     'keyring': distro_lock.keyring,
+                     'keyring_sha256': distro_lock.keyring_sha256,
+                     'sha256sums': distro_lock.sha256sums,
+                     'sha256sums_gpg': distro_lock.sha256sums_gpg}
+                    if distro_lock.sha256sums_gpg is defined else {}) }}"
+        job:
+          role: kvm_guest
+          name: "vm-{{ node.name }}"
+          targets: "{{ debian }}"
+          phase: "{{ phase }}"
+          timeout: 360
+          observation: {needs_apply: "{{ node.uuid in domains and (not domains[node.uuid].active or not domains[node.uuid].autostart) }}"}
+          args:
+            installation: "{{ installation_id }}"
+            node: "{{ node }}"
+            image: "{{ selected_image }}"
+            pool_path: "{{ pool.path }}"
+            owner_sha256: "{{ owner }}"
+            allowed_system_slots: "{{ slots_remaining }}"
+            management_key: "{{ management_key }}"
+            operator_key: "{{ (default_operator_key if operator_keys is none else operator_keys[node.cluster]) | homelab_key_line }}"
+            operator_user: "{{ profile.network.guest_login | default(omit) }}"
+            operator_sudo: "{{ profile.network.guest_sudo | default(omit) }}"
+            verifier_address: "{{ lan.verifier }}"
+            resolvers: "{{ lan.target_resolvers | default(omit) }}"

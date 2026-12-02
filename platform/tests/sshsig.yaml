@@ -1,0 +1,69 @@
+---
+- name: Allocate private signing interoperability fixture
+  ansible.builtin.tempfile: {state: directory, prefix: homelab-sshsig.}
+  register: sig_fixture
+
+- name: Exercise native OpenSSH signing and pure signature verification
+  block:
+    - name: Generate fixture key using the native OpenSSH executable
+      ansible.builtin.command:
+        argv: [/usr/bin/ssh-keygen, -q, -t, ed25519, -N, '', -f, "{{ sig_fixture.path }}/key"]
+    - ansible.builtin.copy:
+        dest: "{{ sig_fixture.path }}/document"
+        content: '{"kind":"install-envelope-v1"}'
+        mode: '0600'
+    - name: Sign the fixture document through a native Ansible command task
+      ansible.builtin.command:
+        argv: [/usr/bin/ssh-keygen, -q, -Y, sign, -f, "{{ sig_fixture.path }}/key", -n, homelab-deploy, "{{ sig_fixture.path }}/document"]
+    - ansible.builtin.slurp: {src: "{{ sig_fixture.path }}/key.pub"}
+      register: sig_public
+    - name: Compare each signer policy with OpenSSH and the production verifier
+      ansible.builtin.include_tasks: sshsig-case.yaml
+      loop:
+        - ['homelab-automation', '', true]
+        - ['homelab-*', 'namespaces="email,homelab-deploy"', true]
+        - ['homelab-automation,other', 'namespaces="homelab-*"', true]
+        - ['*,!other', 'namespaces="*,!email"', true]
+        - ['*,!homelab-automation', 'namespaces="homelab-deploy"', false]
+        - ['homelab-automation', 'namespaces="*,!homelab-deploy"', false]
+        - ['homelab-automation', 'namespaces="email"', false]
+        - ['homelab-automation', 'namespaces=homelab-deploy', false]
+        - ['homelab-automation', 'valid-after="20000101Z",valid-before="21000101Z"', true]
+        - ['homelab-automation', 'VALID-AFTER="20000101z",VALID-BEFORE="21000101utc"', true]
+        - ['homelab-automation', 'valid-before="20000101Z"', false]
+        - ['homelab-automation', 'valid-after="21000101Z"', false]
+        - ['homelab-automation', 'valid-after="19690101Z"', false]
+        - ['homelab-automation', 'valid-after="19700101Z"', false]
+        - ['homelab-automation', 'valid-after="20000101Z",valid-before="20000101Z"', false]
+        - ['homelab-automation', 'valid-after="21000101Z",valid-before="20000101Z"', false]
+        - ['homelab-automation', 'valid-after="20001301Z"', false]
+        - ['homelab-automation', 'cert-authority', false]
+        - ['homelab-automation', 'unknown-policy="ignored"', false]
+        - ['homelab-automation', 'namespaces="homelab-deploy",unknown-policy="ignored"', false]
+      loop_control: {loop_var: signer_case}
+    - name: Verify signature tampering, revocation, malformed input and namespace refusal
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -IB
+          - -c
+          - |
+            import pathlib, sys
+            sys.path.insert(0, str(pathlib.Path(sys.argv[1]) / "ansible"))
+            from admission import verify_sshsig
+            p = pathlib.Path(sys.argv[2])
+            pub = (p / "key.pub").read_text().strip()
+            blob, sig = (p / "document").read_bytes(), (p / "document.sig").read_text()
+            allowed = f'homelab-automation namespaces="homelab-deploy" {pub}\n'
+            assert verify_sshsig(blob, sig, allowed, "homelab-automation", "homelab-deploy")
+            assert not verify_sshsig(b"tampered", sig, allowed, "homelab-automation", "homelab-deploy")
+            assert not verify_sshsig(blob, sig, allowed, "homelab-operator", "homelab-deploy")
+            assert not verify_sshsig(blob, sig, allowed, "homelab-automation", "homelab-deploy", revoked_text=pub)
+            for invalid in ("", "-----BEGIN SSH SIGNATURE-----\n!\n-----END SSH SIGNATURE-----", sig[:100]):
+                assert not verify_sshsig(blob, invalid, allowed, "homelab-automation", "homelab-deploy")
+            assert not verify_sshsig(blob, sig, allowed, "homelab-automation", "other")
+          - "{{ playbook_dir }}/.."
+          - "{{ sig_fixture.path }}"
+      changed_when: false
+  always:
+    - ansible.builtin.file: {path: "{{ sig_fixture.path }}", state: absent}

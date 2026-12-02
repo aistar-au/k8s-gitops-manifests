@@ -1,0 +1,23 @@
+---
+- name: Observe only DHCP acknowledgments for sealed guest MACs
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -I
+      - -c
+      - "{{ lookup('ansible.builtin.file', role_path + '/files/observe.py') }}"
+      - "{{ stage.macs | to_json }}"
+      - "{{ stage.server }}"
+      - "{{ stage.cidr }}"
+      - "{{ stage.uplink }}"
+      - "{{ stage.seconds }}"
+  async: 240
+  poll: 0
+  become: true
+  changed_when: false
+  register: observed_dhcp
+  no_log: true
+
+- name: Return current acknowledgments for the admitted guest inventory
+  ansible.builtin.set_fact:
+    homelab_result: {jid: "{{ observed_dhcp.ansible_job_id }}"}

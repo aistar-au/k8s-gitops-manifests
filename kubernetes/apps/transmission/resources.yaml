@@ -1,0 +1,101 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: transmission
+  namespace: kit-apps
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: transmission
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: transmission
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - name: transmission
+        image: lscr.io/linuxserver/transmission@sha256:3a8ecd4ebbc9ec657ccddba674a067db20eb28a25d61146698580d724599c7cb
+        ports:
+        - name: http
+          containerPort: 9091
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            memory: 1Gi
+        env:
+        - name: PUID
+          value: '1000'
+        - name: PGID
+          value: '1000'
+        - name: TZ
+          value: Etc/UTC
+        - name: USER
+          valueFrom:
+            secretKeyRef:
+              name: transmission-rpc-auth
+              key: username
+        - name: PASS
+          valueFrom:
+            secretKeyRef:
+              name: transmission-rpc-auth
+              key: password
+        - name: HOST_WHITELIST
+          value: transmission.example.test,transmission.example.org,transmission.example.net,localhost
+        - name: PEERPORT
+          value: '51413'
+        volumeMounts:
+        - name: config
+          mountPath: /config
+        - name: downloads
+          mountPath: /downloads
+        - name: watch
+          mountPath: /watch
+        readinessProbe:
+          tcpSocket:
+            port: http
+          periodSeconds: 5
+        startupProbe:
+          tcpSocket:
+            port: http
+          periodSeconds: 5
+          failureThreshold: 36
+        livenessProbe:
+          tcpSocket:
+            port: http
+          periodSeconds: 10
+      securityContext:
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+      - name: config
+        persistentVolumeClaim:
+          claimName: transmission-config
+          readOnly: false
+      - name: downloads
+        persistentVolumeClaim:
+          claimName: transmission-downloads
+          readOnly: false
+      - name: watch
+        emptyDir: {}
+  strategy:
+    type: Recreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: transmission
+  namespace: kit-apps
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: transmission
+  ports:
+  - name: http
+    port: 9091
+    targetPort: 9091

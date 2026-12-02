@@ -1,0 +1,22 @@
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: kit-acme-staging
+spec:
+  acme:
+    email: operator@example.invalid
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: kit-acme-staging-account
+    solvers:
+    - selector:
+        dnsZones:
+        - example.test
+        - example.org
+        - example.net
+      dns01:
+        cloudflare:
+          apiTokenSecretRef:
+            name: cloudflare-api-token
+            key: api-token

@@ -177,13 +177,7 @@
     "quay.io/calico/calico:v3.33.0": "quay.io/calico/calico@sha256:4ebc20730127bc9e8bf1db5f5a2d8b58cf37fe0e891b3c7b5471992221d213e5",
     "quay.io/calico/node:v3.33.0": "quay.io/calico/node@sha256:565d8db3200e443955557f8f28ff44ab8a4a456754bc74a19c4f2f3444af9b1c",
     "quay.io/calico/third-party-cni-plugins:v3.33.0": "quay.io/calico/third-party-cni-plugins@sha256:0f32f48279484c0d6f0e0d0e767b2d0e1a6c6ca34cb3421a61b989d992f3df41",
-    "docker.io/nginx/nginx-ingress:5.7.1": "docker.io/nginx/nginx-ingress@sha256:b6a970b8fccb0409030d8689087adc071e3344b6a88046fb31ede5a80bb6b480",
     "docker.io/library/nginx:1.30.1-alpine": "docker.io/library/nginx@sha256:c819f83c54b0361f5557601bf5eb4943d09360e7a7fdf426afc466570f45874d",
     "docker.io/curlimages/curl:8.20.0": "docker.io/curlimages/curl@sha256:b3f1fb2a51d923260350d21b8654bbc607164a987e2f7c84a0ac199a67df812a"
-  },
-  "keepalived": {
-    "version": "2.4.3",
-    "image": "docker.io/osixia/keepalived@sha256:4bf02d569ed240e6da272242b368ce5a25cf0f7d92114536367ee2c963c318a2",
-    "source": "https://github.com/osixia/container-keepalived/tree/60a49ffbe3c4e0dfa29da6313eb102a5e4d42cb8"
   }
 }

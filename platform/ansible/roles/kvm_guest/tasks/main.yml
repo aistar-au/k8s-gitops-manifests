@@ -1,0 +1,107 @@
+---
+- name: Recheck scoped controller authorization at role entry
+  homelab_stage:
+    expected_roles: [kvm_guest]
+  no_log: true
+  tags: [always]
+
+- name: Reconcile one exclusively reserved libvirt guest
+  become: true
+  vars:
+    dir: "{{ stage.pool_path }}/{{ stage.node.name }}"
+    staging: "/var/lib/homelab/{{ stage.installation }}/{{ stage.node.name }}"
+    cli: ["{{ libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh') }}", -c, 'qemu:///system']
+    read_cli: ["{{ libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh') }}", --readonly, -c, 'qemu:///system']
+  block:
+    - name: Look up existing libvirt UUID and every domain name
+      ansible.builtin.command:
+        argv: "{{ read_cli + item }}"
+      loop:
+        - [list, --all, --uuid]
+        - [list, --all, --name]
+      changed_when: false
+      register: current_domains
+
+    - name: Reject name conflicts and require remaining slot authority
+      ansible.builtin.assert:
+        that:
+          - "stage.node.uuid in current_domains.results[0].stdout_lines or stage.node.name not in current_domains.results[1].stdout_lines"
+          - "(current_domains.results[0].stdout_lines | reject('equalto', '') | length) <= stage.allowed_system_slots"
+          - "stage.node.uuid in current_domains.results[0].stdout_lines or
+            (current_domains.results[0].stdout_lines | reject('equalto', '') | length) < stage.allowed_system_slots"
+
+    - name: Prepare new guest disk, seed and native libvirt definition
+      ansible.builtin.include_tasks: define.yml
+      when: stage.node.uuid not in current_domains.results[0].stdout_lines
+
+    - name: Read persistent domain XML and expected server public key
+      ansible.builtin.command:
+        argv: "{{ read_cli + ['dumpxml', '--inactive', stage.node.uuid] }}"
+      changed_when: false
+      register: guest_xml
+
+    - name: Read only this guest's Ed25519 server public key
+      ansible.builtin.slurp:
+        src: "{{ staging }}/host_ed25519.pub"
+      register: guest_server_key
+      no_log: true
+
+    - name: Check recognized immutable definition before boot
+      ansible.builtin.assert:
+        that: >-
+          guest_xml.stdout | homelab_same_node(stage.node, {'path': stage.pool_path}, stage.owner_sha256)
+        fail_msg: Libvirt definition does not contain the admitted owner and exact attachment
+
+    - name: Inspect existing running and automatic-start domains
+      ansible.builtin.command:
+        argv: "{{ read_cli + item }}"
+      loop:
+        - [list, --uuid]
+        - [list, --all, --autostart, --uuid]
+      changed_when: false
+      register: guest_activity
+
+    - name: Boot the owned domain
+      ansible.builtin.command:
+        argv: "{{ cli + ['start', stage.node.uuid] }}"
+      when: stage.node.uuid not in guest_activity.results[0].stdout_lines
+
+    - name: Persist the owned guest boot setting
+      ansible.builtin.command:
+        argv: "{{ cli + ['autostart', stage.node.uuid] }}"
+      when: stage.node.uuid not in guest_activity.results[1].stdout_lines
+
+    - name: Verify the exact active domain and automatic boot after the libvirt calls
+      ansible.builtin.command:
+        argv: "{{ read_cli + item }}"
+      loop:
+        - [list, --uuid]
+        - [list, --all, --autostart, --uuid]
+      register: guest_final_activity
+      changed_when: false
+      failed_when: guest_final_activity.rc != 0 or stage.node.uuid not in guest_final_activity.stdout_lines
+
+    - name: Read and verify the active domain identity after startup
+      ansible.builtin.command:
+        argv: "{{ read_cli + ['dumpxml', stage.node.uuid] }}"
+      changed_when: false
+      register: guest_live_xml
+
+    - ansible.builtin.assert:
+        that: >-
+          guest_live_xml.stdout | homelab_same_node(stage.node, {'path': stage.pool_path}, stage.owner_sha256)
+        fail_msg: Running libvirt domain differs from the admitted definition
+
+    - name: Return verified domain and public key
+      ansible.builtin.set_fact:
+        homelab_result:
+          domain: "{{ guest_xml.stdout }}"
+          server_key: "{{ guest_server_key.content | b64decode | trim }}"
+      no_log: true
+
+    - name: Verify the actual managed guest has hardware KVM enabled
+      ansible.builtin.command:
+        argv: "{{ cli + ['qemu-monitor-command', stage.node.uuid, '{\"execute\":\"query-kvm\"}'] }}"
+      register: guest_acceleration
+      changed_when: false
+      failed_when: guest_acceleration.rc != 0 or not (guest_acceleration.stdout | from_json).return.enabled or not (guest_acceleration.stdout | from_json).return.present

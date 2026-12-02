@@ -1,0 +1,117 @@
+---
+- name: Recheck scoped controller authorization at role entry
+  homelab_stage:
+    expected_roles: [control_plane]
+  no_log: true
+  tags: [always]
+
+- name: Check approved cluster initialization paths
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ guest_admin }}"
+    - /etc/kubernetes/pki
+    - /etc/kubernetes/manifests/kube-apiserver.yaml
+    - /var/lib/etcd/member
+  register: init_paths
+
+- name: Reject an interrupted initialization without a usable API identity
+  ansible.builtin.assert:
+    that: init_paths.results[0].stat.exists or not (init_paths.results[1:] | selectattr('stat.exists') | list)
+    fail_msg: Existing partial PKI or etcd requires a same-owner recovery decision
+
+- name: Stage the admitted kubeadm configuration after DHCP reboot proof
+  ansible.builtin.copy:
+    dest: /root/homelab-kubeadm.yaml
+    content: "{{ stage.config }}"
+    mode: '0600'
+    force: false
+  register: init_config
+
+- name: Verify Kubernetes configuration is valid for this version
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubeadm", config, validate, --config=/root/homelab-kubeadm.yaml]
+  changed_when: false
+
+- name: Initialize this owned control plane and its PKI
+  ansible.builtin.command:
+    argv: [/usr/bin/timeout, '300', "{{ guest_bin }}/kubeadm", init, --config=/root/homelab-kubeadm.yaml,
+           --skip-token-print]
+    creates: "{{ guest_admin }}"
+  environment:
+    PATH: "{{ guest_bin }}:/usr/sbin:/usr/bin:/sbin:/bin"
+  no_log: true
+
+- name: Wait for the authenticated local API and etcd
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=6s, get, --raw, /readyz]
+  changed_when: false
+  register: control_plane_ready
+  until: control_plane_ready.rc == 0 and control_plane_ready.stdout == 'ok'
+  retries: 30
+  delay: 2
+
+- name: Stage namespaced manifest and read-only API RBAC
+  ansible.builtin.copy:
+    dest: "/root/homelab-{{ item.key }}.yaml"
+    content: "{{ item.value }}"
+    mode: '0600'
+  loop: "{{ stage.manifests | dict2items }}"
+  no_log: true
+
+- name: Apply pinned Calico and verifier RBAC with a dedicated field owner
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=45s,
+           apply, --server-side, --field-manager=homelab-bootstrap, -f, "/root/homelab-{{ item }}.yaml"]
+  loop: "{{ stage.manifests.keys() | list }}"
+
+- name: Forward admitted LAN DNS zones to their R4 authority
+  when: stage.lan_dns | default(none) is not none
+  vars:
+    coredns_cli: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=15s,
+                  -n, kube-system]
+    lan_zone_pattern: "(?m)^\\s*(?:{{ stage.lan_dns.zones | map('regex_escape') | join('|') }})(?::53)?\\s"
+    lan_corefile: |
+      {% for zone in stage.lan_dns.zones %}
+      {{ zone }}:53 {
+          errors
+          cache 30
+          forward . {{ stage.lan_dns.resolver }} {
+              prefer_udp
+          }
+      }
+      {% endfor %}
+  block:
+    - name: Read the kubeadm-managed CoreDNS configuration
+      ansible.builtin.command:
+        argv: "{{ coredns_cli + ['get', 'configmap', 'coredns', '-o', 'json'] }}"
+      register: coredns_config
+      changed_when: false
+
+    - ansible.builtin.set_fact:
+        current_corefile: "{{ (coredns_config.stdout | from_json).data.Corefile }}"
+
+    - name: Preserve any existing LAN DNS configuration on retry
+      ansible.builtin.assert:
+        that: lan_corefile.strip() in current_corefile or current_corefile is not search(lan_zone_pattern)
+        fail_msg: CoreDNS already contains a different configuration for an enrolled LAN zone.
+
+    - name: Add the LAN forwarding block while preserving Kubernetes DNS
+      ansible.builtin.command:
+        argv: "{{ coredns_cli + ['patch', 'configmap', 'coredns', '--type=merge', '--patch',
+          {'data': {'Corefile': current_corefile.rstrip() + '\n\n' + lan_corefile}} | to_json] }}"
+      when: lan_corefile.strip() not in current_corefile
+
+- name: Generate long-lived dedicated read-only verifier credential on the control plane
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubeadm", kubeconfig, user, --config=/root/homelab-kubeadm.yaml,
+           --client-name=homelab-verifier, --validity-period=8760h]
+  register: verifier_kubeconfig
+  no_log: true
+
+- name: Return generated read-only client configuration to the controller
+  ansible.builtin.set_fact:
+    homelab_result:
+      kubeconfig: "{{ verifier_kubeconfig.stdout }}"
+      api: "{{ control_plane_ready.stdout }}"
+  no_log: true

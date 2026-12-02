@@ -1,0 +1,16 @@
+version: 2
+ethernets:
+  lan0:
+    match:
+      macaddress: "{{ stage.node.mac }}"
+    set-name: lan0
+    dhcp4: true
+    dhcp-identifier: mac
+    dhcp6: false
+    accept-ra: false
+{% if stage.resolvers is defined %}
+    dhcp4-overrides:
+      use-dns: false
+    nameservers:
+      addresses: {{ stage.resolvers | to_json }}
+{% endif %}

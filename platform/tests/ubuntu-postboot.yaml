@@ -1,0 +1,127 @@
+---
+- name: Allocate disposable Ubuntu postboot orchestration fixtures
+  ansible.builtin.tempfile: {state: directory, prefix: homelab-ubuntu-postboot.}
+  register: ubuntu_fixture
+
+- name: Exercise production postboot orchestration on first execution and resume
+  vars:
+    fixture_root: "{{ homelab_checkout | default(playbook_dir + '/..') }}"
+    fixture_tasks: "{{ ubuntu_fixture.path }}/postboot.yaml"
+    fixture_dispatch: "{{ fixture_root }}/tests/fixtures/ubuntu-postboot-stage.yaml"
+    phase: {path: "{{ ubuntu_fixture.path }}/transaction.json"}
+    guest: lab-ubuntu
+    guests: {lab-ubuntu: {ansible_host: 192.0.2.33}}
+    nodes: [{name: lab-ubuntu, uuid: 7c2fdb31-520e-4d99-a6ce-154cd9a75621, mac: '52:54:00:aa:bb:cc'}]
+    lan: {server: 192.0.2.1, gateway: 192.0.2.1, target_resolvers: [192.0.2.53]}
+    fixture_binding: {address: 192.0.2.33, mac: '52:54:00:aa:bb:cc', provider: 192.0.2.1, boot_id: before-reboot}
+    fixture_observation:
+      instance: 7c2fdb31-520e-4d99-a6ce-154cd9a75621
+      name: lab-ubuntu
+      interface:
+        ifname: lan0
+        address: '52:54:00:aa:bb:cc'
+        addr_info: [{family: inet, local: 192.0.2.33, dynamic: true}]
+      routes: [{dst: default, gateway: 192.0.2.1}]
+      leases: ['ADDRESS=192.0.2.33', 'SERVER_ADDRESS=192.0.2.1']
+  block:
+    - name: Bind only the production transport calls to deterministic fixtures
+      ansible.builtin.copy:
+        dest: "{{ fixture_tasks }}"
+        mode: '0600'
+        content: "{{ lookup('file', fixture_root + '/ansible/ubuntu_postboot.yaml')
+          | replace('ansible.builtin.include_tasks: apply_stage.yaml',
+                    'ansible.builtin.include_tasks: ' + fixture_dispatch) }}"
+
+    - name: Verify the fixture cannot dispatch a production guest role
+      ansible.builtin.assert:
+        that:
+          - "'ansible.builtin.include_tasks: apply_stage.yaml' not in lookup('file', fixture_tasks)"
+          - "lookup('file', fixture_tasks).count('ansible.builtin.include_tasks: ' + fixture_dispatch) == 3"
+
+    - name: Initialize a fresh guest and unfinished reboot journal
+      ansible.builtin.copy:
+        dest: "{{ phase.path }}"
+        mode: '0600'
+        content: '{"stages": {}}'
+    - ansible.builtin.set_fact:
+        fixture_reboots: 0
+        fixture_observations: 0
+        fixture_probes: 0
+        fixture_boot_id: before-reboot
+        fixture_next_boot_id: after-reboot
+        fixture_dns: 192.0.2.53
+        fixture_serial_state: active
+        guest_evidence: "{{ {guest: fixture_binding} }}"
+
+    - ansible.builtin.include_tasks: "{{ fixture_tasks }}"
+
+    - name: Prove first-run witnesses execute after the reboot journal becomes done
+      ansible.builtin.assert:
+        that:
+          - (phase | homelab_journal_stage('reboot-' + guest)).state == 'done'
+          - fixture_reboots == 1 and fixture_observations == 1 and fixture_probes == 1
+          - guest_evidence[guest].boot_id == 'after-reboot'
+
+    - ansible.builtin.stat: {path: "{{ phase.path }}"}
+      register: completed_reboot_before_repeat
+    - ansible.builtin.include_tasks: "{{ fixture_tasks }}"
+    - ansible.builtin.stat: {path: "{{ phase.path }}"}
+      register: completed_reboot_after_repeat
+
+    - name: Prove a completed repeat verifies again without another reboot or journal write
+      ansible.builtin.assert:
+        that:
+          - fixture_reboots == 1 and fixture_observations == 2 and fixture_probes == 2
+          - completed_reboot_before_repeat.stat.checksum == completed_reboot_after_repeat.stat.checksum
+          - completed_reboot_before_repeat.stat.mtime == completed_reboot_after_repeat.stat.mtime
+
+    - name: Reset only the disposable fixture for a resolver failure after reboot completion
+      ansible.builtin.copy:
+        dest: "{{ phase.path }}"
+        mode: '0600'
+        content: '{"stages": {}}'
+    - ansible.builtin.set_fact:
+        fixture_reboots: 0
+        fixture_observations: 0
+        fixture_probes: 0
+        fixture_boot_id: before-reboot
+        fixture_dns: 192.0.2.99
+        guest_evidence: "{{ {guest: fixture_binding} }}"
+
+    - name: Refuse failed DNS witnesses after a successful reboot
+      block:
+        - ansible.builtin.include_tasks: "{{ fixture_tasks }}"
+        - ansible.builtin.fail: {msg: Postboot accepted a different resolver.}
+      rescue:
+        - ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Require configured lan0 resolvers after Ubuntu reboot'
+              - fixture_reboots == 1 and fixture_observations == 1 and fixture_probes == 1
+              - guest_evidence[guest].boot_id == 'before-reboot'
+              - (phase | homelab_journal_stage('reboot-' + guest)).state == 'done'
+
+    - name: Model fresh guest observation on the resumed public invocation
+      ansible.builtin.set_fact:
+        fixture_dns: 192.0.2.53
+        guest_evidence: "{{ {guest: fixture_binding | combine({'boot_id': 'after-reboot'})} }}"
+
+    - ansible.builtin.include_tasks: "{{ fixture_tasks }}"
+
+    - name: Prove failed postboot acceptance resumes without gratuitous reboot
+      ansible.builtin.assert:
+        that:
+          - fixture_reboots == 1 and fixture_observations == 2 and fixture_probes == 2
+          - guest_evidence[guest].boot_id == 'after-reboot'
+
+    - ansible.builtin.set_fact: {fixture_serial_state: inactive}
+    - name: Refuse a failed serial witness even with a completed reboot journal
+      block:
+        - ansible.builtin.include_tasks: "{{ fixture_tasks }}"
+        - ansible.builtin.fail: {msg: Postboot accepted an inactive serial console.}
+      rescue:
+        - ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Require an active persistent ttyS0 console after Ubuntu reboot'
+              - fixture_reboots == 1 and fixture_observations == 3 and fixture_probes == 3
+  always:
+    - ansible.builtin.file: {path: "{{ ubuntu_fixture.path }}", state: absent}

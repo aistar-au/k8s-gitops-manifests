@@ -1,0 +1,24 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Preserve existing namespaces/cert-manager; Envoy's install includes Gateway API.
+# Also install vendored NGINX Ingress CRDs in Stage 1 (no postBuild substitution)
+# because upstream nginx-ingress/crds.yaml contains literal ${} examples in CRD
+# descriptions that fail Flux strict postBuild substitution if placed in Stage 4.
+resources:
+  - ../../infrastructure/controllers
+  - ../../../../k8s-yaml-manifest-init/manifests/upstream/envoy-gateway
+  - ../../../../k8s-yaml-manifest-init/manifests/upstream/nginx-ingress/crds.yaml
+patches:
+  # The existing legacy ingress inventory also contains this namespace.
+  # Protect it (and its TLS Secrets) before removing duplicate ownership.
+  - target:
+      version: v1
+      kind: Namespace
+      name: nginx-ingress
+    patch: |-
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: nginx-ingress
+        annotations:
+          kustomize.toolkit.fluxcd.io/prune: disabled

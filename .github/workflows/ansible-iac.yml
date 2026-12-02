@@ -1,0 +1,88 @@
+name: Public Ansible infrastructure checks
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths: ['platform/**', 'kvm/**', 'k8s-yaml-manifest-init/manifests/upstream/**', '.github/workflows/ansible-iac.yml']
+  push:
+    branches: [main]
+    paths: ['platform/**', 'kvm/**', 'k8s-yaml-manifest-init/manifests/upstream/**', '.github/workflows/ansible-iac.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ansible-iac-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  portable:
+    name: Ansible source and fixtures (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: platform
+        shell: bash --noprofile --norc -eo pipefail {0}
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - name: Install exact Core and hash-locked dependencies
+        id: controller
+        env:
+          KIT_CONTROLLER_PYTHON: python
+        run: bash ci/install-controller.sh
+      - name: Verify inventory, Python boundaries and exact runtime
+        run: |
+          python -IB ansible/runtime_bootstrap.py verify
+          python -IB ci/check-export.py
+          python -IB ansible/readonly_python.py
+          mkdir -p "$RUNNER_TEMP/ansible-evidence"
+          git rev-parse HEAD > "$RUNNER_TEMP/ansible-evidence/revision"
+          ansible --version > "$RUNNER_TEMP/ansible-evidence/runtime"
+      - name: Parse every Ansible playbook, role task and hardware fixture
+        run: ansible-playbook -i localhost, tests/public-syntax.yaml
+      - name: Execute inherited offline behavior and native contract fixtures
+        if: ${{ !cancelled() && steps.controller.outcome == 'success' }}
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/ansible-evidence"
+          for suite in offline native-checks public-retired public-source-archive; do
+            set +e
+            ansible-playbook -i localhost, "tests/$suite.yaml" 2>&1 | tee "$RUNNER_TEMP/$suite.log"
+            pipeline_status=("${PIPESTATUS[@]}")
+            result=${pipeline_status[0]}
+            set -e
+            if [ "${pipeline_status[1]}" -ne 0 ] && [ "$result" -eq 0 ]; then result=${pipeline_status[1]}; fi
+            printf '%s\n' "$result" > "$RUNNER_TEMP/ansible-evidence/$suite.exit"
+            grep -E '^localhost +: ok=[0-9]+' "$RUNNER_TEMP/$suite.log" > "$RUNNER_TEMP/ansible-evidence/$suite.recap" || true
+            if [ "$result" -ne 0 ]; then exit "$result"; fi
+          done
+      - name: Exercise the deterministic synthetic IaC plan
+        env:
+          CI_PLAN_EVIDENCE: ${{ runner.temp }}/iac-plan
+        run: |
+          mkdir -p "$CI_PLAN_EVIDENCE"
+          ansible-playbook -i localhost, tests/ci/iac-plan.yaml
+          cp "$CI_PLAN_EVIDENCE/plan.json" "$RUNNER_TEMP/ansible-evidence/plan.json"
+      - name: Record the evidence boundary
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/ansible-evidence"
+          printf '%s\n' 'Synthetic local fixtures; hardware, physical routing, live ACME and production restore NOT_TESTED.' > "$RUNNER_TEMP/ansible-evidence/scope"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ansible-${{ matrix.os }}-${{ github.sha }}
+          path: ${{ runner.temp }}/ansible-evidence
+          if-no-files-found: error
+          retention-days: 14

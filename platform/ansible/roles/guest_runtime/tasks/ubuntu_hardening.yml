@@ -1,0 +1,206 @@
+---
+- name: Prepare root-owned Homelab guest identity directory
+  ansible.builtin.file:
+    path: /etc/homelab
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Check existing Homelab guest instance identity marker
+  ansible.builtin.stat:
+    path: /etc/homelab/instance-id
+    follow: false
+  register: instance_marker
+
+- name: Verify cloud-init instance identity before replacing cloud-init
+  when: not instance_marker.stat.exists
+  block:
+    - ansible.builtin.slurp:
+        src: /var/lib/cloud/data/instance-id
+      register: cloud_instance_raw
+
+    - ansible.builtin.assert:
+        that:
+          - (cloud_instance_raw.content | b64decode | trim) == stage.node_uuid
+        fail_msg: Cloud-init instance-id does not match the admitted guest UUID
+
+    - ansible.builtin.copy:
+        dest: /etc/homelab/instance-id
+        content: "{{ stage.node_uuid }}\n"
+        owner: root
+        group: root
+        mode: '0444'
+        force: false
+
+- name: Confirm persistent Homelab guest instance identity
+  ansible.builtin.slurp:
+    src: /etc/homelab/instance-id
+  register: persisted_instance
+
+- ansible.builtin.assert:
+    that:
+      - (persisted_instance.content | b64decode | trim) == stage.node_uuid
+
+- name: Write native systemd-networkd link and DHCPv4 units matching network-config.j2
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "/etc/systemd/network/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - {src: 10-lan0.link.j2, dest: 10-lan0.link}
+    - {src: 10-lan0.network.j2, dest: 10-lan0.network}
+
+- name: Enable systemd-networkd, systemd-resolved and ttyS0 serial console access
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - systemd-networkd.service
+    - systemd-resolved.service
+    - serial-getty@ttyS0.service
+
+- name: Disable background APT timers on Ubuntu guests so package state stays deterministic
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: false
+    masked: true
+    state: stopped
+  loop:
+    - apt-daily.timer
+    - apt-daily-upgrade.timer
+    - unattended-upgrades.service
+  failed_when: false
+
+- name: Inspect essential Ubuntu guest packages before purging snapd, netplan and cloud-init
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/dpkg-query
+      - -W
+      - -f=${db:Status-Abbrev} ${Package}\n
+      - openssh-server
+      - systemd
+      - systemd-resolved
+      - chrony
+      - iproute2
+      - kmod
+      - udev
+      - dbus
+      - sudo
+  register: essential_pkg_query
+  changed_when: false
+  failed_when: false
+
+- name: Mark essential Ubuntu guest packages as manually installed
+  ansible.builtin.command:
+    argv: "{{ ['/usr/bin/apt-mark', 'manual'] + manual_pkgs }}"
+  vars:
+    manual_pkgs: "{{ essential_pkg_query.stdout_lines | select('match', '^ii ') | map('split') | map('last') | list }}"
+  when: manual_pkgs | length > 0
+  changed_when: false
+
+- name: Pin snapd, netplan and cloud-init to priority -10 so APT never reinstalls them
+  ansible.builtin.copy:
+    dest: /etc/apt/preferences.d/99-homelab-forbidden-packages
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      Package: snapd ubuntu-cloud-minimal netplan.io netplan-generator python3-netplan libnetplan1 cloud-init cloud-init-base
+      Pin: release *
+      Pin-Priority: -10
+
+- name: Check which snapd, netplan and cloud-init packages are currently installed
+  ansible.builtin.command:
+    argv: "{{ ['/usr/bin/dpkg-query', '-W', '-f=${db:Status-Abbrev} ${Package}\\n'] + allowed_ubuntu_purges }}"
+  vars:
+    allowed_ubuntu_purges:
+      - snapd
+      - ubuntu-cloud-minimal
+      - cloud-init
+      - cloud-init-base
+      - netplan.io
+      - netplan-generator
+      - python3-netplan
+      - libnetplan1
+  register: purge_candidates_query
+  changed_when: false
+  failed_when: false
+
+- name: Simulate and execute bounded purge of snapd, netplan and cloud-init without autoremove
+  vars:
+    allowed_ubuntu_purges:
+      - snapd
+      - ubuntu-cloud-minimal
+      - cloud-init
+      - cloud-init-base
+      - netplan.io
+      - netplan-generator
+      - python3-netplan
+      - libnetplan1
+    installed_purges: "{{ purge_candidates_query.stdout_lines | select('match', '^(ii|rc) ') | map('split') | map('last') | unique | list }}"
+  when: installed_purges | length > 0
+  block:
+    - name: Stop snapd units before package removal
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop:
+        - snapd.seeded.service
+        - snapd.service
+        - snapd.socket
+      failed_when: false
+
+    - name: Simulate purge without autoremove and inspect the exact removal set
+      ansible.builtin.command:
+        argv: "{{ ['/usr/bin/apt-get', '-s', '--no-install-recommends', 'purge'] + installed_purges }}"
+      environment:
+        LC_ALL: C
+      register: purge_simulation
+      changed_when: false
+
+    - name: Refuse purge if APT proposes removing any package outside the approved Option B set
+      ansible.builtin.assert:
+        that:
+          - (simulated_removals | difference(allowed_ubuntu_purges)) | length == 0
+        fail_msg: "Refusing Option B purge; unexpected packages in removal simulation: {{ simulated_removals | difference(allowed_ubuntu_purges) }}"
+      vars:
+        simulated_removals: "{{ purge_simulation.stdout_lines | select('match', '^(Remv|Purg) ') | map('split') | map(attribute=1) | map('split', ':') | map('first') | unique | list }}"
+
+    - name: Purge snapd, netplan and cloud-init without running autoremove
+      ansible.builtin.command:
+        argv: "{{ ['/usr/bin/apt-get', '-y', '--no-install-recommends', '-o', 'Dpkg::Options::=--force-confold', 'purge'] + installed_purges }}"
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+        LC_ALL: C
+
+- name: Remove residual snapd, netplan and cloud-init directories and generated runtime units
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/netplan
+    - /run/systemd/network/10-netplan-lan0.network
+    - /etc/cloud
+    - /var/lib/cloud
+    - /var/snap
+    - /snap
+    - /var/lib/snapd
+
+- name: Reload systemd-networkd with native 10-lan0 units active
+  ansible.builtin.command:
+    argv: [/usr/bin/networkctl, reload]
+  changed_when: false
+
+- name: Confirm snapd, netplan.io and cloud-init are completely absent
+  ansible.builtin.command:
+    argv: [/usr/bin/dpkg-query, -W, '-f=${db:Status-Abbrev}\n', "{{ item }}"]
+  loop: [snapd, netplan.io, cloud-init]
+  register: post_purge_check
+  changed_when: false
+  failed_when: post_purge_check.rc == 0 and (post_purge_check.stdout | trim) != 'un'

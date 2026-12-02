@@ -1,0 +1,24 @@
+[Match]
+Name=br-lan
+MACAddress={{ stage.lan.mac }}
+
+[Link]
+RequiredForOnline=routable
+RequiredFamilyForOnline=ipv4
+
+[Network]
+DHCP=ipv4
+LinkLocalAddressing=ipv6
+IPv6AcceptRA=no
+IPv6LinkLocalAddressGenerationMode=eui64
+{% for address in stage.lan.static %}
+Address={{ address }}
+{% endfor %}
+
+[DHCPv4]
+ClientIdentifier=mac
+RouteMetric={{ stage.lan.metric }}
+UseDNS=no
+UseNTP=no
+UseDomains=no
+UseHostname=no

@@ -1,0 +1,123 @@
+---
+- name: Stat staged Debian package archives before payload verification
+  ansible.builtin.stat:
+    path: "{{ stage.directory }}/{{ item.key }}.deb"
+    checksum_algorithm: sha256
+    follow: false
+  loop: "{{ stage.packages | dict2items | sort(attribute='key') }}"
+  loop_control: {label: "{{ item.key }}"}
+  register: staged_deb_stats
+  no_log: true
+
+- name: Require root-owned regular package archives matching locked SHA-256 digests
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists and item.stat.isreg
+      - item.stat.uid == 0
+      - not item.stat.wgrp and not item.stat.woth
+      - item.stat.checksum == item.item.value.sha256
+    fail_msg: "Unverified staged package {{ item.item.key }}"
+  loop: "{{ staged_deb_stats.results }}"
+  loop_control: {label: "{{ item.item.key }}"}
+  no_log: true
+
+- name: Read installed dpkg version for each approved package
+  ansible.builtin.command:
+    argv: [/usr/bin/dpkg-query, -W, '-f=${Version}', "{{ item.key }}"]
+    expand_argument_vars: false
+  loop: "{{ stage.packages | dict2items | sort(attribute='key') }}"
+  loop_control: {label: "{{ item.key }}"}
+  register: installed_deb_versions
+  changed_when: false
+  failed_when: installed_deb_versions.rc != 0 or installed_deb_versions.stdout != item.value.version
+  no_log: true
+
+- name: Allocate private temporary workspace for dpkg-deb payload extraction
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: homelab-deb-payload.
+  register: deb_payload_dir
+  changed_when: false
+
+- name: Extract and compare installed executables, libraries and systemd units against staged archives
+  block:
+    - name: Create per-package extraction directories
+      ansible.builtin.file:
+        path: "{{ deb_payload_dir.path }}/{{ item.key }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      loop: "{{ stage.packages | dict2items | sort(attribute='key') }}"
+      loop_control: {label: "{{ item.key }}"}
+      changed_when: false
+
+    - name: Extract staged Debian package filesystem trees using dpkg-deb
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/dpkg-deb
+          - -x
+          - "{{ stage.directory }}/{{ item.key }}.deb"
+          - "{{ deb_payload_dir.path }}/{{ item.key }}"
+      loop: "{{ stage.packages | dict2items | sort(attribute='key') }}"
+      loop_control: {label: "{{ item.key }}"}
+      changed_when: false
+
+    - name: Compare extracted /usr payloads byte-for-byte against installed root filesystem
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -IB
+          - -c
+          - |
+            import hashlib, json, os, pathlib, stat, sys
+            extract_root = pathlib.Path(sys.argv[1])
+            names = json.loads(sys.argv[2])
+            units = json.loads(sys.argv[3])
+            sys_root = pathlib.Path("/")
+            def file_sha(p):
+                with p.open("rb") as fh:
+                    return hashlib.file_digest(fh, "sha256").hexdigest()
+            payload = {}
+            for name in names:
+                pkg_root = extract_root / name
+                for p in sorted(pkg_root.rglob("*")):
+                    rel = p.relative_to(pkg_root).as_posix()
+                    if not rel.startswith(("usr/bin/", "usr/sbin/", "usr/lib/", "usr/libexec/")):
+                        continue
+                    pst = p.lstat()
+                    if stat.S_ISDIR(pst.st_mode):
+                        continue
+                    installed = sys_root / rel
+                    st = installed.lstat()
+                    if st.st_uid != 0 or (not stat.S_ISLNK(st.st_mode) and (st.st_mode & 0o022)):
+                        raise ValueError("unsafe package payload mode: " + rel)
+                    if stat.S_ISLNK(pst.st_mode):
+                        if not stat.S_ISLNK(st.st_mode) or os.readlink(installed) != os.readlink(p):
+                            raise ValueError("different package symbolic link: " + rel)
+                    elif stat.S_ISREG(pst.st_mode):
+                        if not stat.S_ISREG(st.st_mode) or (st.st_mode & 0o111) != (pst.st_mode & 0o111):
+                            raise ValueError("different package payload type or execution mode: " + rel)
+                        expected = file_sha(p)
+                        if file_sha(installed) != expected:
+                            raise ValueError("different package payload: " + rel)
+                        payload[rel] = expected
+                    else:
+                        raise ValueError("unsupported package payload: " + rel)
+            required = {"usr/bin/virsh", "usr/sbin/libvirtd", "usr/sbin/virtlogd", "usr/sbin/virtlockd",
+                        "usr/bin/qemu-system-x86_64", *("usr/lib/systemd/system/" + u for u in units)}
+            if not required <= payload.keys():
+                raise ValueError("package closure lacks required payloads: " + ", ".join(sorted(required - payload.keys())))
+            print(json.dumps({"files": len(payload), "sha256": hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()}))
+          - "{{ deb_payload_dir.path }}"
+          - "{{ stage.packages.keys() | sort | to_json }}"
+          - "{{ stage.units | to_json }}"
+        expand_argument_vars: false
+      register: virt_integrity
+      changed_when: false
+  always:
+    - name: Remove temporary dpkg-deb extraction workspace
+      ansible.builtin.file:
+        path: "{{ deb_payload_dir.path }}"
+        state: absent
+      changed_when: false

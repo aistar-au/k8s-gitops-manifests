@@ -1,0 +1,134 @@
+---
+- name: Keep build commands unprivileged while the private Ansible runtime retains root custody
+  ansible.builtin.set_fact:
+    libvirt_builder_command: [/usr/sbin/runuser, -u, "{{ libvirt_builder }}", --, /usr/bin/env,
+      "HOME={{ libvirt_work }}", "XDG_CACHE_HOME={{ libvirt_work }}/cache"]
+
+- name: Separate disposable build storage from root-owned execution authority
+  ansible.builtin.file:
+    path: /var/cache/homelab-libvirt-build
+    state: directory
+    owner: root
+    group: root
+    mode: '0711'
+- name: Recreate only the disposable source workspace when a build is required
+  ansible.builtin.file: {path: "{{ libvirt_work }}", state: absent}
+- name: Prepare private source-build and staging directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ libvirt_builder }}"
+    group: "{{ libvirt_builder }}"
+    mode: '0700'
+  loop:
+    - "{{ libvirt_work }}"
+    - "{{ libvirt_work }}/source"
+    - "{{ libvirt_work }}/staging"
+    - "{{ libvirt_work }}/gnupg"
+
+- name: Acquire the three cryptographically pinned libvirt artifacts
+  ansible.builtin.get_url:
+    url: "{{ item.url }}"
+    dest: "{{ libvirt_work }}/{{ item.name }}"
+    checksum: "sha256:{{ item.sha256 }}"
+    owner: "{{ libvirt_builder }}"
+    group: "{{ libvirt_builder }}"
+    mode: '0600'
+    timeout: 30
+  loop:
+    - {name: source.tar.xz, url: "{{ libvirt_contract.pin.url }}", sha256: "{{ libvirt_contract.pin.sha256 }}"}
+    - {name: source.tar.xz.asc, url: "{{ libvirt_contract.pin.url }}.asc", sha256: "{{ libvirt_contract.pin.signature_sha256 }}"}
+    - {name: signing.asc, url: "{{ libvirt_contract.pin.signing_key_url }}", sha256: "{{ libvirt_contract.pin.signing_key_sha256 }}"}
+
+- name: Convert the digest-verified release key without starting a background key agent
+  ansible.builtin.command:
+    argv: "{{ libvirt_builder_command + ['/usr/bin/gpg', '--homedir', libvirt_work + '/gnupg',
+      '--batch', '--no-options', '--no-autostart', '--dearmor', '--output',
+      libvirt_work + '/release-keyring.gpg', libvirt_work + '/signing.asc'] }}"
+    chdir: "{{ libvirt_work }}"
+  changed_when: false
+
+- name: Authenticate the locked libvirt source signature
+  ansible.builtin.command:
+    argv: "{{ libvirt_builder_command + ['/usr/bin/gpg', '--homedir', libvirt_work + '/gnupg',
+      '--batch', '--no-options', '--no-autostart', '--no-default-keyring', '--keyring',
+      libvirt_work + '/release-keyring.gpg', '--verify', libvirt_work + '/source.tar.xz.asc', libvirt_work + '/source.tar.xz'] }}"
+    chdir: "{{ libvirt_work }}"
+  changed_when: false
+
+- name: Extract the authenticated source tree
+  ansible.builtin.unarchive:
+    src: "{{ libvirt_work }}/source.tar.xz"
+    dest: "{{ libvirt_work }}/source"
+    remote_src: true
+    extra_opts: [--strip-components=1]
+    owner: "{{ libvirt_builder }}"
+    group: "{{ libvirt_builder }}"
+
+- name: Inspect an existing build configuration
+  ansible.builtin.stat: {path: "{{ libvirt_work }}/build/build.ninja", follow: false}
+  register: libvirt_build_configuration
+
+- name: Configure the complete modular source contract
+  ansible.builtin.command:
+    argv: "{{ libvirt_builder_command + ['/usr/bin/meson', 'setup'] + (['--reconfigure'] if libvirt_build_configuration.stat.exists else [])
+      + [libvirt_work + '/build', libvirt_work + '/source'] + libvirt_contract.meson_options }}"
+    chdir: "{{ libvirt_work }}"
+
+- name: Build libvirt using the observed bounded CPU capacity
+  ansible.builtin.command:
+    argv: "{{ libvirt_builder_command + ['/usr/bin/ninja', '-C', libvirt_work + '/build', '-j',
+      [context.debian_facts.cpu_count | int, 8] | min | string] }}"
+    chdir: "{{ libvirt_work }}"
+  timeout: 3600
+
+- name: Run the enabled upstream libvirt tests before promotion
+  ansible.builtin.command:
+    argv: "{{ libvirt_builder_command + ['/usr/bin/meson', 'test', '-C', libvirt_work + '/build',
+      '--print-errorlogs', '--num-processes', '4'] }}"
+    chdir: "{{ libvirt_work }}"
+  timeout: 1800
+  changed_when: false
+
+- name: Stage installation without changing live host configuration
+  ansible.builtin.command:
+    argv: "{{ libvirt_builder_command + ['/usr/bin/meson', 'install', '-C', libvirt_work + '/build',
+      '--no-rebuild', '--destdir', libvirt_work + '/staging'] }}"
+    chdir: "{{ libvirt_work }}"
+
+- name: Enumerate staged regular files and symbolic links
+  ansible.builtin.find:
+    paths: "{{ libvirt_work }}/staging"
+    recurse: true
+    hidden: true
+    file_type: any
+  register: libvirt_staged_paths
+
+- name: Hash the complete staged file payload
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+    checksum_algorithm: sha256
+    follow: false
+  loop: "{{ libvirt_staged_paths.files | rejectattr('isdir') | list }}"
+  loop_control: {label: "{{ item.path }}"}
+  register: libvirt_staged_stats
+
+- name: Validate payload destinations against the protected-state boundary
+  ansible.builtin.set_fact:
+    libvirt_payload: "{{ libvirt_staged_stats.results | map(attribute='stat') | list | homelab_libvirt_payload(libvirt_work + '/staging') }}"
+
+- name: Publish authenticated staged payload manifest
+  ansible.builtin.file:
+    path: "{{ libvirt_payload_path | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+- name: Publish authenticated staged payload manifest under root custody
+  ansible.builtin.copy:
+    dest: "{{ libvirt_payload_path }}"
+    content: "{{ {'contract': libvirt_contract.sha256, 'files': libvirt_payload} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0600'

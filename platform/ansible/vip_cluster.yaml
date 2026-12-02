@@ -1,0 +1,21 @@
+---
+- name: Reconcile exact forwarding and Keepalived configuration
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    ingress: "{{ cluster }}-w1"
+    ingress_address: "{{ guests[ingress].ansible_host }}"
+    job: "{{ vip_job | combine({'phase': site_phase}) }}"
+  loop:
+    - {role: gateway_forwarding, name: "gateway-forwarding-{{ cluster }}", targets: "{{ {ingress: guests[ingress]} }}",
+       args: {vip: "{{ vip.address }}", local: "{{ ingress_address }}", tls_port: 11643, http_port: 11680}}
+    - role: site_apply
+      name: "vrrp-{{ cluster }}"
+      targets: "{{ {controls[cluster]: guests[controls[cluster]]} }}"
+      timeout: 280
+      args:
+        stack: vrrp
+        ingress_node: "{{ ingress }}{{ node_suffix }}"
+        manifests:
+          - "{{ lookup('ansible.builtin.template', 'templates/site/vrrp.yaml.j2') }}"
+        rollouts: [[-n, homelab-vrrp, daemonset/vrrp]]
+  loop_control: {loop_var: vip_job, label: "{{ vip_job.role }}"}

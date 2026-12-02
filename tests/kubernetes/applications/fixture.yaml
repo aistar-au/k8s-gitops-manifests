@@ -1,0 +1,83 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: transmission-ci-settings
+  namespace: kit-apps
+data:
+  # Match the pinned publisher's settings.json naming convention. Its init
+  # service injects USER/PASS from the runtime-created synthetic Secret.
+  settings.json: |
+    {
+      "rpc-enabled": true,
+      "rpc-bind-address": "0.0.0.0",
+      "rpc-port": 9091,
+      "rpc-url": "/transmission/",
+      "rpc-authentication-required": true,
+      "rpc-whitelist-enabled": false,
+      "rpc-host-whitelist-enabled": true,
+      "rpc-host-whitelist": "transmission.example.test",
+      "download-dir": "/downloads/complete",
+      "incomplete-dir": "/downloads/incomplete",
+      "incomplete-dir-enabled": true,
+      "dht-enabled": false,
+      "pex-enabled": false,
+      "lpd-enabled": false,
+      "port-forwarding-enabled": false,
+      "utp-enabled": false,
+      "blocklist-enabled": false,
+      "watch-dir-enabled": false,
+      "start-added-torrents": false
+    }
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: application-fixture-client
+  namespace: kit-apps
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: client
+      image: docker.io/curlimages/curl@sha256:b3f1fb2a51d923260350d21b8654bbc607164a987e2f7c84a0ac199a67df812a
+      command: [/bin/sh, -c, "sleep 3600"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          memory: 64Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      volumeMounts:
+        - name: credentials
+          mountPath: /run/ci-auth
+          readOnly: true
+        - name: scratch
+          mountPath: /tmp
+  volumes:
+    - name: credentials
+      secret:
+        secretName: transmission-rpc-auth
+        defaultMode: 0444
+        items:
+          - key: username
+            path: username
+          - key: password
+            path: password
+    - name: scratch
+      emptyDir: {}

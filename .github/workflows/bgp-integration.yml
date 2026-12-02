@@ -1,14 +1,17 @@
 name: Disposable FRR routing integration
 on:
+  workflow_call:
   push:
     branches: [main]
     paths:
       - '.github/workflows/bgp-integration.yml'
+      - '.github/scripts/hash-evidence.sh'
       - 'tests/fixtures/ci-frr/**'
       - 'kvm/toolchain.lock.json'
   pull_request:
     paths:
       - '.github/workflows/bgp-integration.yml'
+      - '.github/scripts/hash-evidence.sh'
       - 'tests/fixtures/ci-frr/**'
       - 'kvm/toolchain.lock.json'
   workflow_dispatch:
@@ -94,7 +97,7 @@ jobs:
           done
           if docker network inspect "$CI_NETWORK" >/dev/null 2>&1; then docker network rm "$CI_NETWORK"; fi
           printf '%s\n' 'FRR peers and Linux FIB only. Calico/Envoy integration, data-plane traffic, R4 WED/PPE and physical throughput NOT_TESTED.' > "$CI_EVIDENCE/scope.txt"
-          (cd "$CI_EVIDENCE"; find . -maxdepth 1 -type f ! -name CHECKSUMS -print0 | sort -z | xargs -0 sha256sum > CHECKSUMS)
+          bash .github/scripts/hash-evidence.sh "$CI_EVIDENCE"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

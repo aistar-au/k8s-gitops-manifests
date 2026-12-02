@@ -1,0 +1,127 @@
+---
+- name: Recheck source build and migration authority at role entry
+  homelab_stage:
+    expected_roles: [libvirt_services]
+  no_log: true
+  tags: [always]
+
+- name: Bind native libvirt execution to the signed source contract
+  ansible.builtin.set_fact:
+    libvirt_contract: "{{ stage.source_contract }}"
+    libvirt_prefix: "{{ stage.source_contract.prefix }}"
+    libvirt_work: "/var/cache/homelab-libvirt-build/{{ stage.source_contract.sha256 }}"
+    libvirt_payload_path: "/var/lib/homelab/libvirt-payloads/{{ stage.source_contract.sha256 }}.json"
+    libvirt_recovery: "/var/lib/homelab/libvirt-migrations/{{ stage_ticket.data.identity.nonce }}"
+    libvirt_builder: homelab-libvirt-build
+    libvirt_running_uuids: []
+    libvirt_installed_manifest: {}
+    libvirt_old_cli: "{{ stage.previous_cli }}"
+    libvirt_observation: "{{ job.observation.state }}"
+    libvirt_requires_install: "{{ not job.observation.state.manifest | default({}) or job.observation.state.drift | default([]) | length > 0 }}"
+
+- name: Apply the admitted source libvirt prerequisite
+  become: true
+  block:
+    - name: Preserve existing emulator numeric identities and create only absent service accounts
+      ansible.builtin.group:
+        name: "{{ item }}"
+        system: true
+        state: present
+      loop: [libvirt, libvirt-qemu, homelab-libvirt-build]
+
+    - name: Observe existing numeric service-account identities before creating accounts
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ item }}"
+        fail_key: false
+      loop: [libvirt-qemu, homelab-libvirt-build]
+      register: libvirt_service_accounts
+
+    - name: Create only absent service accounts and preserve existing numeric identities
+      ansible.builtin.user:
+        name: "{{ item.item }}"
+        group: "{{ item.item }}"
+        system: true
+        create_home: false
+        home: /var/lib/libvirt
+        shell: /usr/sbin/nologin
+        state: present
+      loop: "{{ libvirt_service_accounts.results }}"
+      when: item.ansible_facts.getent_passwd[item.item] is none
+
+    - name: Read CPU vendor before selecting the hardware KVM module
+      ansible.builtin.slurp: {src: /proc/cpuinfo}
+      register: libvirt_cpuinfo
+
+    - name: Select the CPU vendor module without a software acceleration fallback
+      ansible.builtin.set_fact:
+        kvm_module: "{{ 'kvm_intel' if 'GenuineIntel' in cpu else 'kvm_amd' if 'AuthenticAMD' in cpu else '' }}"
+      vars: {cpu: "{{ libvirt_cpuinfo.content | b64decode }}"}
+
+    - ansible.builtin.assert:
+        that: kvm_module in ['kvm_intel', 'kvm_amd']
+        fail_msg: The enrolled Debian provider does not report a supported hardware KVM CPU vendor.
+
+    - ansible.builtin.include_tasks: kvm.yml
+
+    - name: Observe the previous libvirt client without selecting it as the target backend
+      ansible.builtin.stat: {path: "{{ libvirt_old_cli }}", follow: false}
+      register: libvirt_old_cli_stat
+
+    - name: Read a previously verified staged payload
+      ansible.builtin.stat: {path: "{{ libvirt_payload_path }}", follow: false}
+      register: libvirt_payload_record
+
+    - name: Inspect pending migration recovery independently of installed payload state
+      ansible.builtin.stat: {path: "{{ libvirt_recovery }}/{{ item }}", follow: false}
+      loop: [intent.json, committed.json]
+      register: libvirt_recovery_state
+
+    - name: Build and test only when a payload is absent or installed bytes drifted
+      ansible.builtin.include_tasks: source_build.yml
+      when: not libvirt_payload_record.stat.exists or libvirt_observation.drift | default([]) | length > 0
+
+    - name: Read staged payload manifest
+      ansible.builtin.slurp: {src: "{{ libvirt_payload_path }}"}
+      register: libvirt_payload_blob
+
+    - name: Require the staged payload to match the admitted build contract
+      ansible.builtin.assert:
+        that: (libvirt_payload_blob.content | b64decode | from_json).contract == libvirt_contract.sha256
+
+    - ansible.builtin.set_fact:
+        libvirt_payload: "{{ (libvirt_payload_blob.content | b64decode | from_json).files }}"
+        libvirt_rollback_apt:
+          - -o
+          - "Dir::Etc::sourcelist={{ libvirt_recovery }}/rollback.list"
+          - -o
+          - Dir::Etc::sourceparts=-
+          - -o
+          - "Dir::State::lists={{ libvirt_recovery }}/lists"
+          - -o
+          - "Dir::Cache::archives={{ libvirt_recovery }}/packages"
+          - -o
+          - Acquire::AllowInsecureRepositories=false
+
+    - name: Migrate or repair source payload under owned-guest preservation
+      ansible.builtin.include_tasks: migration.yml
+      when: libvirt_requires_install or (libvirt_recovery_state.results[0].stat.exists and not libvirt_recovery_state.results[1].stat.exists)
+
+    - name: Restore missing modular socket activation without replacing an intact payload
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop: "{{ libvirt_contract.sockets }}"
+      when: libvirt_observation.manifest | default({}) | length > 0 and libvirt_observation.drift | default([]) | length == 0
+
+    - ansible.builtin.include_tasks: source_verify.yml
+
+    - name: Return verified native source state
+      ansible.builtin.set_fact:
+        homelab_result:
+          backend: source
+          version: "{{ libvirt_source_version.stdout }}"
+          source_contract_sha256: "{{ libvirt_contract.sha256 }}"
+          payload_sha256: "{{ libvirt_installed_manifest | homelab_digest }}"
+          kvm: "{{ libvirt_kvm_probe.stdout_lines }}"

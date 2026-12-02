@@ -1,0 +1,54 @@
+---
+- name: Refuse retired VRRP and F5 gateway effects in the public export
+  ansible.builtin.fail:
+    msg: >-
+      RETIRED_GATEWAY: this retained source is syntax and regression coverage only.
+      The current gateway contract uses Calico BGP, FRR/ECMP and Envoy Gateway.
+- name: Recheck scoped controller authorization at role entry
+  homelab_stage:
+    expected_roles: [vrrp_eligibility]
+  no_log: true
+  tags: [always]
+
+- name: Observe the current Keepalived pod on the exact ingress node
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=8s,
+           -n, homelab-vrrp, get, pods, -l, 'app=homelab-vrrp',
+           "--field-selector=spec.nodeName={{ stage.node }}", '-o=jsonpath={.items[*].metadata.name}']
+  changed_when: false
+  register: vrrp_pod
+  failed_when: vrrp_pod.rc != 0 or vrrp_pod.stdout.split() | length != 1
+
+- name: Set or release the bounded health hold in this pod's memory volume
+  ansible.builtin.command:
+    argv:
+      - "{{ guest_bin }}/kubectl"
+      - "--kubeconfig={{ guest_admin }}"
+      - --request-timeout=8s
+      - -n
+      - homelab-vrrp
+      - exec
+      - "{{ vrrp_pod.stdout }}"
+      - -c
+      - health
+      - --
+      - /bin/sh
+      - -ec
+      - |
+        cd /run/homelab-health
+        if [ "$1" = hold ]; then
+            printf '%s\n' "$(( $(date +%s) + 75 ))" > drill-next
+            mv drill-next drill-until
+            cat drill-until
+        else
+            rm -f drill-until
+        fi
+      - vrrp-drill
+      - "{{ 'release' if stage.enabled else 'hold' }}"
+  register: vrrp_hold
+
+- name: Record the bounded local health control
+  ansible.builtin.set_fact:
+    homelab_result:
+      enabled: "{{ stage.enabled }}"
+      hold_deadline: "{{ vrrp_hold.stdout }}"

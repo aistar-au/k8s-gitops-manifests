@@ -1,0 +1,62 @@
+---
+- name: Read Kubernetes API, node, Calico pool and witness state
+  ansible.builtin.command:
+    argv: "{{ [guest_bin + '/kubectl', '--kubeconfig=' + guest_admin, '--request-timeout=10s'] + item }}"
+  loop:
+    - [get, --raw, /readyz]
+    - [get, nodes, -o, json]
+    - [get, ippools.crd.projectcalico.org, -o, json]
+    - [get, bgpconfigurations.crd.projectcalico.org, default, -o, json]
+    - [get, bgppeers.crd.projectcalico.org, -o, json]
+    - [get, pods, -n, homelab-verify, -o, json]
+    - [get, services, -n, homelab-verify, -o, json]
+    - [get, svc, -n, kube-system, kube-dns, -o, json]
+    - [get, pods, -n, kube-system, -l, 'k8s-app=calico-node', -o, json]
+  register: cluster_checks
+  changed_when: false
+  no_log: true
+
+- name: Read public cluster and local etcd CA fingerprints
+  ansible.builtin.command:
+    argv: [/usr/bin/openssl, x509, -in, "{{ item }}", -noout, -sha256, -fingerprint]
+  loop: [/etc/kubernetes/pki/ca.crt, /etc/kubernetes/pki/etcd/ca.crt]
+  changed_when: false
+  register: identity_checks
+
+- name: Check the admitted Calico readiness on every cluster node
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=6s,
+           exec, -n, kube-system, "{{ item.metadata.name }}", -c, calico-node, --,
+           calico, component, node, health, --bird-ready]
+  loop: "{{ (cluster_checks.results[8].stdout | from_json)['items'] }}"
+  changed_when: false
+  no_log: true
+  register: bgp_checks
+  until: bgp_checks.rc == 0
+  retries: 10
+  delay: 2
+
+- name: Reset witness evidence for this cluster observation
+  ansible.builtin.set_fact: {witnessed_nodes: []}
+
+- name: Observe Pod IP, ClusterIP and explicit CoreDNS from different nodes
+  ansible.builtin.include_tasks: witness.yml
+  loop: "{{ (cluster_checks.results[5].stdout | from_json)['items'] }}"
+  loop_control:
+    loop_var: witness
+    label: "{{ witness.metadata.name }}"
+  no_log: true
+
+- name: Record actual cluster and network checks
+  ansible.builtin.set_fact:
+    homelab_result:
+      readyz: "{{ cluster_checks.results[0].stdout }}"
+      nodes: "{{ (cluster_checks.results[1].stdout | from_json)['items'] }}"
+      pools: "{{ (cluster_checks.results[2].stdout | from_json)['items'] }}"
+      mesh: "{{ (cluster_checks.results[3].stdout | from_json).spec.nodeToNodeMeshEnabled }}"
+      peers: "{{ (cluster_checks.results[4].stdout | from_json)['items'] }}"
+      ca: "{{ identity_checks.results[0].stdout }}"
+      etcd_ca: "{{ identity_checks.results[1].stdout }}"
+      bgp_ready: "{{ bgp_checks.results | length }}"
+      cross_node: "{{ witnessed_nodes }}"
+  no_log: true

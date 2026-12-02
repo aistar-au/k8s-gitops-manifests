@@ -1,0 +1,22 @@
+{% set records = calico_source.stdout | from_yaml_all | reject('none') | list %}
+{% set vxlan = calico_mode | default('bgp') == 'vxlan' %}
+{% set options = {'CALICO_IPV4POOL_CIDR': cidrs.pods, 'CALICO_IPV4POOL_IPIP': 'Never',
+                  'CALICO_IPV4POOL_VXLAN': 'Always' if vxlan else 'Never', 'CALICO_IPV4POOL_BLOCK_SIZE': '26',
+                  'IP_AUTODETECTION_METHOD': 'interface=lan0'} %}
+{% set daemon = records | selectattr('kind', 'equalto', 'DaemonSet') | selectattr('metadata.name', 'equalto', 'calico-node') | first %}
+{% set calico = daemon.spec.template.spec.containers | selectattr('name', 'equalto', 'calico-node') | first %}
+{% set _ = calico.update({'env': (calico.env | rejectattr('name', 'in', options) | list)
+                            + (options | dict2items(key_name='name', value_name='value'))}) %}
+{% if vxlan %}
+{% set config = records | selectattr('kind', 'equalto', 'ConfigMap') | selectattr('metadata.name', 'equalto', 'calico-config') | first %}
+{% set _ = config.data.update({'calico_backend': 'vxlan'}) %}
+{% set _ = calico.livenessProbe.exec.update({'command': calico.livenessProbe.exec.command | reject('equalto', '--bird-live') | list}) %}
+{% set _ = calico.readinessProbe.exec.update({'command': calico.readinessProbe.exec.command | reject('equalto', '--bird-ready') | list}) %}
+{% endif %}
+{% for record in records %}
+{% set pod = record.spec.template.spec | default({}) %}
+{% for container in (pod.containers | default([])) + (pod.initContainers | default([])) if container.image is defined %}
+{% set _ = container.update({'image': releases.deployment_images[container.image]}) %}
+{% endfor %}
+{{ record | to_nice_yaml(explicit_start=true, sort_keys=false) }}
+{% endfor %}

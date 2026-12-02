@@ -1,0 +1,15 @@
+---
+- name: Require independent routes to each approved production address
+  ansible.builtin.include_tasks: routes.yaml
+  vars:
+    route_addresses: "{{ https_owners.keys() | list }}"
+
+- name: Reset independent HTTPS evidence
+  ansible.builtin.set_fact: {https_proof: {}}
+
+- name: Observe the production endpoint's TLS, media and applications
+  ansible.builtin.include_tasks: https_endpoint.yaml
+  vars:
+    expected_fingerprint: "{{ site.production.fingerprint if production_observation | default(false) else site.tls[endpoint.value].fingerprint }}"
+  loop: "{{ https_owners | dict2items }}"
+  loop_control: {loop_var: endpoint, label: "{{ endpoint.key }}"}

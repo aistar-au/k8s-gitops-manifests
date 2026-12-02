@@ -1,0 +1,133 @@
+---
+- name: Recheck signed R4 DNS authority
+  homelab_stage:
+    expected_roles: [r4_api_dns]
+  register: r4_admission
+  no_log: true
+
+- name: Observe the scoped R4 writer without requiring Python or changing service defaults
+  ansible.builtin.raw: |
+    set -eu
+    test ! -L /etc/hosts
+    test "$(stat -c %u /etc/hosts)" = 0
+    printf 'UID=%s\nHOME=%s\nMACHINE=%s\nBOOT=%s\n' "$(id -u)" \
+      "$(getent passwd "$(id -u)" | cut -d: -f6)" "$(cat /etc/machine-id)" "$(cat /proc/sys/kernel/random/boot_id)"
+    authority=$(sed -n '/^# HOMELAB-DNS-WRITER /p' /etc/hosts)
+    if test -z "$authority"; then authority=-; fi
+    printf 'AUTHORITY=%s\n' "$authority"
+  register: r4_scoped_observation
+  changed_when: false
+  when: r4_admission.execution_scope == 'controller'
+- ansible.builtin.set_fact:
+    r4_fence_data: "{{ stage_ticket.data | homelab_r4_fence(r4_scoped_observation.stdout) }}"
+  when: r4_admission.execution_scope == 'controller'
+  no_log: true
+
+- name: Observe the existing R4 DNS answer
+  ansible.builtin.raw: >-
+    /usr/bin/dig +time=2 +tries=1 +noall +comments +answer {{ ('@' + stage.resolver) | quote }} {{ stage.fqdn | quote }} A
+  register: prior_answer
+  changed_when: false
+
+- name: Check the existing local hosts entry
+  ansible.builtin.raw: /usr/bin/getent -s files hosts {{ stage.fqdn | quote }}
+  register: prior_hosts
+  changed_when: false
+  failed_when: prior_hosts.rc not in [0, 2]
+
+- name: Protect existing DNS and hosts entries
+  ansible.builtin.assert:
+    that:
+      - >-
+        prior_answer.stdout is search('status: (NOERROR|NXDOMAIN),')
+      - prior_answer.stdout is not search('(?m)^\S+\s+\d+\s+IN\s+CNAME\s')
+      - r4_addresses in [[], [stage.address]]
+      - (prior_hosts.stdout_lines | map('split') | map('first') | list) in [[], [stage.address]]
+    fail_msg: "R4 already serves a different record for {{ stage.fqdn }}, or its resolver returned an error."
+  vars:
+    r4_addresses: >-
+      {{ prior_answer.stdout | regex_findall('(?m)^\S+\s+\d+\s+IN\s+A\s+(\S+)') }}
+
+- name: Publish or recover the admitted API record through the existing R4 resolver
+  when: prior_hosts.rc == 2 or not (prior_answer.stdout is search('(?m)^\S+\s+\d+\s+IN\s+A\s')) or
+    (r4_admission.execution_scope == 'controller' and r4_fence_data.pending)
+  vars:
+    legacy_privilege: "{{ launch.data.api_dns.become_password_file is defined }}"
+    ansible_become_password: "{{ lookup('ansible.builtin.file', launch.data.api_dns.become_password_file)
+      if legacy_privilege else '' }}"
+  block:
+    - ansible.builtin.include_tasks: sdk_admit.yml
+      when: r4_admission.execution_scope == 'controller'
+    - name: Verify ownership and read the R4 hosts file digest
+      ansible.builtin.raw: |
+        set -eu
+        test ! -L /etc/hosts
+        test -f /etc/hosts
+        test "$(/usr/bin/stat -c %u /etc/hosts)" = 0
+        case "$(/usr/bin/stat -c %a /etc/hosts)" in [0-7][0145][0145]) ;; *) exit 1 ;; esac
+        /usr/bin/sha256sum /etc/hosts
+      register: r4_hosts
+      changed_when: false
+    - ansible.builtin.blockinfile:
+        path: /etc/hosts
+        marker: "# {mark} HOMELAB API {{ stage.fqdn }}"
+        block: "{{ stage.address }} {{ stage.fqdn }}"
+      become: true
+      when: prior_hosts.rc == 2 and legacy_privilege
+    - name: Append the admitted record to the verified sudoedit copy
+      ansible.builtin.raw: |
+        SUDO_EDITOR='/bin/sh -s' /usr/bin/sudo -kn -e /etc/hosts <<'HOMELAB_HOSTS_EDITOR'
+        set -eu
+        [ "$#" -eq 1 ]
+        digest=$(/usr/bin/sha256sum < "$1")
+        [ "${digest%% *}" = {{ r4_hosts.stdout.split()[0] | quote }} ]
+        printf '\n# BEGIN HOMELAB API %s\n%s %s\n# END HOMELAB API %s\n' \
+          {{ stage.fqdn | quote }} {{ stage.address | quote }} {{ stage.fqdn | quote }} {{ stage.fqdn | quote }} >> "$1"
+        HOMELAB_HOSTS_EDITOR
+      when: prior_hosts.rc == 2 and not legacy_privilege and r4_admission.execution_scope == 'target'
+    - name: Append the admitted record inside R4's registered scoped effect
+      ansible.builtin.include_tasks: sdk_effect.yml
+      vars:
+        r4_effect_kind: hosts
+        r4_effect_command: |
+          SUDO_EDITOR='/bin/sh -s' /usr/bin/sudo -kn -e /etc/hosts <<'HOMELAB_HOSTS_EDITOR'
+          set -eu
+          test "$#" -eq 1
+          digest=$(sha256sum < "$1")
+          test "${digest%% *}" = {{ r4_hosts.stdout.split()[0] | quote }}
+          test "$(sed -n '/^# HOMELAB-DNS-WRITER /p' "$1")" = {{ r4_fence_data.line | quote }}
+          awk -v name={{ stage.fqdn | quote }} 'NF && $1 !~ /^#/ { for (i=2; i<=NF; i++) if ($i==name) exit 1 }' "$1"
+          printf '\n# BEGIN HOMELAB API %s\n%s %s\n# END HOMELAB API %s\n' \
+            {{ stage.fqdn | quote }} {{ stage.address | quote }} {{ stage.fqdn | quote }} {{ stage.fqdn | quote }} >> "$1"
+          HOMELAB_HOSTS_EDITOR
+      when: prior_hosts.rc == 2 and r4_admission.execution_scope == 'controller'
+    - ansible.builtin.command: {argv: [/usr/bin/resolvectl, flush-caches]}
+      become: true
+      when: legacy_privilege
+      changed_when: false
+    - ansible.builtin.raw: /usr/bin/sudo -kn /usr/bin/resolvectl flush-caches
+      when: not legacy_privilege and r4_admission.execution_scope == 'target'
+      changed_when: false
+    - name: Flush only the admitted R4 resolver cache inside its registered effect
+      ansible.builtin.include_tasks: sdk_effect.yml
+      vars:
+        r4_effect_kind: flush
+        r4_effect_command: /usr/bin/sudo -kn /usr/bin/resolvectl flush-caches
+      when: r4_admission.execution_scope == 'controller'
+
+- name: Verify the API address over R4 DNS
+  ansible.builtin.raw: >-
+    /usr/bin/dig +time=2 +tries=1 +short {{ ('@' + stage.resolver) | quote }} {{ stage.fqdn | quote }} A
+  register: api_answer
+  until: api_answer.rc == 0 and api_answer.stdout_lines == [stage.address]
+  retries: 5
+  delay: 1
+  changed_when: false
+
+- name: Commit the scoped writer only after independent DNS read-back
+  ansible.builtin.include_tasks: sdk_commit.yml
+  when: r4_admission.execution_scope == 'controller' and
+    (prior_hosts.rc == 2 or not (prior_answer.stdout is search('(?m)^\S+\s+\d+\s+IN\s+A\s')) or r4_fence_data.pending)
+
+- ansible.builtin.set_fact:
+    homelab_result: {fqdn: "{{ stage.fqdn }}", address: "{{ api_answer.stdout | trim }}"}

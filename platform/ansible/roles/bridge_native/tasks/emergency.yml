@@ -1,0 +1,8 @@
+---
+- ansible.builtin.assert: {that: bridge_native_state == 'accepted'}
+- name: Stop networkd before activating the isolated recovery manager
+  ansible.builtin.systemd_service: {name: systemd-networkd.service, state: stopped}
+- ansible.builtin.command:
+    argv: [/var/lib/homelab/ifupdown2/usr/sbin/ifup, -i, "{{ bridge_directory }}/emergency.interfaces", br-lan]
+- ansible.builtin.include_tasks: publish.yml
+  vars: {bridge_next_state: emergency}

@@ -1,0 +1,37 @@
+---
+- name: Observe the exact initial-handover recovery state
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: bridge_observe, targets: "{{ debian }}", timeout: 260, args: {uplink: "{{ lan.uplink }}", wait: true}}
+- ansible.builtin.set_fact:
+    bridge_attempt_state: "{{ role_result.data[host_id] }}"
+    bridge_transition_ready: "{{ role_result.data[host_id] | homelab_bridge_matches(lan, true) and role_result.data[host_id].native_recovery }}"
+  no_log: true
+- name: Wait for autonomous rollback when an interrupted handover has no complete live read-back
+  ansible.builtin.command: {argv: [/usr/bin/cat, "{{ bridge_directory }}/state"]}
+  delegate_to: "{{ host_id }}"
+  become: true
+  register: bridge_recovery_wait
+  changed_when: false
+  until: bridge_recovery_wait.stdout not in ['pending', 'rollback-pending']
+  retries: 75
+  delay: 3
+  when: not bridge_transition_ready and bridge_attempt_state.transaction_state in ['pending', 'rollback-pending']
+- name: Reconcile the initial transition through its exact pending receipt
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    bridge_transaction: "{{ bridge_binding if bridge_binding is defined else bridge_approval.data }}"
+    job:
+      role: bridge_apply
+      name: bridge
+      targets: "{{ debian }}"
+      phase: "{{ bridge_transaction }}"
+      timeout: 300
+      args: {lan: "{{ bridge_effect_lan }}", transaction: "{{ bridge_transaction.host_nonce | default(bridge_transaction.nonce) }}"}
+  when: not bridge_transition_ready
+- ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: bridge_observe, targets: "{{ debian }}", timeout: 260, args: {uplink: "{{ lan.uplink }}", wait: true}}
+- ansible.builtin.set_fact:
+    bridge_transition_ready: "{{ role_result.data[host_id] | homelab_bridge_matches(lan, true) and role_result.data[host_id].native_recovery }}"
+  no_log: true

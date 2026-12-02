@@ -1,0 +1,29 @@
+---
+- name: Observe, reconcile and verify this worker before advancing
+  vars:
+    already_done: "{{ (compact.data.phase | homelab_journal_stage(memory_stage)).state | default('') == 'done' }}"
+  when: not already_done
+  block:
+    - ansible.builtin.include_tasks: compact_verify.yaml
+      vars: {after_resize: false}
+      when: (compact.data.phase | homelab_journal_stage(memory_stage)).state is not defined
+    - name: Converge the next exact signed worker
+      ansible.builtin.include_tasks: apply_stage.yaml
+      vars:
+        job: {role: kvm_memory_step, name: "{{ memory_stage }}", phase: "{{ compact.data.phase }}", targets: "{{ debian }}",
+              args: {resize: "{{ resize }}", machine_id: "{{ context.debian_facts.machine_id }}"}}
+    - ansible.builtin.set_fact: {resize_ticket: "{{ stage_ticket.data }}"}
+      no_log: true
+    - ansible.builtin.include_tasks: compact_verify.yaml
+      vars: {after_resize: true}
+    - name: Close this worker only after observed domain, lease and workload recovery
+      homelab_complete_stage:
+        ticket: "{{ resize_ticket }}"
+        phase: "{{ compact.data.phase }}"
+        results: "{{ {host_id: {'memory': worker_memory, 'pods_sha256': pods | homelab_digest, 'guest': guest_evidence[resize.name]}
+          | combine({'vcpus': worker_vcpus} if resize.after_vcpus is defined else {})} }}"
+      register: completed_worker
+      no_log: true
+    - ansible.builtin.include_tasks: publish_checkpoint.yaml
+      vars: {checkpoint: "{{ completed_worker }}"}
+      when: completed_worker.documents | length > 0

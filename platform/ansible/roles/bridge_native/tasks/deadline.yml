@@ -1,0 +1,19 @@
+---
+- name: Reconcile the accepted manager without changing bridge ownership during an upstream outage
+  when: bridge_native_state == 'accepted'
+  block:
+    - ansible.builtin.slurp: {src: "/sys/class/net/{{ stage.lan.uplink }}/carrier"}
+      register: bridge_carrier
+      failed_when: false
+    - ansible.builtin.include_tasks: configure.yml
+      when: bridge_carrier.content | default('') | b64decode | trim == '1'
+- name: Roll back an expired or interrupted initial transition
+  when: bridge_native_state in ['pending', 'rollback-pending']
+  block:
+    - ansible.builtin.command: {argv: [/usr/bin/date, '+%s']}
+      register: bridge_deadline_clock
+      changed_when: false
+    - ansible.builtin.slurp: {src: "{{ bridge_directory }}/deadline"}
+      register: bridge_deadline
+    - ansible.builtin.include_tasks: rollback.yml
+      when: bridge_native_state == 'rollback-pending' or bridge_deadline_clock.stdout | int >= bridge_deadline.content | b64decode | trim | int

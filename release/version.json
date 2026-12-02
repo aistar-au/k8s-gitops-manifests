@@ -1,0 +1,7 @@
+{
+  "version": "v0.2.0",
+  "previous": "v0.1.0",
+  "source_revision": "a132f1eed99d521176e5f1112dd9dc91f231c1bb",
+  "scope": "Public IaC YAML, portable Ansible fixtures and disposable Kubernetes/routing integrations",
+  "live_estate_acceptance": false
+}

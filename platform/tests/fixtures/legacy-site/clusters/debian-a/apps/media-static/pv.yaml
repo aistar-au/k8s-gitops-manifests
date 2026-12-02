@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: homelab-media-nfs
+spec:
+  capacity:
+    storage: 1Ti
+  accessModes:
+    - ReadOnlyMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  mountOptions:
+    - ro
+    - nfsvers=4.2
+    - nconnect=4
+    - noatime
+  nfs:
+    server: "${MEDIA_NFS_SERVER}"
+    path: "${MEDIA_NFS_EXPORT}"
+    readOnly: true

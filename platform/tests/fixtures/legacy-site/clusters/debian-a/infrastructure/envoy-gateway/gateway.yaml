@@ -1,0 +1,68 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: homelab-public
+  namespace: envoy-gateway-system
+spec:
+  gatewayClassName: envoy-homelab
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: homelab-apps
+    - name: https-primary
+      protocol: HTTPS
+      port: 443
+      hostname: "*.example.test"
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: public-tls-primary
+            namespace: nginx-ingress
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: homelab-apps
+    - name: https-secondary
+      protocol: HTTPS
+      port: 443
+      hostname: "*.second.example.test"
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: public-tls-secondary
+            namespace: nginx-ingress
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: homelab-apps
+    - name: https-tertiary
+      protocol: HTTPS
+      port: 443
+      hostname: "*.third.example.test"
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: public-tls-tertiary
+            namespace: nginx-ingress
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: homelab-apps

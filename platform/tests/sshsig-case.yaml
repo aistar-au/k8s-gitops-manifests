@@ -1,0 +1,35 @@
+---
+- name: Publish one signer policy with a native Ansible file task
+  ansible.builtin.copy:
+    dest: "{{ sig_fixture.path }}/allowed-signers"
+    content: "{{ signer_case[0] }} {{ signer_case[1] + ' ' if signer_case[1] else '' }}{{ sig_public.content | b64decode | trim }}\n"
+    mode: '0600'
+
+- name: Verify the signer policy with native OpenSSH
+  ansible.builtin.command:
+    argv: [/usr/bin/ssh-keygen, -Y, verify, -f, "{{ sig_fixture.path }}/allowed-signers",
+           -I, homelab-automation, -n, homelab-deploy, -s, "{{ sig_fixture.path }}/document.sig"]
+    stdin: "{{ lookup('file', sig_fixture.path + '/document', rstrip=false) }}"
+    stdin_add_newline: false
+  register: sig_native
+  changed_when: false
+  failed_when: (sig_native.rc == 0) != signer_case[2]
+
+- name: Require the read-only production verifier to agree
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - -IB
+      - -c
+      - |
+        import pathlib, sys
+        sys.path.insert(0, str(pathlib.Path(sys.argv[1]) / "ansible"))
+        from admission import verify_sshsig
+        p = pathlib.Path(sys.argv[2])
+        actual = verify_sshsig((p / "document").read_bytes(), (p / "document.sig").read_text(),
+                              (p / "allowed-signers").read_text(), "homelab-automation", "homelab-deploy")
+        assert actual is (sys.argv[3] == "true")
+      - "{{ playbook_dir }}/.."
+      - "{{ sig_fixture.path }}"
+      - "{{ signer_case[2] | lower }}"
+  changed_when: false

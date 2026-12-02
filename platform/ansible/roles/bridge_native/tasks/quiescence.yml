@@ -1,0 +1,21 @@
+---
+- ansible.builtin.stat: {path: "{{ libvirt_cli }}", follow: false}
+  register: bridge_libvirt_client
+- name: Require no QEMU writers during an initial cutover or rollback
+  ansible.builtin.command: {argv: [/usr/bin/pgrep, -f, '^(/[^ ]*/)?qemu-system-']}
+  register: bridge_qemu_writers
+  changed_when: false
+  failed_when: bridge_qemu_writers.rc != 1
+- name: Read authoritative running-domain membership when libvirt is installed
+  ansible.builtin.command: {argv: ["{{ libvirt_cli }}", --readonly, -c, 'qemu:///system', list, --uuid]}
+  register: bridge_running_guests
+  changed_when: false
+  failed_when: bridge_running_guests.rc != 0 or bridge_running_guests.stdout | trim != ''
+  when: bridge_libvirt_client.stat.exists
+- name: Require absent domain definitions if the native client is not installed
+  ansible.builtin.command: {argv: [/usr/bin/find, /etc/libvirt/qemu, -maxdepth, '1', -name, '*.xml', -print]}
+  register: bridge_unreadable_definitions
+  changed_when: false
+  failed_when: bridge_unreadable_definitions.stdout != '' or
+    (bridge_unreadable_definitions.rc != 0 and 'No such file or directory' not in bridge_unreadable_definitions.stderr)
+  when: not bridge_libvirt_client.stat.exists

@@ -1,0 +1,151 @@
+---
+- name: Exercise synthetic encrypted backup and isolated restore
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    evidence: "{{ lookup('env', 'CI_BACKUP_EVIDENCE') }}"
+  tasks:
+    - ansible.builtin.assert:
+        that:
+          - lookup('env', 'GITHUB_ACTIONS') == 'true'
+          - evidence == lookup('env', 'RUNNER_TEMP') + '/backup-evidence'
+    - ansible.builtin.tempfile:
+        state: directory
+        path: "{{ lookup('env', 'RUNNER_TEMP') }}"
+        prefix: homelab-backup-fixture.
+      register: work
+    - name: Use only an isolated synthetic dataset and disposable identities
+      block:
+        - ansible.builtin.file:
+            path: "{{ work.path }}/{{ item }}"
+            state: directory
+            mode: '0700'
+          loop: [source, restore]
+        - ansible.builtin.copy:
+            dest: "{{ work.path }}/source/data.txt"
+            mode: '0600'
+            content: "synthetic recovery fixture\n"
+        - name: Generate a disposable TLS identity
+          ansible.builtin.command:
+            argv: [openssl, req, -x509, -newkey, 'rsa:2048', -nodes, -days, '2',
+              -subj, '/CN=ci.example.invalid', -addext, 'subjectAltName=DNS:ci.example.invalid',
+              -keyout, "{{ work.path }}/source/key.pem", -out, "{{ work.path }}/source/cert.pem"]
+          no_log: true
+        - name: Generate independent ephemeral encryption identities
+          ansible.builtin.command:
+            argv: [age-keygen, -o, "{{ work.path }}/{{ item }}"]
+          loop: [identity, wrong-identity]
+          no_log: true
+        - ansible.builtin.command:
+            argv: [age-keygen, -y, "{{ work.path }}/identity"]
+          register: recipient
+          changed_when: false
+          no_log: true
+        - name: Create an archive from only the declared fixture files
+          ansible.builtin.command:
+            argv: [tar, -cf, "{{ work.path }}/backup.tar", -C, "{{ work.path }}/source", data.txt, key.pem, cert.pem]
+          no_log: true
+        - name: Encrypt the fixture archive
+          ansible.builtin.command:
+            argv: [age, -r, "{{ recipient.stdout }}", -o, "{{ work.path }}/backup.age", "{{ work.path }}/backup.tar"]
+          no_log: true
+        - ansible.builtin.stat:
+            path: "{{ work.path }}/backup.age"
+            checksum_algorithm: sha256
+          register: sealed
+        - name: Re-read encrypted bytes before restore
+          ansible.builtin.stat:
+            path: "{{ work.path }}/backup.age"
+            checksum_algorithm: sha256
+          register: current
+        - ansible.builtin.assert:
+            that: current.stat.checksum == sealed.stat.checksum
+        - name: Prove changed ciphertext is rejected before restore
+          block:
+            - ansible.builtin.copy:
+                dest: "{{ work.path }}/tampered.age"
+                content: tampered fixture
+                mode: '0600'
+            - ansible.builtin.stat:
+                path: "{{ work.path }}/tampered.age"
+                checksum_algorithm: sha256
+              register: tampered
+            - name: Refuse mismatched backup digest
+              ansible.builtin.assert:
+                that: tampered.stat.checksum == sealed.stat.checksum
+            - ansible.builtin.fail:
+                msg: Tampered archive was accepted
+          rescue:
+            - ansible.builtin.assert:
+                that: ansible_failed_task.name == 'Refuse mismatched backup digest'
+        - name: Prove a different identity cannot decrypt the archive
+          ansible.builtin.command:
+            argv: [age, -d, -i, "{{ work.path }}/wrong-identity", -o, "{{ work.path }}/wrong.tar", "{{ work.path }}/backup.age"]
+          register: wrong
+          changed_when: false
+          failed_when: wrong.rc == 0
+          no_log: true
+        - name: Decrypt only the verified ciphertext to private scratch
+          ansible.builtin.command:
+            argv: [age, -d, -i, "{{ work.path }}/identity", -o, "{{ work.path }}/restore.tar", "{{ work.path }}/backup.age"]
+          no_log: true
+        - name: Require the expected archive member list before extraction
+          ansible.builtin.command:
+            argv: [tar, -tf, "{{ work.path }}/restore.tar"]
+          register: members
+          changed_when: false
+        - ansible.builtin.assert:
+            that: members.stdout_lines | sort == ['cert.pem', 'data.txt', 'key.pem']
+        - name: Restore only into an empty disposable destination
+          ansible.builtin.command:
+            argv: [tar, -xf, "{{ work.path }}/restore.tar", --no-same-owner, --no-same-permissions, -C, "{{ work.path }}/restore"]
+          no_log: true
+        - name: Compare the restored file digests
+          ansible.builtin.stat:
+            path: "{{ work.path }}/{{ item.0 }}/{{ item.1 }}"
+            checksum_algorithm: sha256
+          loop: "{{ ['source', 'restore'] | product(['data.txt', 'key.pem', 'cert.pem']) | list }}"
+          register: file_digests
+          no_log: true
+        - ansible.builtin.assert:
+            that: file_digests.results[:3] | map(attribute='stat.checksum') | list == file_digests.results[3:] | map(attribute='stat.checksum') | list
+          no_log: true
+        - name: Verify restored synthetic certificate trust and hostname
+          ansible.builtin.command:
+            argv: [openssl, verify, -CAfile, "{{ work.path }}/restore/cert.pem", -verify_hostname, ci.example.invalid, "{{ work.path }}/restore/cert.pem"]
+          changed_when: false
+        - name: Match certificate and private key public identities
+          ansible.builtin.command:
+            argv: "{{ item }}"
+          loop:
+            - [openssl, x509, -pubkey, -noout, -in, "{{ work.path }}/restore/cert.pem"]
+            - [openssl, pkey, -pubout, -in, "{{ work.path }}/restore/key.pem"]
+          register: keys
+          changed_when: false
+          no_log: true
+        - ansible.builtin.assert:
+            that: keys.results[0].stdout == keys.results[1].stdout
+          no_log: true
+        - ansible.builtin.command:
+            argv: [git, rev-parse, HEAD]
+            chdir: "{{ playbook_dir }}/../.."
+          register: revision
+          changed_when: false
+        - ansible.builtin.command:
+            argv: [age, --version]
+          register: age_version
+          changed_when: false
+        - name: Export evidence only, never encryption or certificate material
+          ansible.builtin.copy:
+            dest: "{{ evidence }}/result.json"
+            mode: '0600'
+            content: "{{ {'revision': revision.stdout, 'age': age_version.stdout, 'scope': 'synthetic-only',
+              'checksum_refusal': 'PASS', 'wrong_identity_refusal': 'PASS', 'isolated_restore': 'PASS',
+              'content_and_tls_identity': 'PASS', 'production_backup': 'NOT_TESTED',
+              'etcd_restore': 'NOT_TESTED', 'offsite_readback': 'NOT_TESTED'} | to_nice_json }}\n"
+      always:
+        - ansible.builtin.file:
+            path: "{{ work.path }}"
+            state: absent

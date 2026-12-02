@@ -1,0 +1,66 @@
+schema_version: 2
+policy:
+  guest_image: {{ homelab_guest_image | default('ubuntu') }}
+  limits:
+    clusters: [2, 3]
+    workers_per_cluster: [2, 2]
+    vms_total: 9
+  distributions:
+    debian: kubeadm
+    tart: kubeadm
+    r4: k3s
+  network_pools:
+    pods:
+      cidr: 172.16.0.0/12
+      prefix_length: 16
+    services:
+      cidr: 10.0.0.0/8
+      prefix_length: 16
+  require: [k8s_lan]
+  resources:
+    memory_increment_mib: 512
+    minimum_memory_mib:
+      control-plane: 2048
+      worker: 1024
+  scale:
+    cooldown: 30m
+    down: declared-only
+    up: auto
+  unattended: true
+hosts:
+  - id: {{ seed_launcher_fqdn }}
+    address: self
+    roles: [vm, verifier]
+    authorize: [discover, verify-lan]
+    wipe: []
+  - id: &debian {{ homelab_kvm_fqdn }}
+    address: *debian
+    roles: [vm]
+    authorize: [discover, prerequisites, bridge, pool, vm, guest-ssh, lan-dns, kubernetes]
+    wipe: []
+    transport:
+      type: ssh
+      user: {{ seed_operator_user }}
+      identity_file: {{ homelab_ssh_identity }}
+network:
+  calico_mode: bgp
+  guest_login: {{ seed_operator_user if seed_operator_user in ['d', 'operator'] else 'd' }}
+  guest_sudo: true
+  public_domain: {{ homelab_public_domain }}
+  api_dns:
+    host: {{ homelab_r4_fqdn }}
+    resolver_fqdn: {{ homelab_dns_fqdn | default(homelab_r4_fqdn) }}
+    fallback_resolvers: [1.1.1.1]
+    transport:
+      type: ssh
+      user: {{ seed_operator_user }}
+      identity_file: {{ homelab_ssh_identity }}
+      host_key_alias_fqdn: {{ homelab_r4_wan_fqdn | default(homelab_r4_fqdn) }}
+domains:
+  - key: primary
+    name: {{ homelab_public_domain }}
+    role: primary
+    distribution: kubeadm
+    lan_dns: true
+    api_san: false
+refs: {}

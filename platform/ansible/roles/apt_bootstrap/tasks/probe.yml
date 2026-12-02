@@ -1,0 +1,37 @@
+---
+- name: Diagnose Debian package access before requiring Python
+  ansible.builtin.raw: |
+    set -eu
+    export LC_ALL=C
+    . /etc/os-release
+    [ "$ID/$VERSION_CODENAME/$(uname -m)" = debian/trixie/x86_64 ]
+    test -r /usr/share/keyrings/debian-archive-keyring.gpg
+    printf 'MACHINE_ID=%s\n' "$(cat /etc/machine-id)"
+    [ ! -L /etc/apt/sources.list ]
+    if [ -e /etc/apt/sources.list ]; then
+      [ -f /etc/apt/sources.list ]
+      [ "$(stat -c %u /etc/apt/sources.list)" = 0 ]
+      source_digest=$(/usr/bin/sha256sum /etc/apt/sources.list)
+      printf 'APT_SOURCE=%s\n' "${source_digest%% *}"
+    else
+      printf 'APT_SOURCE=missing\n'
+    fi
+    if /usr/bin/python3 -c 'import apt' >/dev/null 2>&1; then echo PYTHON_APT_PRESENT; fi
+    if sudo -n /usr/bin/true 2>/dev/null; then echo SUDO_READY; fi
+    [ -z "$(dpkg --audit)" ]
+    scratch=$(mktemp -d)
+    trap 'rm -rf -- "$scratch"' EXIT
+    mkdir "$scratch/lists" "$scratch/cache"
+    printf 'Dir::Etc::parts "/dev/null";\nDir::Etc::main "/dev/null";\n' > "$scratch/apt.conf"
+    APT_CONFIG="$scratch/apt.conf" /usr/bin/timeout 75 /usr/bin/apt-get \
+      -o Dir::State::lists="$scratch/lists" -o Dir::Cache="$scratch/cache" \
+      -o Acquire::Retries=0 -o Acquire::http::Timeout=12 -o Acquire::https::Timeout=12 \
+      -o APT::Update::Error-Mode=any update
+    if find "$scratch/lists" -maxdepth 1 -name '*_binary-amd64_Packages*' | grep -q . &&
+      apt-cache -o Dir::State::lists="$scratch/lists" policy python3 | grep -Eq '^[[:blank:]]+Candidate: [0-9]'; then
+      echo APT_READY
+    fi
+  register: apt_probe
+  changed_when: false
+  failed_when: false
+  no_log: true

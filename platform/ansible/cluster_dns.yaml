@@ -1,0 +1,25 @@
+---
+- name: Validate the Kubernetes API certificate hostname
+  ansible.builtin.assert:
+    that: api_dns_name is match(fqdn_pattern)
+
+- name: Verify the managed API answer from the controller
+  ansible.builtin.command:
+    argv: [/usr/bin/dig, +time=2, +tries=1, +short, "@{{ launch.data.api_dns.resolver }}", "{{ api_dns_name }}", A]
+  register: controller_api_dns
+  changed_when: false
+  failed_when: controller_api_dns.rc != 0 or controller_api_dns.stdout_lines != [guests[cp].ansible_host]
+  when: launch.data.api_dns | default(none) is not none and api_dns_name == kubernetes_api
+
+- name: Resolve {{ api_dns_name }} on the enrolled cluster nodes
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    member_names: "{{ members | map(attribute='name') | list }}"
+    job: {role: local_probe, targets: "{{ dict(member_names | zip(member_names | map('extract', guests))) }}",
+          args: {commands: [[/usr/bin/getent, ahostsv4, "{{ api_dns_name }}"]]}}
+
+- name: Require {{ api_dns_name }} to match the authenticated control-plane lease
+  ansible.builtin.assert:
+    that: item.stdout[0].splitlines() | map('split') | map('first') | unique | list == [guests[cp].ansible_host]
+    fail_msg: "DNS for {{ api_dns_name }} must resolve only to {{ guests[cp].ansible_host }}."
+  loop: "{{ role_result.data.values() | list }}"

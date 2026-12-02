@@ -1,0 +1,29 @@
+---
+- name: Produce a deterministic synthetic plan with no enrolled hosts or effect authority
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    checkout: "{{ playbook_dir }}/../.."
+    evidence: "{{ lookup('env', 'CI_PLAN_EVIDENCE') }}"
+    fixture: "{{ (lookup('file', playbook_dir + '/../offline.yaml') | from_yaml)[0].vars }}"
+    locks: "{{ lookup('file', checkout + '/kvm/toolchain.lock.json') | from_json }}"
+    plan: "{{ fixture.topology | homelab_solve(fixture.estate, [], locks) }}"
+  tasks:
+    - ansible.builtin.assert:
+        that:
+          - lookup('env', 'GITHUB_ACTIONS') == 'true'
+          - evidence == lookup('env', 'RUNNER_TEMP') + '/iac-plan'
+          - plan == fixture.topology | homelab_solve(fixture.estate, [], locks)
+    - ansible.builtin.command:
+        argv: [git, rev-parse, HEAD]
+        chdir: "{{ checkout }}"
+      register: revision
+      changed_when: false
+    - name: Export synthetic plan, explicitly not a deployment proposal
+      ansible.builtin.copy:
+        dest: "{{ evidence }}/plan.json"
+        mode: '0600'
+        content: "{{ {'revision': revision.stdout, 'scope': 'synthetic fixture, not live intent',
+          'plan': plan, 'effect_authority': false, 'live_capacity_and_drift': 'NOT_TESTED'} | to_nice_json }}\n"

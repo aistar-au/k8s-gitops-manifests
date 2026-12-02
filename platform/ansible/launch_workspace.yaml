@@ -1,0 +1,77 @@
+---
+- name: Read the controller account for private workspace ownership
+  ansible.builtin.command: {argv: [/usr/bin/id, -u]}
+  changed_when: false
+  register: workspace_account
+
+- name: Inspect required private state directories
+  ansible.builtin.stat: {path: "{{ item }}", follow: false}
+  loop: "{{ (homelab_workspace.directories + [homelab_workspace.discovery | dirname] + launch_dirs) | unique }}"
+  vars:
+    launch_dirs: "{{ ([launch.data.report_path | dirname, launch.data.variables.report_directory]
+      + ([homelab_workspace.config] if launch.data.first else [])) if launch.data is defined else [] }}"
+  register: launch_directories
+  no_log: true
+
+- name: Require private directories owned by the controller account
+  ansible.builtin.assert:
+    that: not item.stat.exists or (item.stat.isdir and item.stat.uid == workspace_account.stdout | int
+      and item.stat.mode is match('^0[0-7]00$'))
+    fail_msg: A required controller state directory has unsafe ownership, permissions or type.
+  loop: "{{ launch_directories.results }}"
+  no_log: true
+
+- name: Prepare missing private state directories
+  ansible.builtin.file: {path: "{{ item.item }}", state: directory, mode: '0700'}
+  loop: "{{ launch_directories.results }}"
+  when: not item.stat.exists
+  changed_when: false
+  no_log: true
+
+- name: Publish and stop on a refused profile
+  when: launch.refusal is defined
+  block:
+    - ansible.builtin.copy:
+        dest: "{{ homelab_workspace.discovery }}"
+        mode: '0600'
+        content: "{{ launch.refusal | to_nice_json }}\n"
+      no_log: true
+    - ansible.builtin.fail: {msg: "{{ launch.refusal.reason }}"}
+
+- name: Inspect the previous durable report without changing it
+  ansible.builtin.stat: {path: "{{ launch.data.report_path }}", follow: false}
+  register: previous_launch_report
+  when: launch.data.installed
+
+- name: Retain historical verified milestones in the current run report
+  ansible.builtin.set_fact:
+    retained_report: "{{ (launch.data.report_path | homelab_private_json)
+      if launch.data.installed and previous_launch_report.stat.isreg | default(false) else {} }}"
+  no_log: true
+
+- ansible.builtin.stat: {path: "{{ homelab_work }}/report.json", follow: false}
+  register: current_launch_report
+- ansible.builtin.set_fact:
+    carried_effects: "{{ ((homelab_work + '/report.json') | homelab_private_json).effects
+      if current_launch_report.stat.isreg | default(false) else [] }}"
+  no_log: true
+
+- name: Publish launch inputs and the per-run private result
+  ansible.builtin.copy: {dest: "{{ item.path }}", content: "{{ item.content }}\n", mode: '0600'}
+  vars:
+    launch_work: "{{ homelab_work }}"
+    initial_report:
+      report_version: 2
+      status: UNRESOLVED
+      exit: 10
+      refusal_class: AMBIGUOUS_STATE
+      reason: Ansible observations did not complete
+      effects: "{{ carried_effects }}"
+  loop:
+    - {path: "{{ launch_work }}/inventory.json", content: "{{ {'all': {'hosts': launch.data.hosts, 'vars': launch.data.variables}} | to_nice_json }}"}
+    - {path: "{{ launch_work }}/profile.json", content: "{{ launch.data.profile | to_nice_json }}"}
+    - {path: "{{ launch_work }}/source.json", content: "{{ launch.data.source | to_nice_json }}"}
+    - {path: "{{ launch_work }}/report.json", content: "{{ retained_report | combine(initial_report) | to_nice_json }}"}
+    - {path: "{{ launch_work }}/report-path", content: "{{ launch.data.report_path }}"}
+  changed_when: false
+  no_log: true

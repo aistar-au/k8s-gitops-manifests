@@ -1,0 +1,64 @@
+---
+- ansible.builtin.include_tasks: guard.yml
+- ansible.builtin.include_tasks: quiescence.yml
+- name: Read the recorded predecessor manager activation state
+  ansible.builtin.slurp: {src: "{{ bridge_directory }}/managers-before.json"}
+  register: bridge_rollback_managers
+- name: Require the authenticated initial NetworkManager owner before rollback
+  ansible.builtin.assert:
+    that: "'ActiveState=active' in (bridge_rollback_managers.content | b64decode | from_json)[0].splitlines()"
+    fail_msg: The recorded initial NIC manager is not active NetworkManager; rollback authority is unresolved.
+- name: Observe NetworkManager before attempting its device operations
+  ansible.builtin.command: {argv: [/usr/bin/systemctl, is-active, NetworkManager.service]}
+  register: bridge_rollback_nm_before
+  changed_when: false
+  failed_when: false
+- name: Restore the predecessor active manager without changing service defaults
+  ansible.builtin.systemd_service: {name: NetworkManager.service, state: started}
+  when: bridge_rollback_nm_before.rc != 0
+- name: Require a live predecessor manager before releasing networkd ownership
+  ansible.builtin.command: {argv: [/usr/bin/systemctl, is-active, NetworkManager.service]}
+  register: bridge_rollback_nm_active
+  changed_when: false
+  failed_when: bridge_rollback_nm_active.rc != 0
+- ansible.builtin.find:
+    paths: /sys/class/net/br-lan/brif
+    file_type: any
+  register: bridge_ports
+  failed_when: false
+- ansible.builtin.assert:
+    that: bridge_ports.files | default([]) | map(attribute='path') | map('basename') | difference([stage.lan.uplink]) | length == 0
+- name: Release only the networkd configuration installed by this bridge owner
+  ansible.builtin.systemd_service: {name: "{{ item }}", state: stopped, enabled: false}
+  loop: [systemd-networkd.socket, systemd-networkd.service]
+- ansible.builtin.stat: {path: /sys/class/net/br-lan}
+  register: rollback_bridge_link
+- ansible.builtin.command: {argv: [/usr/sbin/ip, link, set, dev, "{{ stage.lan.uplink }}", nomaster]}
+  when: rollback_bridge_link.stat.exists
+- ansible.builtin.command: {argv: [/usr/sbin/ip, link, delete, dev, br-lan, type, bridge]}
+  when: rollback_bridge_link.stat.exists
+- ansible.builtin.include_tasks: remove_configuration.yml
+- ansible.builtin.command: {argv: [/usr/bin/udevadm, control, --reload-rules]}
+- ansible.builtin.command:
+    argv: [/usr/bin/udevadm, trigger, --action=change, --subsystem-match=net, "--sysname-match={{ item }}"]
+  loop: "{{ [stage.lan.uplink] + (stage.lan.additional_interfaces | default({})).keys() | list }}"
+- ansible.builtin.include_tasks: ifupdown_restore.yml
+- name: Restore the recorded NetworkManager link ownership only while its service is active
+  when: bridge_rollback_nm_active.rc == 0
+  block:
+    - name: Reload the predecessor device policy
+      ansible.builtin.command: {argv: [/usr/bin/nmcli, general, reload, conf]}
+    - name: Restore the predecessor physical uplink eligibility
+      ansible.builtin.command: {argv: [/usr/bin/nmcli, device, set, "{{ stage.lan.uplink }}", managed, 'yes']}
+    - name: Activate the exact recorded uplink profile
+      ansible.builtin.command:
+        argv: [/usr/bin/nmcli, --wait, '20', connection, up, uuid, "{{ stage.lan.nm_uuid }}", ifname, "{{ stage.lan.uplink }}"]
+    - name: Restore only the previously active additional NIC profiles
+      ansible.builtin.command:
+        argv: [/usr/bin/nmcli, --wait, '20', connection, up, uuid, "{{ item.value.nm_uuid }}", ifname, "{{ item.key }}"]
+      loop: "{{ stage.lan.additional_interfaces | default({}) | dict2items }}"
+      when: item.value.nm_uuid is not none
+- ansible.builtin.command: {argv: [/usr/sbin/ip, address, replace, "{{ item }}", dev, "{{ stage.lan.uplink }}"]}
+  loop: "{{ stage.lan.static }}"
+- ansible.builtin.include_tasks: publish.yml
+  vars: {bridge_next_state: rolled-back}

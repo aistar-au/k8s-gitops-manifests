@@ -1,0 +1,5 @@
+---
+- name: Publish and flush each reconciliation document before advancing
+  ansible.builtin.include_tasks: publish_document.yaml
+  loop: "{{ checkpoint.documents | dict2items }}"
+  loop_control: {loop_var: document, label: "{{ document.key | basename }}"}

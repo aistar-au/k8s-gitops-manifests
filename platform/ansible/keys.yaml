@@ -1,0 +1,39 @@
+---
+- name: Read the approved or enrolled transport's public identity
+  ansible.builtin.command:
+    argv: [/usr/bin/ssh-keygen, -y, -P, '', -f, "{{ proposed_identity }}"]
+  register: proposed_public
+  failed_when: false
+  changed_when: false
+  no_log: true
+
+- name: Generate the exact installation-specific key if needed
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: guest_identity, name: guest-management-key, targets: "{{ verifier }}", phase: "{{ phase }}",
+          args: {path: "{{ context.state }}/guest-management-key", installation: "{{ installation_id }}"}}
+  when: not use_proposed_identity
+
+- name: Read the exact guest management public key where unencrypted
+  ansible.builtin.command:
+    argv: [/usr/bin/ssh-keygen, -y, -P, '', -f, "{{ guest_identity }}"]
+  register: identity_public
+  failed_when: false
+  changed_when: false
+  no_log: true
+
+- name: Check the SSH agent when the reviewed key is encrypted
+  ansible.builtin.command:
+    argv: [/usr/bin/ssh-add, -T, "{{ (guest_identity + '.pub') | homelab_trusted_file }}"]
+  changed_when: false
+  when: identity_public.rc != 0
+  no_log: true
+
+- name: Record identity without persisting credentials in the report
+  homelab_record_owner: {kind: guest-management-key, key: "{{ installation_id }}", value: "{{ management_key | hash('sha256') }}"}
+  register: ownership_update
+  no_log: true
+
+- ansible.builtin.include_tasks: publish_checkpoint.yaml
+  vars: {checkpoint: "{{ ownership_update }}"}
+  when: ownership_update.documents | length > 0

@@ -1,0 +1,40 @@
+---
+# Deterministic transport boundary for tests/ubuntu-postboot.yaml. Production
+# orchestration and journal reads are unchanged; no guest command is executed.
+- name: Refuse unexpected production dispatch in the postboot fixture
+  ansible.builtin.assert:
+    that:
+      - job.role in ['guest_reboot', 'guest_observe', 'local_probe']
+      - job.targets.keys() | list == [guest]
+
+- name: Simulate completed reboot and its durable journal publication
+  when: job.role == 'guest_reboot'
+  block:
+    - ansible.builtin.set_fact:
+        fixture_reboots: "{{ fixture_reboots + 1 }}"
+        fixture_boot_id: "{{ fixture_next_boot_id }}"
+    - ansible.builtin.copy:
+        dest: "{{ phase.path }}"
+        mode: '0600'
+        content: "{{ {'stages': {'reboot-' + guest: {'state': 'done', 'evidence': 'fixture-reconnected'}}} | to_json }}"
+
+- name: Simulate authenticated postboot guest observations
+  when: job.role == 'guest_observe'
+  block:
+    - ansible.builtin.set_fact:
+        fixture_observations: "{{ fixture_observations + 1 }}"
+        role_result:
+          data: "{{ {guest: fixture_observation | combine({'boot_id': fixture_boot_id})} }}"
+
+- name: Simulate serial and DNS observations
+  when: job.role == 'local_probe'
+  block:
+    - ansible.builtin.assert:
+        that:
+          - job.args.commands == [['/usr/bin/systemctl', 'is-active', 'serial-getty@ttyS0.service'],
+              ['/usr/bin/systemctl', 'is-enabled', 'serial-getty@ttyS0.service'],
+              ['/usr/bin/test', '-c', '/dev/ttyS0'], ['/usr/bin/resolvectl', 'dns', 'lan0']]
+    - ansible.builtin.set_fact:
+        fixture_probes: "{{ fixture_probes + 1 }}"
+        role_result:
+          data: "{{ {guest: {'stdout': [fixture_serial_state, 'enabled', '', 'Link 2 (lan0): ' + fixture_dns]}} }}"

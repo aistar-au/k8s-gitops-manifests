@@ -1,0 +1,100 @@
+---
+- name: Require all reviewed unit overrides to lie within the declared override path list
+  ansible.builtin.assert:
+    that:
+      - (stage.retained_units.keys() | difference(stage.override_paths)) | length == 0
+    fail_msg: Unexpected reviewed unit override outside stage.override_paths
+
+- name: Stat existing retained-units archive directory without following links
+  ansible.builtin.stat:
+    path: "{{ stage.directory }}/retained-units"
+    follow: false
+  register: retained_units_dir
+
+- name: Require any existing retained-units archive directory to be private and root-owned
+  ansible.builtin.assert:
+    that:
+      - not retained_units_dir.stat.exists or (retained_units_dir.stat.isdir and retained_units_dir.stat.uid == 0 and retained_units_dir.stat.mode == '0700')
+    fail_msg: Unit archive should be a private root directory
+
+- name: Stat live systemd override paths without following links
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    checksum_algorithm: sha256
+    follow: false
+  loop: "{{ stage.override_paths }}"
+  register: live_override_stats
+  no_log: true
+
+- name: Stat preserved backup override paths without following links
+  ansible.builtin.stat:
+    path: "{{ stage.directory }}/retained-units/{{ item | regex_replace('^/etc/systemd/system/', '') | replace('/', '-') }}"
+    checksum_algorithm: sha256
+    follow: false
+  loop: "{{ stage.override_paths }}"
+  register: backup_override_stats
+  no_log: true
+
+- name: Require root ownership and safe permissions on any live or preserved unit override
+  ansible.builtin.assert:
+    that:
+      - not item.stat.exists or (item.stat.uid == 0 and (item.stat.islnk or (item.stat.isreg and not item.stat.wgrp and not item.stat.woth)))
+    fail_msg: "Unexpected unit ownership or type: {{ item.item }}"
+  loop: "{{ live_override_stats.results + backup_override_stats.results }}"
+  no_log: true
+
+- name: Plan retention of reviewed inactive unit overrides
+  ansible.builtin.set_fact:
+    planned_unit_moves: >-
+      {%- set moves = [] -%}
+      {%- set errors = [] -%}
+      {%- for idx in range(stage.override_paths | length) -%}
+      {%-   set name = stage.override_paths[idx] -%}
+      {%-   set bstat = live_override_stats.results[idx].stat -%}
+      {%-   set pstat = backup_override_stats.results[idx].stat -%}
+      {%-   set backup = stage.directory + '/retained-units/' + (name | regex_replace('^/etc/systemd/system/', '') | replace('/', '-')) -%}
+      {%-   set before = ({'link': bstat.lnk_target} if bstat.islnk else {'sha256': bstat.checksum}) if bstat.exists else none -%}
+      {%-   set preserved = ({'link': pstat.lnk_target} if pstat.islnk else {'sha256': pstat.checksum}) if pstat.exists else none -%}
+      {%-   set admitted = stage.retained_units.get(name, none) -%}
+      {%-   if before is none and preserved == admitted -%}
+      {%-   elif (name | dirname) != '/etc/systemd/system' and preserved == admitted and before is not none and 'link' in before -%}
+      {%-     set resolved = [(name | dirname), before.link] | path_join | normpath -%}
+      {%-     if resolved in ['/usr/lib/systemd/system/' + (name | basename), '/lib/systemd/system/' + (name | basename)] -%}
+      {%-     else -%}
+      {%-       set _ = errors.append(name) -%}
+      {%-     endif -%}
+      {%-   elif admitted is none or before != admitted or preserved is not none -%}
+      {%-     set _ = errors.append(name) -%}
+      {%-   else -%}
+      {%-     set _ = moves.append({'src': name, 'dest': backup}) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ {'moves': moves, 'errors': errors} }}
+
+- name: Refuse unreviewed or mismatched systemd unit overrides
+  ansible.builtin.assert:
+    that:
+      - planned_unit_moves.errors | length == 0
+    fail_msg: "Unit override differs from reviewed state: {{ planned_unit_moves.errors | join(', ') }}"
+
+- name: Require zero active libvirt or QEMU processes before archiving inactive unit overrides
+  ansible.builtin.command:
+    argv: [/usr/bin/pgrep, -x, 'libvirtd|virtqemud|qemu-system-x86|virtlogd|virtlockd']
+  register: active_libvirt_procs
+  changed_when: false
+  failed_when: active_libvirt_procs.rc != 1
+  when: planned_unit_moves.moves | length > 0
+
+- name: Prepare private storage for reviewed inactive overrides
+  ansible.builtin.file:
+    path: "{{ stage.directory }}/retained-units"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+- name: Preserve reviewed inactive overrides without replacing a retained file
+  ansible.builtin.command:
+    argv: [/usr/bin/mv, --no-copy, --no-target-directory, --update=none-fail, --, "{{ item.src }}", "{{ item.dest }}"]
+  loop: "{{ planned_unit_moves.moves }}"
+  loop_control: {label: "{{ item.src }}"}

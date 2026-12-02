@@ -1,0 +1,242 @@
+---
+- name: Allocate disposable guest-image admission and allocation fixtures
+  ansible.builtin.tempfile: {state: directory, prefix: homelab-guest-image.}
+  register: guest_image_fixture
+  changed_when: false
+
+- name: Exercise image selection after prerequisite ownership and on installed estates
+  vars:
+    image_root: "{{ homelab_checkout | default(playbook_dir + '/..') }}"
+    image_profile: "{{ (lookup('file', image_root + '/tests/reconcile-domains.yaml') | from_yaml)[0].vars.base_profile }}"
+    image_source: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    image_inputs:
+      profile: "{{ image_profile }}"
+      source: "{{ image_source }}"
+      estate: {tart: [], other_domains: {}}
+      pool: {name: image-fixture, path: /home/image-fixture, filesystem: /home, source: /dev/fixture, reserve_gib: 8}
+      pool_state:
+        mount:
+          filesystems: [{target: /home, source: /dev/fixture, fstype: ext4, options: rw, avail: 408021893120}]
+        path_exists: false
+        path_symlink: false
+      domains:
+        system: {domains: [], active: [], autostart: [], networks: [], pools: []}
+        session: {domains: [], active: [], autostart: [], networks: [], pools: []}
+      lan: {cidr: 192.0.2.0/24}
+  block:
+    - name: Create private fixture workspaces without touching installation state
+      ansible.builtin.file:
+        path: "{{ guest_image_fixture.path }}/{{ item }}"
+        state: directory
+        mode: '0700'
+      loop: [work, reports, fresh, ubuntu, debian, legacy, legacy-transaction]
+      changed_when: false
+
+    - name: Write the private production observation inputs
+      ansible.builtin.copy:
+        dest: "{{ guest_image_fixture.path }}/{{ item.path }}"
+        content: "{{ item.value | to_nice_json }}\n"
+        mode: '0600'
+      loop:
+        - path: inputs.json
+          value: "{{ image_inputs }}"
+        - path: work/profile.json
+          value: "{{ image_profile }}"
+        - path: work/source.json
+          value: "{{ image_source }}"
+        - path: work/inventory.json
+          value:
+            all:
+              hosts: {controller.example.test: {}, provider.example.test: {}}
+              vars: {report_directory: "{{ guest_image_fixture.path }}/reports"}
+        - path: reports/controller.json
+          value:
+            id: controller.example.test
+            facts: {ansible_system: Darwin, ansible_architecture: arm64}
+        - path: reports/provider.json
+          value:
+            id: provider.example.test
+            facts:
+              ansible_system: Linux
+              ansible_distribution: Debian
+              ansible_distribution_major_version: '13'
+              ansible_architecture: x86_64
+              ansible_machine_id: '11111111111111111111111111111111'
+              ansible_memtotal_mb: 15518
+              ansible_processor_vcpus: 12
+            kvm: {ischr: true}
+            linux:
+              - {item: {name: cpu_isa}, rc: 0, stdout: 'x86-64-v3 (supported, searched)'}
+              - {item: {name: memory}, rc: 0, stdout: "MemAvailable: 14661632 kB\n"}
+              - {item: {name: routes}, rc: 0, stdout: '[]'}
+        - path: legacy-transaction/transaction.json
+          value: {binding: {}, stages: {}}
+      loop_control: {label: "{{ item.path }}"}
+      changed_when: false
+
+    - name: Run production observation and sealing after bridge, pool and management-key ownership
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -IB
+          - -c
+          - |
+            import copy, json, pathlib, sys
+            root, scratch = map(pathlib.Path, sys.argv[1:])
+            sys.path.insert(0, str(root / "ansible"))
+            from admission import append_event, digest, private_json
+            from stage_authority import observe_installation, seal_allocation
+            inputs = private_json(scratch / "inputs.json")
+            ledger = []
+            for kind in ("guest-management-key", "bridge", "pool"):
+                append_event(ledger, {"type": kind, "key": "fixture", "value": {"fixture": True}})
+            before = copy.deepcopy(ledger)
+            seals = {}
+            for selection, expected in ((None, "ubuntu"), ("ubuntu", "ubuntu"), ("debian", "debian")):
+                profile = copy.deepcopy(inputs["profile"])
+                if selection is not None:
+                    profile["policy"]["guest_image"] = selection
+                run = (scratch / "work", scratch / "fresh", profile, inputs["source"], ledger,
+                       profile["hosts"][0], profile["hosts"][1], 1, None)
+                context = observe_installation(run)
+                result = seal_allocation(
+                    run, context["debian_facts"], inputs["estate"], inputs["domains"], inputs["pool"],
+                    "fixture-owner", inputs["pool_state"], inputs["lan"], context["locks"], digest(profile))
+                assert context["guest_image"] == result["plan"]["guest_image"] == expected
+                assert result["publish_plan"] is True and len(result["nodes"]) == 6
+                assert result["binding"]["ledger_sha256"] == digest(ledger)
+                assert result["binding"]["plan_sha256"] == result["plan"]["sha256"]
+                assert not (scratch / "fresh" / "plan.json").exists()
+                if selection is not None:
+                    seals[selection] = {"binding": result["binding"], "plan": result["plan"]}
+            assert ledger == before
+            legacy = copy.deepcopy(seals["debian"])
+            del legacy["plan"]["guest_image"]
+            legacy["plan"]["sha256"] = digest({k: v for k, v in legacy["plan"].items() if k != "sha256"})
+            legacy["binding"]["plan_sha256"] = legacy["plan"]["sha256"]
+            print(json.dumps({"seals": {**seals, "legacy": legacy}, "ledger": ledger}))
+          - "{{ image_root }}"
+          - "{{ guest_image_fixture.path }}"
+      register: guest_image_plans
+      changed_when: false
+
+    - name: Publish only the disposable sealed plans through Ansible
+      ansible.builtin.copy:
+        dest: "{{ guest_image_fixture.path }}/{{ item.key }}/plan.json"
+        content: "{{ item.value | to_nice_json }}\n"
+        mode: '0600'
+      loop: "{{ (guest_image_plans.stdout | from_json).seals | dict2items }}"
+      loop_control: {label: "{{ item.key }}"}
+      changed_when: false
+
+    - name: Preserve installed images across repeats and expansion and refuse ownership changes
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -IB
+          - -c
+          - |
+            import copy, json, pathlib, sys
+            from xml.etree import ElementTree as ET
+            root, scratch = map(pathlib.Path, sys.argv[1:3])
+            sys.path.insert(0, str(root / "ansible"))
+            from admission import Refusal, append_event, digest, private_json
+            from estate import OWNER_NS
+            from stage_authority import observe_installation, seal_allocation
+            inputs, ledger = private_json(scratch / "inputs.json"), json.loads(sys.argv[3])
+            def run_for(state, selection, owners=ledger):
+                profile = copy.deepcopy(inputs["profile"])
+                if selection is not None:
+                    profile["policy"]["guest_image"] = selection
+                return (scratch / "work", scratch / state, profile, inputs["source"], owners,
+                        profile["hosts"][0], profile["hosts"][1], 1, None)
+            def allocate(run, context):
+                return seal_allocation(
+                    run, context["debian_facts"], inputs["estate"], inputs["domains"], inputs["pool"],
+                    "fixture-owner", inputs["pool_state"], inputs["lan"], context["locks"], digest(run[2]))
+            def refused(call, kind, message):
+                try:
+                    call()
+                except Refusal as exc:
+                    assert exc.kind == kind and message in str(exc), (exc.kind, str(exc))
+                else:
+                    raise AssertionError("An inadmissible image or guest ownership change was accepted")
+            for image in ("ubuntu", "debian"):
+                run = run_for(image, image)
+                context = observe_installation(run)
+                sealed = private_json(run[1] / "plan.json")
+                result = allocate(run, context)
+                assert context["guest_image"] == result["plan"]["guest_image"] == image
+                assert result["publish_plan"] is False
+                assert {"binding": result["binding"], "plan": result["plan"]} == sealed
+                assert observe_installation(run_for(image, None))["guest_image"] == image
+                changed = run_for(image, "debian" if image == "ubuntu" else "ubuntu")
+                for call in (lambda: observe_installation(changed), lambda: allocate(changed, context)):
+                    refused(call, "OWNERSHIP_PROTECTED", "cannot be changed on an installed estate")
+            for state in ("legacy", "legacy-transaction"):
+                assert observe_installation(run_for(state, None))["guest_image"] == "debian"
+                refused(lambda: observe_installation(run_for(state, "ubuntu")),
+                        "OWNERSHIP_PROTECTED", "cannot be changed on an installed estate")
+            orphaned = copy.deepcopy(ledger)
+            node = private_json(scratch / "debian" / "plan.json")["plan"]["nodes"][0]
+            append_event(orphaned, {"type": "guest", "key": node["name"], "value": node})
+            refused(lambda: observe_installation(run_for("fresh", "ubuntu", orphaned)),
+                    "OWNERSHIP_PROTECTED", "cannot be changed on an installed estate")
+            legacy_run = run_for("fresh", "debian", orphaned)
+            refused(lambda: allocate(legacy_run, observe_installation(legacy_run)),
+                    "UNRESOLVED_TRANSACTION", "existing guest ownership requires its original sealed plan")
+            def domain_xml(node):
+                domain = ET.Element("domain", type="kvm")
+                for key in ("name", "uuid"):
+                    ET.SubElement(domain, key).text = node[key]
+                ET.SubElement(domain, "memory", unit="MiB").text = str(node["memory_mib"])
+                ET.SubElement(domain, "vcpu").text = str(node["vcpus"])
+                metadata = ET.SubElement(domain, "metadata")
+                ET.SubElement(metadata, "{" + OWNER_NS + "}cluster",
+                              id=node["cluster"], config="fixture-owner")
+                devices = ET.SubElement(domain, "devices")
+                interface = ET.SubElement(devices, "interface", type="bridge")
+                ET.SubElement(interface, "mac", address=node["mac"])
+                ET.SubElement(interface, "source", bridge="br-lan")
+                for device, filename in (("disk", "disk.qcow2"), ("cdrom", "seed.iso")):
+                    disk = ET.SubElement(devices, "disk", device=device)
+                    ET.SubElement(disk, "source", file=inputs["pool"]["path"] + "/" + node["name"] + "/" + filename)
+                return ET.tostring(domain, encoding="unicode")
+            for state, image in (("ubuntu", "ubuntu"), ("debian", "debian"), ("legacy", "debian")):
+                base = private_json(scratch / state / "plan.json")
+                owners = copy.deepcopy(ledger)
+                for node in base["plan"]["nodes"]:
+                    append_event(owners, {"type": "guest", "key": node["name"], "value": node})
+                domains = copy.deepcopy(inputs["domains"])
+                domains["system"]["domains"] = [domain_xml(node) for node in base["plan"]["nodes"]]
+                context = observe_installation(run_for(state, image))
+                facts = copy.deepcopy(context["debian_facts"])
+                facts.update(memory_mib=65536, cpu_count=32)
+                facts["linux"]["memory"]["stdout"] = "MemAvailable: 60000000 kB\n"
+                def expand(selection):
+                    run = list(run_for(state, selection, owners))
+                    run[2]["policy"]["expansion"] = {
+                        "debian-c": {"pods": "172.19.0.0/16", "services": "10.99.0.0/16"}}
+                    return seal_allocation(
+                        tuple(run), facts, inputs["estate"], domains, inputs["pool"], "fixture-owner",
+                        inputs["pool_state"], inputs["lan"], context["locks"], digest(run[2]))
+                for selection in (None, image):
+                    expanded = expand(selection)
+                    assert expanded["plan"]["guest_image"] == image
+                    before = {node["name"]: node for node in base["plan"]["nodes"]}
+                    retained = {node["name"]: node for node in expanded["nodes"] if node["name"] in before}
+                    additions = [node for node in expanded["nodes"] if node["name"] not in before]
+                    assert retained == before and len(additions) == 3
+                    assert {node["cluster"] for node in additions} == {"debian-c"}
+                    assert expanded["base"] == base["binding"]
+                    assert not (scratch / state / "expansion-plan.json").exists()
+                refused(lambda: expand("debian" if image == "ubuntu" else "ubuntu"),
+                        "OWNERSHIP_PROTECTED", "cannot be changed on an installed estate")
+            print("PASS: prerequisite-only greenfield images, sealed repeats, legacy defaults, expansion and image guards")
+          - "{{ image_root }}"
+          - "{{ guest_image_fixture.path }}"
+          - "{{ (guest_image_plans.stdout | from_json).ledger | to_json }}"
+      changed_when: false
+  always:
+    - ansible.builtin.file: {path: "{{ guest_image_fixture.path }}", state: absent}
+      changed_when: false

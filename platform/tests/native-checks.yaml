@@ -1,0 +1,43 @@
+---
+- name: Verify native source and transport contracts without changing infrastructure
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars: {ansible_python_interpreter: "{{ ansible_playbook_python }}"}
+  tasks:
+    - ansible.builtin.include_tasks: native-contracts.yaml
+    - name: Bind native target dependencies through the production task include
+      ansible.builtin.include_tasks: ../ansible/target_bind_variables.yaml
+      vars:
+        target_admission: {job: {variables: {native_probe_context: {fixture: true},
+          native_probe_job: {role: libvirt_services, observation: {state: {manifest: {}, drift: []}}}}}}
+    - ansible.builtin.assert:
+        that:
+          - native_probe_context.fixture
+          - native_probe_job.role == 'libvirt_services'
+          - native_probe_job.observation.state.drift == []
+    - name: Refuse an effect role in check mode before resolving its authority inputs
+      block:
+        - homelab_stage: {expected_roles: [libvirt_services]}
+          check_mode: true
+        - ansible.builtin.fail: {msg: The effect guard accepted check mode.}
+      rescue:
+        - ansible.builtin.assert:
+            that:
+              - ansible_failed_task.action == 'homelab_stage'
+              - "'effect roles do not admit check mode' in ansible_failed_result.msg"
+    - name: Refuse direct source promotion without a signed pending transaction
+      block:
+        - ansible.builtin.include_role: {name: libvirt_services, tasks_from: source_install}
+        - ansible.builtin.fail: {msg: Source promotion reached effects without authority.}
+      rescue:
+        - ansible.builtin.assert: {that: ansible_failed_task.action == 'homelab_stage'}
+    - name: Refuse an unspecified autonomous bridge operation
+      block:
+        - ansible.builtin.include_role: {name: bridge_native}
+        - ansible.builtin.fail: {msg: The bridge role accepted an unspecified operation.}
+      rescue:
+        - ansible.builtin.assert:
+            that:
+              - ansible_failed_task.action == 'ansible.builtin.fail'
+              - "'requires its admitted' in ansible_failed_result.msg"

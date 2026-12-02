@@ -1,0 +1,65 @@
+---
+schema_version: 1
+roots:
+- path: kubernetes/apps/jellyfin
+  scope: reusable-root
+- path: kubernetes/apps
+  scope: reusable-root
+- path: kubernetes/apps/monitoring
+  scope: reusable-root
+- path: kubernetes/apps/routes
+  scope: reusable-root
+- path: kubernetes/apps/static-media
+  scope: reusable-root
+- path: kubernetes/apps/storage
+  scope: reusable-root
+- path: kubernetes/apps/transmission
+  scope: reusable-root
+- path: kubernetes/config/calico
+  scope: reusable-root
+- path: kubernetes/config
+  scope: reusable-root
+- path: kubernetes/config/tls/acme-dns01
+  scope: reusable-root
+- path: kubernetes/config/tls/self-signed
+  scope: reusable-root
+- path: kubernetes/controllers/cert-manager
+  scope: reusable-root
+- path: kubernetes/controllers/envoy-gateway
+  scope: reusable-root
+- path: kubernetes/controllers/flux
+  scope: reusable-root
+- path: kubernetes/controllers
+  scope: reusable-root
+- path: kubernetes/controllers/metrics-server
+  scope: reusable-root
+- path: kubernetes/dns
+  scope: reusable-root
+- path: kubernetes/domains
+  scope: reusable-root
+- path: kubernetes/examples/all
+  scope: fixture-example
+- path: kubernetes/flux
+  scope: reusable-root
+- path: kubernetes/gateway
+  scope: reusable-root
+- path: kubernetes/namespaces
+  scope: reusable-root
+bootstrap_inputs:
+- path: k8s-yaml-manifest-init/manifests/upstream/calico/calico.yaml.gz
+  format: gzip-native-kubernetes
+  digest_lock: kvm/releases.lock.json
+- path: kubernetes/bootstrap/k3s-config.example.yaml
+  format: k3s-server-config
+independent_stages:
+- kubernetes/namespaces
+- kubernetes/controllers/flux
+- kubernetes/controllers
+- kubernetes/config
+- kubernetes/domains
+- kubernetes/gateway
+- kubernetes/apps
+- kubernetes/flux
+optional_roots:
+- kubernetes/config/tls/acme-dns01
+- kubernetes/dns

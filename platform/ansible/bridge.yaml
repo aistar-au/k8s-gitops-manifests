@@ -1,0 +1,148 @@
+---
+- name: Read immutable bridge ownership
+  homelab_record_owner: {kind: bridge}
+  register: bridge_owners
+  no_log: true
+
+- name: Require the admitted physical verifier and bridge identity
+  ansible.builtin.assert:
+    that:
+      - "'verify-lan' in context.mac.authorize"
+      - host_id not in bridge_owners.data or bridge_owners.data[host_id] == bridge_identity
+
+- name: Observe every physical NIC before assigning the sole active manager
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: bridge_observe, targets: "{{ debian }}", args: {uplink: "{{ lan.uplink }}"}}
+- ansible.builtin.set_fact:
+    bridge_effect_lan: "{{ lan | homelab_physical_handover(role_result.data[host_id]) }}"
+  no_log: true
+
+- name: Open the separately signed bridge phase
+  homelab_admit_phase:
+    name: bridge
+    binding:
+      installation: "{{ installation_id }}"
+      debian_machine_id: "{{ bridge_identity.machine_id }}"
+      source_sha256: "{{ context.source }}"
+      locks_sha256: "{{ context.locks | homelab_digest }}"
+      ledger_sha256: "{{ context.ledger_sha256 }}"
+      desired_sha256: "{{ {'bridge': bridge_identity, 'verifier': mac_id} | homelab_digest }}"
+      plan_sha256: "{{ {'scope': 'bridge', 'configuration': bridge_effect_lan | homelab_network_files,
+        'domains': (estate | homelab_libvirt_records)[0]} | homelab_digest }}"
+      locks: "{{ context.locks }}"
+    needed: [bridge]
+    host_packages: "{{ host_packages }}"
+  register: bridge_approval
+  no_log: true
+  when: host_id not in bridge_owners.data and bridge_binding is not defined
+
+- ansible.builtin.include_tasks: publish_checkpoint.yaml
+  vars: {checkpoint: "{{ bridge_approval }}"}
+  when: bridge_approval.documents | default({}) | length > 0
+
+- ansible.builtin.set_fact:
+    bridge_cursor: "{{ (bridge_binding if bridge_binding is defined else bridge_approval.data) | homelab_journal_stage('bridge') }}"
+  when: host_id not in bridge_owners.data
+
+- name: Verify the Mac route to Debian on the reviewed LAN
+  ansible.builtin.include_tasks: routes.yaml
+  vars:
+    route_addresses: ["{{ debian_lan_address }}"]
+
+- name: Recover or arm the initial transition without checkpoint manipulation
+  ansible.builtin.include_tasks: bridge_attempt.yaml
+  loop: [1, 2]
+  loop_control: {loop_var: bridge_attempt_number}
+  when: host_id not in bridge_owners.data and bridge_cursor.state | default('') != 'done' and not bridge_transition_ready | default(false)
+
+- name: Observe the bridge through a fresh pinned connection
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: bridge_observe, targets: "{{ debian }}", timeout: 75, args: {uplink: "{{ lan.uplink }}", wait: true}}
+
+- name: Retain the authenticated live bridge observation
+  ansible.builtin.set_fact:
+    bridge_observation: "{{ role_result.data[host_id] }}"
+  no_log: true
+
+- name: Read the completed bridge phase as historical authority for an owned recovery-service repair
+  ansible.builtin.set_fact:
+    bridge_retained_phase: "{{ bridge_binding if bridge_binding is defined else
+      context.state | homelab_historical_phase('bridge-transaction.json', profile) }}"
+  when: host_id in bridge_owners.data
+  no_log: true
+
+- name: Reconcile persistent native manager ownership under a successor receipt
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job:
+      role: bridge_apply
+      name: bridge
+      targets: "{{ debian }}"
+      phase: "{{ bridge_retained_phase }}"
+      timeout: 300
+      observation: {needs_apply: "{{ not bridge_observation.native_recovery or not bridge_observation.persistent or
+        not (bridge_observation | homelab_bridge_matches(bridge_effect_lan, true)) }}"}
+      args: {lan: "{{ bridge_effect_lan }}", transaction: "{{ bridge_retained_phase.host_nonce | default(bridge_retained_phase.nonce) }}"}
+  when: host_id in bridge_owners.data
+
+- name: Observe native recovery-service adoption through the pinned connection
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: bridge_observe, targets: "{{ debian }}", timeout: 90, args: {uplink: "{{ lan.uplink }}", wait: true}}
+  when: host_id in bridge_owners.data
+
+- ansible.builtin.set_fact: {bridge_observation: "{{ role_result.data[host_id] }}"}
+  when: host_id in bridge_owners.data
+  no_log: true
+
+- name: Require independently observed bridge state before releasing rollback
+  ansible.builtin.assert:
+    that: >-
+      observed_bridge | homelab_bridge_matches(lan, true) or
+      (host_id in bridge_owners.data and debian_resolver is string and debian_resolver | length > 0 and
+       observed_bridge | homelab_bridge_matches(lan | combine({'target_resolvers': [debian_resolver]}), true))
+  vars:
+    observed_bridge: "{{ bridge_observation }}"
+
+- name: Verify the enrolled names on Debian before committing the resolver change
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    commands: "{{ [['/usr/bin/timeout', '6', '/usr/bin/getent', 'ahostsv4', mac_id],
+      ['/usr/bin/timeout', '6', '/usr/bin/getent', 'ahostsv4', host_id]] }}"
+    job: {role: local_probe, targets: "{{ debian }}", args: {commands: "{{ commands }}"}}
+  when: lan.target_resolvers is defined
+
+- name: Match Debian DNS results to the authenticated physical addresses
+  ansible.builtin.assert:
+    that: >-
+      (role_result.data[host_id].stdout[item].splitlines() | map('split') | map('first') | unique | list)
+      == [debian_dns_addresses[item]]
+  vars:
+    debian_dns_addresses: ["{{ lan.verifier }}", "{{ debian_lan_address }}"]
+  loop: [0, 1]
+  when: lan.target_resolvers is defined
+
+- name: Confirm the exact transition with the host-local rollback helper
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    bridge_transaction: "{{ bridge_binding if bridge_binding is defined else bridge_approval.data }}"
+    job: {role: bridge_commit, name: bridge, targets: "{{ debian }}", phase: "{{ bridge_transaction }}",
+          args: {transaction: "{{ bridge_transaction.host_nonce | default(bridge_transaction.nonce) }}"}}
+  when: host_id not in bridge_owners.data and bridge_cursor.state | default('') != 'done'
+
+- name: Record bridge ownership after authenticated commit
+  homelab_record_owner: {kind: bridge, key: "{{ host_id }}", value: "{{ bridge_identity }}"}
+  register: ownership_update
+  no_log: true
+
+- ansible.builtin.include_tasks: publish_checkpoint.yaml
+  vars: {checkpoint: "{{ ownership_update }}"}
+  when: ownership_update.documents | length > 0
+
+- name: Retain the completed bridge journal for the LAN checkpoint
+  ansible.builtin.set_fact:
+    completed_bridge_phase: "{{ bridge_approval.data }}"
+  when: bridge_binding is not defined and host_id not in bridge_owners.data
+  no_log: true

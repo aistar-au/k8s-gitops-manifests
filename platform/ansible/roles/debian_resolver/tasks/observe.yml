@@ -1,0 +1,77 @@
+---
+- name: Inspect resolver object and persistent ownership record
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    checksum_algorithm: sha256
+  loop:
+    - "{{ resolver_file }}"
+    - "{{ resolver_state }}/owner.json"
+  register: resolver_paths
+
+- name: Read current resolver bytes without following an unexpected link
+  ansible.builtin.slurp:
+    src: "{{ resolver_file }}"
+  when: resolver_paths.results[0].stat.isreg | default(false)
+  register: resolver_contents
+
+- name: Read the persistent resolver owner independently of current lookup success
+  ansible.builtin.slurp: {src: "{{ resolver_state }}/owner.json"}
+  when: resolver_paths.results[1].stat.isreg | default(false)
+  register: resolver_owner_record
+
+- name: Calculate resolver drift independently of completed journals
+  ansible.builtin.set_fact:
+    resolver_needs_repair: >-
+      {{ not (resolver_paths.results[0].stat.isreg | default(false)) or
+         resolver_paths.results[0].stat.uid != 0 or resolver_paths.results[0].stat.mode != '0644' or
+         resolver_contents.content | default('') | b64decode != resolver_desired or
+         not (resolver_paths.results[1].stat | homelab_resolver_owner_matches(
+           resolver_owner_record.content | default('') | b64decode, resolver_machine, resolver_servers, resolver_desired)) }}
+
+- name: Check system resolution on every invocation
+  ansible.builtin.command:
+    argv: [/usr/bin/timeout, '8', /usr/bin/getent, ahostsv4, "{{ item }}"]
+  loop: "{{ resolver_names }}"
+  register: resolver_lookups
+  changed_when: false
+  failed_when: false
+
+- ansible.builtin.set_fact:
+    resolver_needs_repair: "{{ resolver_needs_repair or resolver_lookups.results | rejectattr('rc', 'equalto', 0) | list | length > 0 }}"
+
+- name: Inspect resolver-writing managers and the NSS lookup path
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop: [/etc/NetworkManager/conf.d, /etc/NetworkManager/conf.d/90-homelab-dns.conf, /etc/dhcpcd.conf,
+         /etc/dhcp/dhclient-enter-hooks.d, /etc/dhcp/dhclient-enter-hooks.d/90-homelab-resolver, /etc/nsswitch.conf]
+  register: resolver_owner_paths
+
+- name: Read persistent resolver ownership configuration
+  ansible.builtin.slurp:
+    src: "{{ item.item }}"
+  loop: "{{ resolver_owner_paths.results | selectattr('stat.isreg', 'defined') | selectattr('stat.isreg') | list }}"
+  register: resolver_owner_content
+
+- name: Check the persistent resolver owner rather than just current lookup success
+  ansible.builtin.set_fact:
+    resolver_needs_repair: >-
+      {{ resolver_needs_repair or
+         (resolver_owner_paths.results[0].stat.isdir | default(false) and
+          not resolver_owner_paths.results[1].stat.isreg | default(false)) or
+         (resolver_owner_paths.results[3].stat.isdir | default(false) and
+          not resolver_owner_paths.results[4].stat.isreg | default(false)) or
+         (resolver_owner_content.results | selectattr('item.item', 'equalto', '/etc/nsswitch.conf')
+          | map(attribute='content') | map('b64decode') | join('') is search('(?m)^hosts:.*\\bresolve\\b')) }}
+
+- name: Detect changes to an existing persistent ownership configuration
+  ansible.builtin.set_fact:
+    resolver_needs_repair: true
+  loop: "{{ resolver_owner_content.results }}"
+  when: >-
+    (item.item.item == '/etc/NetworkManager/conf.d/90-homelab-dns.conf' and
+     (item.content | b64decode is not search('(?m)^dns=none$') or item.content | b64decode is not search('(?m)^rc-manager=unmanaged$'))) or
+    (item.item.item == '/etc/dhcpcd.conf' and item.content | b64decode is not search('(?m)^nohook resolv.conf$')) or
+    (item.item.item == '/etc/dhcp/dhclient-enter-hooks.d/90-homelab-resolver' and
+     item.content | b64decode != '# Managed by homelab debian_resolver\nmake_resolv_conf() { :; }\n')

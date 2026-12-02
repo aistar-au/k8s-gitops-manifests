@@ -1,0 +1,26 @@
+---
+- name: Read the existing R4 DNS answer without requiring a target interpreter
+  ansible.builtin.raw: >-
+    /usr/bin/dig +time=2 +tries=1 +noall +comments +answer {{ ('@' + stage.resolver) | quote }} {{ stage.fqdn | quote }} A
+  register: r4_observed_answer
+  changed_when: false
+  failed_when: false
+- ansible.builtin.raw: /usr/bin/getent -s files hosts {{ stage.fqdn | quote }}
+  register: r4_observed_hosts
+  changed_when: false
+  failed_when: false
+- ansible.builtin.raw: test ! -L /etc/hosts && test -f /etc/hosts && /usr/bin/stat -c '%u %a' /etc/hosts
+  register: r4_observed_owner
+  changed_when: false
+  failed_when: false
+- name: Return persistent record ownership separately from cached DNS success
+  ansible.builtin.set_fact:
+    homelab_result:
+      converged: "{{ r4_observed_answer.rc == 0 and
+        r4_observed_answer.stdout is search('status: NOERROR,') and
+        r4_observed_answer.stdout is not search('(?m)^\\S+\\s+\\d+\\s+IN\\s+CNAME\\s') and
+        r4_observed_answer.stdout | regex_findall('(?m)^\\S+\\s+\\d+\\s+IN\\s+A\\s+(\\S+)') == [stage.address] and
+        r4_observed_hosts.rc == 0 and r4_observed_hosts.stdout_lines | map('split') | map('first') | list == [stage.address]
+        and r4_observed_owner.rc == 0 and r4_observed_owner.stdout | trim is match('^0 [0-7][0145][0145]$') }}"
+      fqdn: "{{ stage.fqdn }}"
+      addresses: "{{ r4_observed_answer.stdout | regex_findall('(?m)^\\S+\\s+\\d+\\s+IN\\s+A\\s+(\\S+)') }}"

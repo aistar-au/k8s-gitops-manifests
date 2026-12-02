@@ -1,0 +1,14 @@
+---
+- name: Prepare the private review directories
+  ansible.builtin.file: {path: "{{ item }}", state: directory, mode: '0700'}
+  loop: "{{ review.directories }}"
+  no_log: true
+
+- name: Write review inputs and preserve a draft edited by the operator
+  ansible.builtin.copy:
+    dest: "{{ item.key }}"
+    content: "{{ item.value if item.value is string else (item.value | to_nice_json) ~ '\n' }}"
+    mode: '0600'
+    force: "{{ item.key != review.draft }}"
+  loop: "{{ review.files | dict2items }}"
+  no_log: true

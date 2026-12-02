@@ -1,0 +1,173 @@
+---
+- name: Recheck source-payload promotion authority before any destination change
+  homelab_stage: {expected_roles: [libvirt_services]}
+  no_log: true
+
+- name: Recheck installed staged payload before promotion
+  ansible.builtin.stat:
+    path: "{{ libvirt_work }}/staging{{ item.key }}"
+    checksum_algorithm: sha256
+    follow: false
+  loop: "{{ libvirt_payload | dict2items }}"
+  loop_control: {label: "{{ item.key }}"}
+  register: libvirt_promotion_stats
+  failed_when: >-
+    not libvirt_promotion_stats.stat.exists or
+    (item.value.sha256 is defined and libvirt_promotion_stats.stat.checksum | default('') != item.value.sha256) or
+    (item.value.link is defined and libvirt_promotion_stats.stat.lnk_target | default('') != item.value.link)
+
+- name: Observe source payload destination directories without changing existing ownership
+  ansible.builtin.stat: {path: "{{ item }}", follow: false}
+  loop: "{{ libvirt_payload.keys() | map('dirname') | unique | sort }}"
+  register: libvirt_destination_directories
+- name: Refuse redirected or writable source payload directories
+  ansible.builtin.assert:
+    that: not item.stat.exists or (item.stat.isdir and not item.stat.islnk and item.stat.uid == 0
+      and not item.stat.wgrp and not item.stat.woth)
+  loop: "{{ libvirt_destination_directories.results }}"
+- name: Create only absent source payload destination directories
+  ansible.builtin.file:
+    path: "{{ item.item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop: "{{ libvirt_destination_directories.results }}"
+  when: not item.stat.exists
+
+- name: Promote source executables, libraries, units and absent default configuration
+  ansible.builtin.copy:
+    src: "{{ libvirt_work }}/staging{{ item.key }}"
+    dest: "{{ item.key }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "{{ item.value.mode }}"
+    force: "{{ not item.key.startswith(('/etc/libvirt/', '/etc/logrotate.d/')) }}"
+    follow: false
+  loop: "{{ libvirt_payload | dict2items | selectattr('value.sha256', 'defined') | list }}"
+  loop_control: {label: "{{ item.key }}"}
+
+- name: Publish versioned source library links
+  ansible.builtin.file:
+    path: "{{ item.key }}"
+    src: "{{ item.value.link }}"
+    state: link
+    owner: root
+    group: root
+    force: false
+  loop: "{{ libvirt_payload | dict2items | selectattr('value.link', 'defined') | list }}"
+
+- name: Bind the private source prefix to the retained package QEMU data
+  ansible.builtin.file:
+    path: "{{ libvirt_prefix }}/share/qemu"
+    src: /usr/share/qemu
+    state: link
+    force: false
+    owner: root
+    group: root
+
+- name: Select the source clients for native callers
+  ansible.builtin.file:
+    path: "/usr/local/bin/{{ item }}"
+    src: "{{ libvirt_prefix }}/bin/{{ item }}"
+    state: link
+    force: false
+    owner: root
+    group: root
+  loop: [virsh, virt-xml-validate, virt-host-validate]
+
+- name: Select the source daemons for native callers
+  ansible.builtin.file:
+    path: "/usr/local/bin/{{ item }}"
+    src: "{{ libvirt_prefix }}/sbin/{{ item }}"
+    state: link
+    force: false
+    owner: root
+    group: root
+  loop: "{{ libvirt_contract.daemons }}"
+
+- name: Manage the owned emulator security settings without replacing other libvirt configuration
+  ansible.builtin.lineinfile:
+    path: /etc/libvirt/qemu.conf
+    regexp: "^\\s*#?\\s*{{ item.key }}\\s*="
+    line: "{{ item.key }} = \"{{ item.value }}\""
+    create: true
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - {key: user, value: libvirt-qemu}
+    - {key: group, value: "+{{ libvirt_emulator_identity.ansible_facts.getent_passwd['libvirt-qemu'][2] }}"}
+    - {key: security_driver, value: apparmor}
+
+- name: Ensure source AppArmor local include directories exist
+  ansible.builtin.file:
+    path: /etc/apparmor.d/local
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Manage source-prefix AppArmor access as one idempotent block
+  ansible.builtin.blockinfile:
+    path: "/etc/apparmor.d/local/{{ item }}"
+    marker: '# {mark} HOMELAB SOURCE LIBVIRT'
+    block: |
+      "{{ libvirt_prefix }}/lib/**" mr,
+      "{{ libvirt_prefix }}/share/**" r,
+      /usr/sbin/dmidecode rix,
+    create: true
+    owner: root
+    group: root
+    mode: '0644'
+  loop: [usr.sbin.virtqemud, usr.lib.libvirt.virt-aa-helper]
+
+- name: Parse and enforce source daemon and helper AppArmor profiles
+  ansible.builtin.command:
+    argv: [/usr/sbin/apparmor_parser, -r, /etc/apparmor.d/usr.sbin.virtqemud, /etc/apparmor.d/usr.lib.libvirt.virt-aa-helper]
+
+- name: Establish source QEMU boot activation after host networking
+  ansible.builtin.file:
+    path: /etc/systemd/system/virtqemud.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Publish the owned QEMU driver boot ordering override
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/virtqemud.service.d/90-homelab.conf
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      [Unit]
+      Wants=network-online.target
+      After=network-online.target
+
+- name: Discover installed source tmpfiles configuration
+  ansible.builtin.find:
+    paths: "{{ libvirt_prefix }}"
+    recurse: true
+    patterns: '*.conf'
+  register: libvirt_tmpfiles
+
+- name: Create only the source installation runtime directories
+  ansible.builtin.command:
+    argv: [/usr/bin/systemd-tmpfiles, --create, "{{ item.path }}"]
+  loop: "{{ libvirt_tmpfiles.files | selectattr('path', 'search', '/tmpfiles.d/') | list }}"
+
+- name: Activate the locked modular Unix sockets
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: "{{ libvirt_contract.sockets }}"
+
+- name: Enable source QEMU driver for reboot recovery
+  ansible.builtin.systemd_service:
+    name: virtqemud.service
+    enabled: true
+    state: started

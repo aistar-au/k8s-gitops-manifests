@@ -1,0 +1,272 @@
+---
+- name: Observe the native package architecture before resolving archives
+  ansible.builtin.command: {argv: [/usr/bin/dpkg, --print-architecture]}
+  register: package_native_arch
+  changed_when: false
+- ansible.builtin.assert:
+    that: package_native_arch.stdout in ['amd64', 'arm64']
+- name: Allocate a private APT metadata directory for the enrolled account
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: homelab-apt-plan-
+  register: apt_scratch
+  changed_when: false
+
+- name: Resolve pinned archives without changing the package database
+  vars:
+    scratch: "{{ apt_scratch.path }}"
+    apt_env:
+      APT_CONFIG: "{{ scratch }}/apt.conf"
+    signed_by_keyring: "{{ scratch + '/archive-keyring.gpg' if stage.keyring is defined else '/usr/share/keyrings/debian-archive-keyring.gpg' }}"
+    pocket_map: "{{ stage.pockets if stage.pockets is defined else ({'trixie': stage.index} if stage.index is defined else {}) }}"
+    suite_names: "{{ stage.pockets.keys() | list if stage.pockets is defined else ['trixie'] }}"
+  block:
+    - name: Prepare directories for isolated APT sources and metadata
+      ansible.builtin.file:
+        path: "{{ scratch }}/{{ item }}"
+        state: directory
+        mode: '0700'
+      loop: [lists, cache, empty]
+      changed_when: false
+
+    - name: Stage the checked-in archive keyring when resolving non-host guest distributions
+      when: stage.keyring is defined
+      block:
+        - ansible.builtin.copy:
+            src: "{{ role_path }}/../../../{{ stage.keyring }}"
+            dest: "{{ scratch }}/archive-keyring.gpg"
+            mode: '0644'
+          changed_when: false
+
+        - ansible.builtin.stat:
+            path: "{{ scratch }}/archive-keyring.gpg"
+            checksum_algorithm: sha256
+            follow: false
+          register: staged_keyring
+
+        - ansible.builtin.assert:
+            that:
+              - staged_keyring.stat.isreg
+              - staged_keyring.stat.checksum == stage.keyring_sha256
+            fail_msg: Archive keyring differs from its locked SHA-256 digest
+
+    - name: Stage the authenticated guest inventory in the private solver workspace
+      ansible.builtin.copy:
+        dest: "{{ scratch }}/guest-status"
+        mode: '0600'
+        content: "{{ stage.guest_status | b64decode }}"
+      when: stage.guest_status is defined
+      changed_when: false
+      no_log: true
+
+    - name: Use only the locked snapshot suites and native signature verification
+      ansible.builtin.copy:
+        dest: "{{ scratch }}/sources.list"
+        mode: '0600'
+        content: |
+          {% for suite in suite_names %}
+          deb [arch={{ package_native_arch.stdout }} signed-by={{ signed_by_keyring }} check-valid-until=no] {{ stage.snapshot }} {{ suite }} main
+          {% endfor %}
+      changed_when: false
+
+    - name: Prefer preserving versions already installed
+      ansible.builtin.copy:
+        dest: "{{ scratch }}/installed.pref"
+        mode: '0600'
+        content: |
+          Package: *
+          Pin: release a=now
+          Pin-Priority: 1001
+      changed_when: false
+
+    - name: Exclude system APT hooks and direct all temporary writes to this directory
+      ansible.builtin.copy:
+        dest: "{{ scratch }}/apt.conf"
+        mode: '0600'
+        content: |
+          Dir::Etc::parts "{{ scratch }}/empty";
+          Dir::Etc::main "/dev/null";
+          Dir::Etc::sourcelist "{{ scratch }}/sources.list";
+          Dir::Etc::sourceparts "-";
+          Dir::Etc::preferences "{{ scratch }}/installed.pref";
+          Dir::Etc::preferencesparts "-";
+          Dir::State::lists "{{ scratch }}/lists";
+          {% if stage.guest_status is defined %}
+          Dir::State::status "{{ scratch }}/guest-status";
+          {% endif %}
+          Dir::Cache "{{ scratch }}/cache";
+          Apt::Architecture "{{ package_native_arch.stdout }}";
+          Acquire::AllowInsecureRepositories "false";
+          Acquire::AllowDowngradeToInsecureRepositories "false";
+          Acquire::Retries "1";
+          Acquire::https::Timeout "20";
+          Acquire::https::Proxy "DIRECT";
+          APT::Update::Error-Mode "any";
+          Debug::NoLocking "true";
+      changed_when: false
+
+    - name: Transfer the locked release and package indexes when supplied by the controller
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ scratch }}/{{ item.dest }}"
+        mode: '0600'
+      loop: >-
+        {%- set items = [] -%}
+        {%- for suite, pin in pocket_map.items() -%}
+        {%-   set _ = items.append({'src': pin.release.path, 'dest': suite + '-InRelease'}) -%}
+        {%-   set _ = items.append({'src': pin.xz.path, 'dest': suite + '-Packages.xz'}) -%}
+        {%- endfor -%}
+        {{ items }}
+      when: pocket_map | length > 0
+      changed_when: false
+
+    - name: Verify archive GPG signature on each transferred snapshot release
+      ansible.builtin.command:
+        argv: [/usr/bin/gpgv, --status-fd, '1', --keyring, "{{ signed_by_keyring }}", "{{ scratch }}/{{ item.key }}-InRelease"]
+      loop: "{{ pocket_map | dict2items }}"
+      when: pocket_map | length > 0
+      register: release_gpgv
+      changed_when: false
+
+    - name: Require exact archive signer fingerprint when pinned
+      ansible.builtin.assert:
+        that:
+          - (item.stdout_lines | select('match', '^\[GNUPG:\] VALIDSIG ' + (stage.signer_fingerprint | regex_escape) + ' ') | list | length) >= 1
+      loop: "{{ release_gpgv.results }}"
+      when: pocket_map | length > 0 and stage.signer_fingerprint is defined
+
+    - name: Expand each locked package index inside the isolated workspace
+      ansible.builtin.command:
+        argv: [/usr/bin/xz, --decompress, --keep, --, "{{ scratch }}/{{ item.key }}-Packages.xz"]
+      loop: "{{ pocket_map | dict2items }}"
+      when: pocket_map | length > 0
+      changed_when: false
+
+    - name: Verify the expanded and compressed indexes against each signed release
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -I
+          - -c
+          - |
+            import hashlib
+            from pathlib import Path
+            import re
+            import sys
+            directory, suite, release, compressed, expanded, architecture = sys.argv[1:]
+            root = Path(directory)
+            document = root.joinpath(f"{suite}-InRelease").read_bytes()
+            packed = root.joinpath(f"{suite}-Packages.xz").read_bytes()
+            actual = lambda data: hashlib.sha256(data).hexdigest()
+            if actual(document) != release or actual(packed) != compressed:
+                raise ValueError(f"{suite} index differs from its lock")
+            signed = document.decode().split("\nSHA256:\n", 1)[1].split("\nSHA512:", 1)[0]
+            indexes = {row.split()[2]: row.split()[:2] for row in signed.splitlines()
+                       if len(row.split()) == 3 and re.match(r"^ +[a-f0-9]{64} +", row)}
+            raw = root.joinpath(f"{suite}-Packages").read_bytes()
+            base = f"main/binary-{architecture}/Packages"
+            if indexes[base] != [expanded, str(len(raw))] or actual(raw) != expanded or (
+                    indexes[base + ".xz"] != [compressed, str(len(packed))]):
+                raise ValueError(f"{suite} package index differs from signed Release")
+          - "{{ scratch }}"
+          - "{{ item.key }}"
+          - "{{ item.value.release.sha256 }}"
+          - "{{ item.value.xz.sha256 }}"
+          - "{{ item.value.packages_sha256 }}"
+          - "{{ package_native_arch.stdout }}"
+      loop: "{{ pocket_map | dict2items }}"
+      when: pocket_map | length > 0
+      changed_when: false
+
+    - name: Seed the native APT lists from the verified indexes and releases
+      ansible.builtin.copy:
+        remote_src: true
+        src: "{{ scratch }}/{{ item.src }}"
+        dest: "{{ scratch }}/lists/{{ stage.snapshot | regex_replace('^https://', '') | replace('/', '_') }}_dists_{{ item.suite }}_{{ item.dest }}"
+        mode: '0600'
+      loop: >-
+        {%- set items = [] -%}
+        {%- for suite in pocket_map.keys() -%}
+        {%-   set _ = items.append({'suite': suite, 'src': suite + '-InRelease', 'dest': 'InRelease'}) -%}
+        {%-   set _ = items.append({'suite': suite, 'src': suite + '-Packages', 'dest': 'main_binary-' + package_native_arch.stdout + '_Packages'}) -%}
+        {%- endfor -%}
+        {{ items }}
+      when: pocket_map | length > 0
+      changed_when: false
+
+    - name: Fetch the signed snapshot index on the enrolled host for legacy discovery
+      ansible.builtin.command:
+        argv: [/usr/bin/apt-get, update]
+      environment: "{{ apt_env }}"
+      when: pocket_map | length == 0
+      changed_when: false
+
+    - name: Form the exact pinned requests and filter roots already installed at the pinned version
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -I
+          - -c
+          - |
+            import json, pathlib, sys
+            roots = json.loads(sys.argv[1])
+            extract_only = set(json.loads(sys.argv[2]))
+            status_path = pathlib.Path(sys.argv[3])
+            installed = {}
+            if status_path.is_file():
+                for stanza in status_path.read_text(encoding="utf-8", errors="replace").split("\n\n"):
+                    kv = dict(line.split(": ", 1) for line in stanza.splitlines() if line and not line[0].isspace() and ": " in line)
+                    if kv.get("Status") == "install ok installed" and "Package" in kv and "Version" in kv:
+                        installed[kv["Package"]] = kv["Version"]
+            requested = [f"{k}={v}" for k, v in roots.items()]
+            to_install = [f"{k}={v}" for k, v in roots.items() if k not in extract_only and installed.get(k) != v]
+            print(json.dumps({"requested": requested, "to_install": to_install}))
+          - "{{ stage.roots | to_json }}"
+          - "{{ stage.extract_only | to_json }}"
+          - "{{ scratch + '/guest-status' if stage.guest_status is defined else '/var/lib/dpkg/status' }}"
+      register: request_plan
+      changed_when: false
+
+    - name: Parse requested and missing root package lists
+      ansible.builtin.set_fact:
+        requested: "{{ (request_plan.stdout | from_json).requested }}"
+        missing_requested: "{{ (request_plan.stdout | from_json).to_install }}"
+
+    - name: Simulate only missing installations against the observed dpkg database
+      ansible.builtin.command:
+        argv: "{{ ['/usr/bin/apt-get', '-s', '--no-remove', '--no-install-recommends', 'install'] + missing_requested }}"
+      environment: "{{ apt_env }}"
+      register: simulation
+      when: missing_requested | length > 0
+      changed_when: false
+
+    - name: Classify changes to installed packages before archive selection
+      ansible.builtin.set_fact:
+        simulation_lines: "{{ simulation.stdout_lines | default([]) }}"
+        replacements: >-
+          {{ ((simulation.stdout_lines | default([])) | select('match', '^Inst \S+ \[') | list)
+          + ((simulation.stdout_lines | default([])) | select('match', '^Remv ') | list) }}
+
+    - name: Read signed metadata for the roots and simulated dependencies
+      ansible.builtin.command:
+        argv: >-
+          {{ ['/usr/bin/apt-cache', 'show'] + (requested +
+          (simulation_lines | select('match', '^Inst ') | map('split', ' ')
+          | map(attribute=1) | list) | unique | list) }}
+      environment: "{{ apt_env }}"
+      register: catalog
+      changed_when: false
+      when: replacements | length == 0
+
+    - name: Return the simulated transaction and source metadata
+      ansible.builtin.set_fact:
+        homelab_result:
+          simulation: "{{ simulation_lines }}"
+          metadata: "{{ catalog.stdout | default('') }}"
+          replacements: "{{ replacements }}"
+  always:
+    - name: Remove the temporary metadata directory
+      ansible.builtin.file:
+        path: "{{ apt_scratch.path }}"
+        state: absent
+      changed_when: false

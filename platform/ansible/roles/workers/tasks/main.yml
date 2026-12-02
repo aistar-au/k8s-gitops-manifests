@@ -1,0 +1,41 @@
+---
+- name: Recheck scoped target authorization at role entry
+  homelab_stage: {expected_roles: [workers]}
+  no_log: true
+  tags: [always]
+
+- name: Observe the owned worker configuration and machine identity
+  ansible.builtin.stat: {path: /etc/kubernetes/kubelet.conf, follow: false}
+  register: worker_kubelet
+
+- ansible.builtin.slurp: {src: /etc/machine-id}
+  register: worker_machine_file
+
+- ansible.builtin.set_fact:
+    worker_machine_id: "{{ worker_machine_file.content | b64decode | trim }}"
+    worker_node_name: "{{ stage.node_name | default(stage_ticket.data.targets | first) }}"
+
+- ansible.builtin.assert:
+    that:
+      - worker_machine_id is match('^[a-f0-9]{32}$')
+      - not worker_kubelet.stat.exists or (worker_kubelet.stat.isreg and worker_kubelet.stat.uid == 0)
+      - worker_kubelet.stat.exists or worker_bootstrap.token is match('^[a-z0-9]{6}\\.[a-z0-9]{16}$')
+      - worker_kubelet.stat.exists or worker_bootstrap.ca_pin is match('^[a-f0-9]{64}$')
+    fail_msg: The worker requires its owned configuration or an admitted short-lived cluster credential.
+  no_log: true
+
+- name: Join only this worker using its admitted API endpoint and CA pin
+  ansible.builtin.command:
+    argv: [/usr/bin/timeout, '240', "{{ guest_bin }}/kubeadm", join, "{{ stage.api }}:6443",
+           --node-name, "{{ worker_node_name }}", --token, "{{ worker_bootstrap.token }}",
+           --discovery-token-ca-cert-hash, "sha256:{{ worker_bootstrap.ca_pin }}",
+           --cri-socket=unix:///run/containerd/containerd.sock]
+    creates: /etc/kubernetes/kubelet.conf
+  environment:
+    PATH: "{{ guest_bin }}:/usr/sbin:/usr/bin:/sbin:/bin"
+  when: not worker_kubelet.stat.exists
+  no_log: true
+
+- name: Return the worker identity for authenticated control-plane read-back
+  ansible.builtin.set_fact:
+    homelab_result: {node: "{{ worker_node_name }}", machine_id: "{{ worker_machine_id }}"}

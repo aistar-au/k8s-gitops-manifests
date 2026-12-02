@@ -1,0 +1,23 @@
+---
+- ansible.builtin.include_tasks: publish_checkpoint.yaml
+  vars: {checkpoint: "{{ ansible_failed_result }}"}
+  when: ansible_failed_result.documents | default({}) | length > 0
+
+- name: Preserve the dependency refusal report before removing its workspace
+  ansible.builtin.copy:
+    src: "{{ homelab_work }}/report.json"
+    dest: "{{ launch.data.report_path }}"
+    mode: '0600'
+    remote_src: true
+  when: homelab_work is defined
+  no_log: true
+
+- name: Remove temporary observation workspace on refusal
+  ansible.builtin.file:
+    path: "{{ homelab_work }}"
+    state: absent
+  when: homelab_work is defined
+  changed_when: false
+
+- ansible.builtin.fail:
+    msg: "{{ ansible_failed_result.msg | default('Reconciliation failed before the checkpoint was verified') }}"

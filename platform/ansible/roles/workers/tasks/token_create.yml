@@ -1,0 +1,71 @@
+---
+- homelab_stage: {expected_roles: [workers]}
+  no_log: true
+
+- name: Prepare the private bootstrap credential state for this exact worker stage
+  ansible.builtin.file:
+    path: "{{ token_root }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+- ansible.builtin.stat: {path: "{{ token_root }}/token", follow: false}
+  register: native_token_file
+
+- name: Generate a bootstrap credential only when no owned credential exists
+  ansible.builtin.command: {argv: ["{{ guest_bin }}/kubeadm", token, generate]}
+  register: native_generated_token
+  when: not native_token_file.stat.exists
+  no_log: true
+
+- name: Publish the owned credential before its first API mutation
+  ansible.builtin.copy:
+    dest: "{{ token_root }}/token"
+    content: "{{ native_generated_token.stdout }}"
+    owner: root
+    group: root
+    mode: '0600'
+    force: false
+  when: not native_token_file.stat.exists
+  no_log: true
+
+- ansible.builtin.slurp: {src: "{{ token_root }}/token"}
+  register: native_token_blob
+  no_log: true
+
+- name: Read the exact token Secret without modifying a foreign credential
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=5s,
+           -n, kube-system, get, secret, "bootstrap-token-{{ (native_token_blob.content | b64decode).split('.')[0] }}", -o, json]
+  register: native_token_secret
+  changed_when: false
+  failed_when: native_token_secret.rc != 0 and 'NotFound' not in native_token_secret.stderr
+  no_log: true
+
+- name: Require any existing token Secret to match the recorded owned credential
+  ansible.builtin.assert:
+    that: (native_token_secret.stdout | from_json).data['token-secret'] | b64decode == (native_token_blob.content | b64decode).split('.')[1]
+  when: native_token_secret.rc == 0
+  no_log: true
+
+- name: Create the exact time-limited bootstrap token under target admission
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubeadm", token, create, "{{ native_token_blob.content | b64decode }}", --ttl=10m, "--kubeconfig={{ guest_admin }}"]
+  when: native_token_secret.rc != 0
+  no_log: true
+
+- name: Compute the admitted cluster CA public key pin with native OpenSSL
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      /usr/bin/openssl x509 -in /etc/kubernetes/pki/ca.crt -pubkey -noout |
+        /usr/bin/openssl pkey -pubin -outform DER |
+        /usr/bin/sha256sum
+    executable: /bin/bash
+  register: native_worker_ca
+  changed_when: false
+
+- ansible.builtin.set_fact:
+    homelab_result: {token: "{{ native_token_blob.content | b64decode }}", ca_pin: "{{ native_worker_ca.stdout.split()[0] }}"}
+  no_log: true

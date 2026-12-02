@@ -1,0 +1,150 @@
+{
+  "schema_version": 1,
+  "verified_at": "2026-12-01",
+  "scope": "New public example defaults; not assertions about existing private deployments. Registry index payload hashes verified; linux amd64 and arm64 present.",
+  "applications": [
+    {
+      "name": "jellyfin",
+      "tag": "12.4",
+      "image": "jellyfin/jellyfin@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771",
+      "digest": "sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771",
+      "source": "https://github.com/jellyfin/jellyfin/releases/tag/v12.4",
+      "registry_manifest": "https://registry-1.docker.io/v2/jellyfin/jellyfin/manifests/12.4",
+      "platforms": [
+        {
+          "architecture": "amd64",
+          "os": "linux"
+        },
+        {
+          "architecture": "arm64",
+          "os": "linux"
+        }
+      ]
+    },
+    {
+      "name": "prometheus",
+      "tag": "v3.16.0",
+      "image": "prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06",
+      "digest": "sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06",
+      "source": "https://github.com/prometheus/prometheus/releases/tag/v3.16.0",
+      "registry_manifest": "https://registry-1.docker.io/v2/prom/prometheus/manifests/v3.16.0",
+      "platforms": [
+        {
+          "architecture": "amd64",
+          "os": "linux"
+        },
+        {
+          "architecture": "unknown",
+          "os": "unknown"
+        },
+        {
+          "architecture": "arm64",
+          "os": "linux"
+        },
+        {
+          "architecture": "unknown",
+          "os": "unknown"
+        },
+        {
+          "architecture": "arm",
+          "os": "linux",
+          "variant": "v7"
+        },
+        {
+          "architecture": "unknown",
+          "os": "unknown"
+        },
+        {
+          "architecture": "ppc64le",
+          "os": "linux"
+        },
+        {
+          "architecture": "unknown",
+          "os": "unknown"
+        },
+        {
+          "architecture": "riscv64",
+          "os": "linux"
+        },
+        {
+          "architecture": "unknown",
+          "os": "unknown"
+        },
+        {
+          "architecture": "s390x",
+          "os": "linux"
+        },
+        {
+          "architecture": "unknown",
+          "os": "unknown"
+        }
+      ]
+    },
+    {
+      "name": "blackbox",
+      "tag": "v0.29.1",
+      "image": "prom/blackbox-exporter@sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13",
+      "digest": "sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13",
+      "source": "https://github.com/prometheus/blackbox_exporter/releases/tag/v0.29.1",
+      "registry_manifest": "https://registry-1.docker.io/v2/prom/blackbox-exporter/manifests/v0.29.1",
+      "platforms": [
+        {
+          "architecture": "amd64",
+          "os": "linux"
+        },
+        {
+          "architecture": "arm64",
+          "os": "linux"
+        },
+        {
+          "architecture": "arm",
+          "os": "linux",
+          "variant": "v7"
+        },
+        {
+          "architecture": "ppc64le",
+          "os": "linux"
+        },
+        {
+          "architecture": "riscv64",
+          "os": "linux"
+        },
+        {
+          "architecture": "s390x",
+          "os": "linux"
+        }
+      ]
+    },
+    {
+      "name": "transmission",
+      "tag": "4.1.4-r0-ls371",
+      "image": "lscr.io/linuxserver/transmission@sha256:3a8ecd4ebbc9ec657ccddba674a067db20eb28a25d61146698580d724599c7cb",
+      "digest": "sha256:3a8ecd4ebbc9ec657ccddba674a067db20eb28a25d61146698580d724599c7cb",
+      "source": "https://github.com/linuxserver/docker-transmission/releases/tag/4.1.4-r0-ls371",
+      "registry_manifest": "https://lscr.io/v2/linuxserver/transmission/manifests/4.1.4-r0-ls371",
+      "platforms": [
+        {
+          "architecture": "amd64",
+          "os": "linux"
+        },
+        {
+          "architecture": "unknown",
+          "os": "unknown"
+        },
+        {
+          "architecture": "arm64",
+          "os": "linux"
+        },
+        {
+          "architecture": "unknown",
+          "os": "unknown"
+        }
+      ]
+    }
+  ],
+  "retained_media": {
+    "image": "nginxinc/nginx-unprivileged@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0",
+    "tag": "1.27-alpine",
+    "source_path": "k8s-yaml-manifest-init/manifests/upstream/GITOPS_UPSTREAM_PINS.md"
+  }
+}

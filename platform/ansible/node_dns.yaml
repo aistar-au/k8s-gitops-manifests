@@ -1,0 +1,20 @@
+---
+- name: Observe the node record independently of completed deployment journals
+  ansible.builtin.include_tasks: observe_dns_record.yaml
+  vars:
+    dns_record: {resolver: "{{ launch.data.api_dns.resolver }}", fqdn: "{{ dns_node.name }}{{ node_suffix }}", address: "{{ leases[dns_node.mac].address }}"}
+- name: Reconcile the owned node's authenticated DHCP lease on R4
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job:
+      role: r4_api_dns
+      name: "node-dns-{{ dns_node.name }}"
+      targets: "{{ launch.data.api_dns.targets }}"
+      phase: "{{ phase }}"
+      observation: {needs_apply: "{{ not r4_dns_current.converged }}"}
+      args:
+        cluster: "{{ dns_node.cluster }}"
+        node: "{{ dns_node.name }}"
+        fqdn: "{{ dns_node.name }}{{ node_suffix }}"
+        address: "{{ leases[dns_node.mac].address }}"
+        resolver: "{{ launch.data.api_dns.resolver }}"

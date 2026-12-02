@@ -1,0 +1,52 @@
+---
+- name: Run only the production libvirt source build and staging tasks in a disposable CI container
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    locks: "{{ lookup('file', playbook_dir + '/../../kvm/toolchain.lock.json') | from_json }}"
+    libvirt_contract: "{{ locks | homelab_libvirt_source_contract }}"
+    libvirt_work: "/var/cache/homelab-libvirt-build/{{ libvirt_contract.sha256 }}"
+    libvirt_builder: homelab-libvirt-build
+    libvirt_payload_path: /output/payload.json
+    context:
+      debian_facts:
+        cpu_count: "{{ ansible_processor_vcpus }}"
+  tasks:
+    - ansible.builtin.stat:
+        path: /.dockerenv
+      register: container_marker
+    - ansible.builtin.assert:
+        that:
+          - container_marker.stat.exists
+          - lookup('env', 'GITHUB_ACTIONS') == 'true'
+          - ansible_distribution == 'Debian'
+          - ansible_distribution_major_version == '13'
+          - ansible_user_uid == 0
+          - (lookup('env', 'CI_ARCH') == 'amd64' and ansible_architecture == 'x86_64') or (lookup('env', 'CI_ARCH') == 'arm64' and ansible_architecture == 'aarch64')
+    - ansible.builtin.group:
+        name: "{{ item }}"
+        system: true
+      loop: [libvirt-qemu, homelab-libvirt-build]
+    - ansible.builtin.user:
+        name: "{{ item }}"
+        group: "{{ item }}"
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+      loop: [libvirt-qemu, homelab-libvirt-build]
+    - name: Use the existing authenticated libvirt build, upstream test and payload validation tasks
+      ansible.builtin.include_tasks: ../../ansible/roles/libvirt_services/tasks/source_build.yml
+    - name: Archive only the validated staged payload, never promote it
+      ansible.builtin.command:
+        argv: [tar, -czf, /output/libvirt-staged.tar.gz, -C, "{{ libvirt_work }}/staging", '.']
+    - name: Publish scoped build evidence
+      ansible.builtin.copy:
+        dest: /output/build.json
+        mode: '0644'
+        content: "{{ {'revision': lookup('env', 'CI_REVISION'), 'arch': ansible_architecture,
+          'builder_image': lookup('env', 'CI_BUILDER_IMAGE'), 'source_contract': libvirt_contract.sha256,
+          'version': libvirt_contract.pin.version, 'source_build_and_tests': 'PASS',
+          'staged_payload_validation': 'PASS', 'promotion': 'NOT_TESTED',
+          'native_KVM_AppArmor_and_service_migration': 'NOT_TESTED'} | to_nice_json }}\n"

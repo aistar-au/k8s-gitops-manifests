@@ -1,0 +1,160 @@
+---
+- name: Recheck scoped controller authorization at role entry
+  homelab_stage:
+    expected_roles: [tls_restore]
+  no_log: true
+  tags: [always]
+
+- name: Read authenticated recovery file metadata on Debian
+  ansible.builtin.stat:
+    path: "{{ item.value.path }}"
+    checksum_algorithm: sha256
+    follow: false
+  loop: "{{ stage.files | dict2items }}"
+  delegate_to: "{{ stage.source }}"
+  become: true
+  register: debian_recovery
+  no_log: true
+
+- name: Match private recovery sources to the admitted snapshot
+  ansible.builtin.assert:
+    that:
+      - item.stat.isreg | default(false)
+      - item.stat.uid == 0
+      - item.stat.mode == '0600'
+      - item.stat.size < 4194304
+      - item.stat.checksum == item.item.value.sha256
+  loop: "{{ debian_recovery.results }}"
+  no_log: true
+
+- name: Inspect guest recovery paths and preserve existing ownership
+  ansible.builtin.stat:
+    path: "{{ item.value.path }}"
+    checksum_algorithm: sha256
+    follow: false
+  loop: "{{ stage.files | dict2items }}"
+  register: guest_recovery
+  no_log: true
+
+- name: Preserve matching material on a retry and refuse any conflicting guest material
+  ansible.builtin.assert:
+    that:
+      - not item.stat.exists or
+        (item.stat.isreg and item.stat.uid == 0 and item.stat.mode == '0600' and
+         item.stat.checksum == item.item.value.sha256)
+  loop: "{{ guest_recovery.results }}"
+  no_log: true
+
+- name: Read exact recovered bytes over the pinned management channel
+  ansible.builtin.slurp:
+    src: "{{ item.value.path }}"
+  loop: "{{ stage.files | dict2items }}"
+  delegate_to: "{{ stage.source }}"
+  become: true
+  register: recovery_bytes
+  no_log: true
+
+- name: Match recovered material after the private transfer
+  ansible.builtin.assert:
+    that: "(item.content | b64decode | hash('sha256')) == item.item.value.sha256"
+  loop: "{{ recovery_bytes.results }}"
+  no_log: true
+
+- name: Secure the guest recovery directory
+  ansible.builtin.file:
+    path: "{{ item.value.path | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  loop: "{{ stage.files | dict2items }}"
+  no_log: true
+
+- name: Stage recovered material under the enrolled guest
+  ansible.builtin.copy:
+    content: "{{ item.content | b64decode }}"
+    dest: "{{ item.item.value.path }}"
+    owner: root
+    group: root
+    mode: '0600'
+    force: false
+  loop: "{{ recovery_bytes.results }}"
+  no_log: true
+
+- name: Inspect target-local admitted production TLS recovery material
+  ansible.builtin.stat:
+    path: "{{ item.value.path }}"
+    checksum_algorithm: sha256
+    follow: false
+  loop: "{{ stage.files | dict2items }}"
+  register: recovered_files
+  no_log: true
+
+- name: Match recovered files to the authenticated snapshot
+  ansible.builtin.assert:
+    that:
+      - item.stat.isreg | default(false)
+      - item.stat.uid == 0
+      - item.stat.mode == '0600'
+      - item.stat.checksum == item.item.value.sha256
+    fail_msg: Target-local recovery bytes or ownership differ from the admitted archive
+  loop: "{{ recovered_files.results }}"
+  no_log: true
+
+- name: Verify production trust, hostname and remaining validity
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop:
+    - [/usr/bin/openssl, verify, -CApath, /etc/ssl/certs, -verify_hostname, "{{ stage.fqdn }}",
+       -untrusted, "{{ stage.files.fullchain.path }}", "{{ stage.files.fullchain.path }}"]
+    - [/usr/bin/openssl, x509, -checkend, '86400', -noout, -in, "{{ stage.files.fullchain.path }}"]
+    - [/usr/bin/openssl, x509, -sha256, -noout, -fingerprint, -in, "{{ stage.files.fullchain.path }}"]
+    - [/usr/bin/openssl, x509, -pubkey, -noout, -in, "{{ stage.files.fullchain.path }}"]
+    - [/usr/bin/openssl, pkey, -pubout, -in, "{{ stage.files.key.path }}"]
+  register: tls_validation
+  changed_when: false
+  no_log: true
+
+- name: Check exact key holder and production certificate fingerprint
+  ansible.builtin.assert:
+    that:
+      - tls_validation.results[3].stdout == tls_validation.results[4].stdout
+      - "(tls_validation.results[2].stdout.split('=')[-1] | replace(':','') | lower) == stage.fingerprint"
+    fail_msg: Recovered production leaf fingerprint or public key does not match approval
+
+- name: Create the owned media namespace
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=10s, apply,
+           --server-side, --field-manager=homelab-bootstrap, -f, -]
+    stdin: '{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"homelab-media"}}'
+
+- name: Check whether previously restored production material exists
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=10s,
+           -n, homelab-media, get, secret, restored-production-tls, --ignore-not-found,
+           '-o=jsonpath={.data.tls\.crt}']
+  changed_when: false
+  register: active_tls
+  no_log: true
+
+- name: Require the same certificate chain on a resumed restore
+  ansible.builtin.assert:
+    that: "(active_tls.stdout | b64decode | hash('sha256')) == stage.files.fullchain.sha256"
+    fail_msg: Existing production Secret has different certificate bytes
+  when: active_tls.stdout != ''
+  no_log: true
+
+- name: Restore Secret directly from target-local files
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=15s,
+           -n, homelab-media, create, secret, tls, restored-production-tls,
+           "--cert={{ stage.files.fullchain.path }}", "--key={{ stage.files.key.path }}"]
+  when: active_tls.stdout == ''
+  no_log: true
+
+- name: Record recovered public certificate evidence
+  ansible.builtin.set_fact:
+    homelab_result:
+      fingerprint: "{{ stage.fingerprint }}"
+      issuer_scope: production
+      acme_orders_created: 0

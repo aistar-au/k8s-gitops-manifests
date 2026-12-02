@@ -1,0 +1,49 @@
+# Fill in the null FQDNs, review the scopes below and save as homelab.yaml.
+# Launcher inventory label before review: {{ (proposal_host | lower).removesuffix('.') }}
+# The Ansible launcher uses the local endpoint. Debian and R4 use pinned SSH.
+# Debian gets as many kubeadm clusters as fit the limits and measured capacity.
+# The first run has no enrolled Debian endpoint. Setup measures capacity after FQDN review.
+# Native Calico BGP uses the admitted clusters' Pod and Service CIDRs.
+# Tart and R4 K3s are candidates for a later deployment. The Tart slot is reserved here.
+schema_version: 2
+policy:
+{{ proposal_profile.policy | combine({'unattended': true}) | to_nice_yaml(indent=2) | indent(2, true) }}
+hosts:
+  - id: null  # Ansible launcher's management FQDN
+    address: self
+    roles: [vm]
+    authorize: [discover, verify-lan]
+    wipe: []
+  - id: &debian null  # Debian management FQDN
+    address: *debian
+    roles: [vm]
+    authorize: [discover, prerequisites, bridge, pool, vm, guest-ssh, lan-dns, kubernetes]
+    wipe: []
+    transport:
+      type: ssh
+      user: d
+{% if proposal_seed.stat.isreg | default(false) and proposal_seed.stat.mode == '0600' %}
+      identity_file: ~/.ssh/id_ed25519
+{% endif %}
+network:
+  calico_mode: bgp
+  guest_login: d
+  guest_sudo: true  # Grant the reviewed guest login passwordless sudo
+  public_domain: null  # Public domain supplies the private .internal zone
+  api_dns:
+    host: null  # R4 management FQDN
+    fallback_resolvers: [1.1.1.1]
+    transport:
+      type: ssh
+      user: d
+{% if proposal_seed.stat.isreg | default(false) and proposal_seed.stat.mode == '0600' %}
+      identity_file: ~/.ssh/id_ed25519
+{% endif %}
+      host_key_alias_fqdn: null  # Optional DNS name for an existing address-based R4 SSH pin
+domains: []  # Keyed public zones for TLS, cert rotation, cluster isolation & API SANs
+# Example multi-domain layout:
+# domains:
+#   - {key: primary, name: example.test, role: primary, wildcard: true, api_san: false}
+#   - {key: canary, name: second.example.test, role: canary, clusters: [debian-b], wildcard: false, api_san: false}
+#   - {key: ops, name: third.example.test, role: ops, wildcard: false, api_san: true}
+refs: {}

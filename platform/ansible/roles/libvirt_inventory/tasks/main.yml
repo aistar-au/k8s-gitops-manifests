@@ -1,0 +1,12 @@
+---
+- name: Read system and enrolled-account session inventories
+  ansible.builtin.include_tasks: scope.yml
+  loop: [system, session]
+  loop_control:
+    loop_var: scope
+  vars:
+    virsh_read: ["{{ libvirt_cli | default('/opt/homelab/libvirt/12.9.0/bin/virsh') }}", --readonly, -c, "qemu:///{{ scope }}"]
+
+- name: Combine both inventories and read the target filesystem
+  ansible.builtin.set_fact:
+    homelab_result: "{{ libvirt_scopes }}"

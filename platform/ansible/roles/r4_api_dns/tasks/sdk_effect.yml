@@ -1,0 +1,71 @@
+---
+- name: Recheck the controller transaction before each scoped R4 effect
+  homelab_stage: {expected_roles: [r4_api_dns]}
+  no_log: true
+
+- name: Register the exact scoped DNS effect under R4's user service manager
+  ansible.builtin.raw: |
+    set -eu
+    umask 077
+    test "$(id -u)" = {{ r4_fence_data.UID | quote }}
+    test "$(cat /etc/machine-id)" = {{ r4_fence_data.MACHINE | quote }}
+    test "$(cat /proc/sys/kernel/random/boot_id)" = {{ r4_fence_data.BOOT | quote }}
+    for path in {{ [r4_fence_data.HOME + '/.local', r4_fence_data.HOME + '/.local/state', r4_fence_data.HOME + '/.local/state/homelab', r4_fence_data.directory] | map('quote') | join(' ') }}; do
+      test ! -L "$path"
+      mkdir -p -- "$path"
+      test "$(stat -c %u "$path")" = {{ r4_fence_data.UID | quote }}
+    done
+    test "$(stat -c %a {{ r4_fence_data.directory | quote }})" = 700
+    test ! -L {{ (r4_fence_data.directory + '/admission.lock') | quote }}
+    exec 9>>{{ (r4_fence_data.directory + '/admission.lock') | quote }}
+    flock -x -w 15 9
+    active=$(systemctl --user list-units --all --plain --no-legend --no-pager --state=active,activating,reloading,deactivating 'homelab-dns-effect*')
+    test -z "$active" || { printf 'UNRESOLVED_TRANSACTION: R4 DNS effect remains active\n' >&2; exit 75; }
+    test -z "$(systemctl --user list-jobs --plain --no-legend --no-pager | grep 'homelab-dns-effect' || true)"
+    work=$(mktemp -d {{ (r4_fence_data.directory + '/effect.XXXXXXXX') | quote }})
+    printf '%s' {{ stage_ticket.authority.document | b64encode | quote }} | base64 -d > "$work/document"
+    printf '%s' {{ stage_ticket.authority.signature | b64encode | quote }} | base64 -d > "$work/signature"
+    printf '%s' {{ stage_ticket.authority.signers | b64encode | quote }} | base64 -d > "$work/signers"
+    printf '%s' {{ r4_native_body | b64encode | quote }} | base64 -d > "$work/effect"
+    chmod 0600 "$work/"*
+    /usr/bin/ssh-keygen -Y verify -f "$work/signers" -I {{ stage_ticket.authority.principal | quote }} \
+      -n homelab-deploy -s "$work/signature" < "$work/document" >/dev/null
+    printf '%s  %s\n' {{ stage_ticket.data.identity.receipt_sha256 | quote }} "$work/document" | sha256sum -c - >/dev/null
+    test "$(date +%s)" -lt "$(date -d {{ (stage_ticket.authority.document | from_json).expires | quote }} +%s)"
+    systemd-run --user --quiet --wait --collect --unit=homelab-dns-effect \
+      --property=Type=exec --property=ExitType=cgroup --property=KillMode=control-group \
+      --property=RuntimeMaxSec=120s --setenv="HOMELAB_DNS_REGISTRAR_PID=$$" /bin/sh "$work/effect" 9>&-
+    rm -rf -- "$work"
+  vars:
+    r4_native_body: |
+      set -eu
+      test "$(cat /etc/machine-id)" = {{ r4_fence_data.MACHINE | quote }}
+      test "$(cat /proc/sys/kernel/random/boot_id)" = {{ r4_fence_data.BOOT | quote }}
+      grep -F '/homelab-dns-effect.service' /proc/self/cgroup >/dev/null
+      test ! -L /etc/hosts
+      test -f /etc/hosts
+      test "$(stat -c %u /etc/hosts)" = 0
+      case "$(stat -c %a /etc/hosts)" in [0-7][0145][0145]) ;; *) exit 77 ;; esac
+      authority=$(sed -n '/^# HOMELAB-DNS-WRITER /p' /etc/hosts)
+      if test -z "$authority"; then authority=-; fi
+      test "$authority" = {{ (r4_fence_data.previous if r4_effect_kind == 'admit' else r4_fence_data.line) | quote }} || {
+        printf 'UNRESOLVED_TRANSACTION: stale R4 DNS epoch or operation\n' >&2; exit 75;
+      }
+      {{ r4_effect_command }}
+  no_log: true
+  register: r4_registered_effect
+  failed_when: false
+
+- name: Require a successful scoped DNS effect before advancing its transaction
+  ansible.builtin.assert:
+    that: r4_registered_effect.rc == 0
+    fail_msg: "R4 scoped effect failed (rc={{ r4_registered_effect.rc }}): {{ r4_registered_effect.stderr | default('') | trim }}"
+
+- name: Read the protected R4 epoch after its registered effect drains
+  ansible.builtin.raw: sed -n '/^# HOMELAB-DNS-WRITER /p' /etc/hosts
+  register: r4_effect_readback
+  changed_when: false
+  no_log: true
+- ansible.builtin.assert:
+    that: r4_effect_readback.stdout | trim == (r4_fence_data.committed if r4_effect_kind == 'commit' else r4_fence_data.line)
+    fail_msg: UNRESOLVED_TRANSACTION R4 DNS epoch read-back differs from its registered effect.

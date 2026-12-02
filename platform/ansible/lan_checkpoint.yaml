@@ -1,0 +1,41 @@
+---
+- name: Reconcile guests after authenticated read-back
+  when: layout
+  block:
+    - ansible.builtin.include_tasks: guest_observations.yaml
+    - name: Reconcile locked runtime on each enrolled guest
+      ansible.builtin.include_tasks: runtime.yaml
+      loop: "{{ guests.keys() | list }}"
+      loop_control: {loop_var: guest}
+
+    - ansible.builtin.include_tasks: verify_clusters.yaml
+
+    - name: Retain the deployment journal for the verified repeat
+      ansible.builtin.set_fact:
+        phase_list: "{{ phase_list + [phase] }}"
+      no_log: true
+
+- name: Close the LAN checkpoint after the zero-effect pass
+  homelab_verify_checkpoint:
+    fields: "{{ {'installation': installation_id, 'source_sha256': allocation.data.binding.source_sha256 if layout else context.source, 'lock_sha256': context.locks | homelab_digest,
+      'verification_source_sha256': context.execution_source,
+      't1': {'status': 'NOT_TESTED'}, 't2': {'status': 'PASS' if layout else 'NOT_TESTED', 'guest_bindings': guest_evidence,
+      'physical_verifier': mac_id, 'ledger_host': host_id}, 'kubernetes': cluster_evidence}
+      | combine({'plan_sha256': allocation.data.plan.sha256, 'desired_sha256': allocation.data.binding.desired_sha256,
+        'permitted_effects': [] if context.verification_only else (['prerequisites', 'pool', 'vm', 'kubernetes', 'bridge']
+          + (['lan-dns'] if launch.data.api_dns | default(none) is not none else [])),
+        'vm_memory_mib': vm_memory_mib, 'capacity': allocation.data.capacity,
+        'vm_counts': {'tart': tart | length, 'libvirt': domains | length, 'allocated': nodes | length}} if layout else {})
+      | combine({'acceptance': ['K8S_LAN_LIVE_PASS']} if layout and (repeat_pass or report_before.effects | length == 0) else {})
+      | combine({'site': {'status': 'NOT_TESTED', 'reason': 'site is absent from the canonical YAML'}}
+        if site_revision is none and scoped_site | length == 0 else {}) }}"
+    phases: "{{ phase_list + ([completed_bridge_phase] if completed_bridge_phase is defined else []) }}"
+    repeat: "{{ repeat_pass }}"
+    final: "{{ site_revision is none and scoped_site | length == 0 }}"
+  vars:
+    report_before: "{{ (homelab_work + '/report.json') | homelab_private_json }}"
+  register: core_result
+  no_log: true
+
+- ansible.builtin.include_tasks: publish_checkpoint.yaml
+  vars: {checkpoint: "{{ core_result.data }}"}

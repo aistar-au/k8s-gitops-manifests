@@ -1,0 +1,240 @@
+---
+- name: Resolve the lock files bound to this installation observation
+  ansible.builtin.include_tasks: historical_locks.yaml
+
+- name: Read enrolled host facts and validated package locks
+  homelab_observe_installation:
+    historical_locks: "{{ resolved_historical_locks | default(omit) }}"
+  register: observed
+  no_log: true
+
+- name: Seal Debian dependencies from the fresh host before signing the installation
+  when: context.packages is none
+  block:
+    - ansible.builtin.include_tasks: apply_stage.yaml
+      vars:
+        job:
+          role: package_plan
+          targets: "{{ debian }}"
+          args: {snapshot: "{{ toolchain.snapshot }}", roots: "{{ context.locks.toolchain | homelab_host_package_roots }}", extract_only: [ifupdown2]}
+    - ansible.builtin.copy:
+        dest: "{{ context.state }}/host-packages.json"
+        content: "{{ ({'host': role_result.data[host_id] | homelab_package_plan(toolchain.snapshot, context.locks.toolchain | homelab_host_package_roots)}
+          | homelab_package_bundle(context.locks.toolchain)).host | to_nice_json }}"
+        mode: '0600'
+        force: false
+      no_log: true
+    - homelab_observe_installation:
+        historical_locks: "{{ resolved_historical_locks | default(omit) }}"
+      register: observed_packages
+      no_log: true
+    - ansible.builtin.set_fact: {observed: "{{ observed_packages }}"}
+      no_log: true
+
+- name: Inspect the source-build dependency closure without replacing historical package evidence
+  ansible.builtin.stat: {path: "{{ context.state }}/source-host-packages.json", follow: false}
+  register: source_package_record
+
+- name: Select the current source dependency closure
+  ansible.builtin.set_fact:
+    native_host_packages: "{{ ((context.state + '/source-host-packages.json') | homelab_private_json)
+      if source_package_record.stat.exists else host_packages }}"
+
+- name: Resolve source-build dependencies for a historical package installation
+  when: native_host_packages.packages.keys() | select('match', '^libvirt') | list | length > 0
+  block:
+    - ansible.builtin.include_tasks: apply_stage.yaml
+      vars:
+        job:
+          role: package_plan
+          targets: "{{ debian }}"
+          args: {snapshot: "{{ toolchain.snapshot }}", roots: "{{ context.locks.toolchain | homelab_host_package_roots }}", extract_only: [ifupdown2]}
+    - ansible.builtin.set_fact:
+        native_host_packages: "{{ role_result.data[host_id] | homelab_package_plan(toolchain.snapshot, context.locks.toolchain | homelab_host_package_roots) }}"
+    - ansible.builtin.copy:
+        dest: "{{ context.state }}/source-host-packages.json"
+        content: "{{ native_host_packages | to_nice_json }}\n"
+        mode: '0600'
+        force: false
+
+- name: Validate the source dependency closure against its cryptographic locks
+  ansible.builtin.set_fact:
+    native_host_packages: "{{ ({'host': native_host_packages} | homelab_package_bundle(context.locks.toolchain)).host }}"
+
+- name: Require admitted topology and independent verifier before effects
+  ansible.builtin.assert:
+    that:
+      - layout or (scoped_site | length == 0 and context.compaction_receipt is none)
+      - not layout or (lan is not none and 'verify-lan' in context.mac.authorize)
+      - lan is none or (debian_lan_address is match('^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$') and
+        debian_lan_address | homelab_in_lan(lan.cidr))
+      - guest_runtime_root is match(absolute_directory)
+      - node_domain == '' or (node_domain is string and ('node.' + node_domain) is match(fqdn_pattern))
+
+- name: Require distinct configured operator keys for candidate clusters
+  ansible.builtin.assert:
+    that:
+      - operator_keys is mapping
+      - profile.policy.layout.debian | difference(operator_keys.keys()) | length == 0
+      - operator_keys.values() | map('homelab_key_line') | unique | list | length == operator_keys | length
+  when: layout and operator_keys is not none
+
+- name: Observe Debian package state before prerequisite effects
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: host_audit, targets: "{{ debian }}"}
+
+- name: Prepare the initial scoped grant for an unattended greenfield installation
+  homelab_prepare_installation:
+    machine_id: "{{ context.debian_facts.machine_id }}"
+    locks: "{{ context.locks }}"
+    host_packages: "{{ host_packages }}"
+  register: install_signing
+  when: context.expansion is none or not profile.policy.unattended | default(false)
+  no_log: true
+
+- ansible.builtin.include_tasks: publish_checkpoint.yaml
+  vars: {checkpoint: "{{ install_signing }}"}
+  when: install_signing.documents | default({}) | length > 0
+
+- ansible.builtin.include_tasks: sign_request.yaml
+  vars: {signing: "{{ install_signing.data }}"}
+  when: install_signing.data | default(none) is not none
+
+- name: Admit the exact host package closure
+  homelab_admit_phase:
+    name: prerequisites
+    binding: "{{ (profile | homelab_prerequisite_binding(context.debian_facts.machine_id, context.source, context.locks, host_packages))
+                 | combine({'locks': context.locks}) }}"
+    needed: [prerequisites]
+    host_packages: "{{ host_packages }}"
+  register: prerequisites
+  no_log: true
+
+- ansible.builtin.include_tasks: publish_checkpoint.yaml
+  vars: {checkpoint: "{{ prerequisites }}"}
+  when: prerequisites.documents | default({}) | length > 0
+
+- name: Check the supported package DB and the reviewed package versions
+  ansible.builtin.include_tasks: host_package_check.yaml
+  vars:
+    package_audit: "{{ role_result.data[host_id] }}"
+    package_pins: "{{ native_host_packages.packages }}"
+    package_cursor: "{{ host_packages_cursor.state | default('') }}"
+    package_allow_repair: "{{ 'prerequisites' in context.host.authorize }}"
+
+- name: Determine missing package drift from the live package inventory
+  ansible.builtin.set_fact:
+    host_package_drift: >-
+      {%- set missing = [] -%}
+      {%- for name, pin in native_host_packages.packages.items() if name != 'ifupdown2' -%}
+      {%-   if ('ii  ' + name + ' ' + pin.version) not in role_result.data[host_id].packages -%}
+      {%-     set _ = missing.append(name) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ missing }}
+
+- name: Pin host .deb requests to reviewed archive paths
+  ansible.builtin.set_fact:
+    host_assets: "{{ (host_assets | default({})) | combine({item.key: {'url': native_host_packages.snapshot + '/' + item.value.path,
+      'sha256': item.value.sha256}}) }}"
+  loop: "{{ native_host_packages.packages | dict2items }}"
+  no_log: true
+
+- name: Acquire locked host packages before installation
+  ansible.builtin.include_tasks: assets.yaml
+  vars:
+    asset_pins: "{{ host_assets }}"
+  when: host_packages_cursor.state | default('') != 'done' or host_package_drift | length > 0
+
+- name: Build the authenticated host package transport archive
+  ansible.builtin.include_tasks: package_archive.yaml
+  vars:
+    package_closure: "{{ native_host_packages }}"
+    package_files: "{{ asset_files | default({}) | dict2items | selectattr('key', 'in', host_assets) | items2dict }}"
+  when: host_packages_cursor.state | default('') != 'done' or host_package_drift | length > 0
+
+- name: Apply the authenticated host package closure
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    package_dir: "/var/lib/homelab-pkgs-{{ installation_id }}"
+    job: "{{ prerequisite_job | combine({'targets': debian, 'phase': prerequisites.data}) }}"
+  loop:
+    - role: host_packages
+      name: host-packages
+      timeout: 900
+      observation: {needs_apply: "{{ host_package_drift | length > 0 }}", missing: "{{ host_package_drift }}"}
+      args:
+        package_lock: "{{ native_host_packages }}"
+        reconcile: "{{ host_packages_cursor.state | default('') == 'done' }}"
+        prevent_sleep: "{{ context.host.prevent_sleep | default(false) }}"
+        extract_only: [ifupdown2]
+        package_dir: "{{ package_dir }}"
+        transaction: "{{ prerequisites.data.nonce }}"
+        protected_paths: [/etc/libvirt/qemu, /var/lib/libvirt/images, /opt/homelab/libvirt]
+        package_bundle: "{{ package_tarball | default({}) }}"
+  loop_control: {loop_var: prerequisite_job, label: "{{ prerequisite_job.name }}"}
+
+- name: Observe source libvirt state even when prerequisites are completed
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    source_contract: "{{ context.locks.toolchain | homelab_libvirt_source_contract }}"
+    libvirt_prefix: "{{ source_contract.prefix }}"
+    job: {role: libvirt_observe, targets: "{{ debian }}", args: {contract: "{{ source_contract }}"}}
+
+- name: Retain the current libvirt drift observation
+  ansible.builtin.set_fact:
+    libvirt_status: "{{ role_result.data[host_id] }}"
+
+- name: Reconcile pinned source libvirt and hardware KVM through the admitted prerequisite stage
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job:
+      role: libvirt_services
+      name: libvirt-services
+      targets: "{{ debian }}"
+      phase: "{{ prerequisites.data }}"
+      timeout: 7200
+      observation: {needs_apply: "{{ not libvirt_status.converged }}", state: "{{ libvirt_status }}"}
+      args:
+        source_contract: "{{ context.locks.toolchain | homelab_libvirt_source_contract }}"
+        snapshot: "{{ toolchain.snapshot }}"
+        transaction: "{{ prerequisites.data.nonce }}"
+        previous_cli: /usr/bin/virsh
+        owned_guests: "{{ allocation.data.nodes if allocation.data.nodes is defined else context.owned_guests }}"
+        allow_quiesce: "{{ 'vm' in context.host.authorize }}"
+        dns_names: "{{ launch.data.dns_names }}"
+
+- name: Observe authoritative system and session libvirt inventory
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: libvirt_inventory, targets: "{{ debian }}"}
+
+- name: Retain authenticated estate reads for allocation
+  ansible.builtin.set_fact:
+    estate: "{{ role_result.data[host_id] }}"
+    phase_list: ["{{ prerequisites.data }}"]
+    cluster_evidence: {}
+    guest_evidence: {}
+  no_log: true
+
+- name: Summarize prerequisites/host section result
+  ansible.builtin.debug:
+    msg: "Section [prerequisites] completed on {{ host_id }}."
+  when: not (want_bridge | default(true))
+
+- name: Apply the separately receipted bridge transition
+  ansible.builtin.include_tasks: bridge.yaml
+  when: separate_bridge and (want_bridge | default(true))
+
+- name: Summarize bridge section result
+  ansible.builtin.debug:
+    msg: "Section [bridge] completed on {{ host_id }}."
+  when: (want_bridge | default(true)) and not (want_vms | default(true))
+
+- name: Seal, provision and observe the guest allocation
+  ansible.builtin.include_tasks: guests.yaml
+  when: layout and (want_vms | default(true))
+
+- ansible.builtin.include_tasks: lan_checkpoint.yaml
+  when: (want_k8s | default(true)) and not parallel_guest_boot | default(false)

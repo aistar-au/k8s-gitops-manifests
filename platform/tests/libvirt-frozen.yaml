@@ -1,0 +1,50 @@
+---
+- name: Run the hardware fixture from an immutable private source snapshot
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    fixture_run_log: /private/tmp/homelab-libvirt-vm.log
+  tasks:
+    - ansible.builtin.command:
+        argv: [/usr/bin/git, ls-files, --cached, --others, --exclude-standard]
+        chdir: "{{ playbook_dir | dirname }}"
+      register: fixture_source_files
+      changed_when: false
+    - ansible.builtin.assert:
+        that: fixture_source_files.stdout_lines | reject('match', '^[a-zA-Z0-9_./@+-]+$') | list | length == 0
+    - ansible.builtin.tempfile: {state: directory, prefix: homelab-libvirt-source.}
+      register: fixture_frozen
+    - ansible.builtin.set_fact:
+        fixture_source_identity: "{{ playbook_dir | dirname | homelab_source_digest }}"
+    - name: Preserve the exact source and tests for this complete native run
+      block:
+        - ansible.builtin.command:
+            argv: "{{ ['/usr/bin/tar', '--exclude=__pycache__', '-hczf', fixture_frozen.path + '/source.tar.gz',
+              '-C', playbook_dir | dirname] + fixture_source_files.stdout_lines }}"
+          environment: {COPYFILE_DISABLE: '1'}
+        - ansible.builtin.file: {path: "{{ fixture_frozen.path }}/source", state: directory, mode: '0700'}
+        - ansible.builtin.command:
+            argv: [/usr/bin/tar, -xzf, "{{ fixture_frozen.path }}/source.tar.gz", -C, "{{ fixture_frozen.path }}/source"]
+        - ansible.builtin.assert:
+            that: (fixture_frozen.path + '/source') | homelab_source_digest == fixture_source_identity
+        - ansible.builtin.stat: {path: "{{ fixture_frozen.path }}/source.tar.gz", checksum_algorithm: sha256}
+          register: fixture_frozen_archive
+        - ansible.builtin.debug:
+            msg: "Native source {{ fixture_source_identity }}; full fixture archive {{ fixture_frozen_archive.stat.checksum }}."
+        - name: Execute the frozen hardware fixture and retain its private live transcript
+          ansible.builtin.shell:
+            cmd: >-
+              {{ ansible_playbook_python | quote }} -IBm ansible.cli.playbook -i inventory.ini tests/libvirt-vm.yaml
+              > {{ fixture_run_log | quote }} 2>&1
+            chdir: "{{ fixture_frozen.path }}/source"
+          environment: {ANSIBLE_CONFIG: "{{ fixture_frozen.path }}/source/ansible.cfg"}
+          register: fixture_frozen_run
+          changed_when: false
+          failed_when: false
+        - ansible.builtin.assert:
+            that: fixture_frozen_run.rc == 0
+            fail_msg: "The frozen hardware fixture failed; inspect {{ fixture_run_log }}."
+      always:
+        - ansible.builtin.file: {path: "{{ fixture_frozen.path }}", state: absent}

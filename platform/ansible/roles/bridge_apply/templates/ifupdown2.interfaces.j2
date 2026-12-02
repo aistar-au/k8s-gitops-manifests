@@ -1,0 +1,8 @@
+auto br-lan
+iface br-lan inet static
+    bridge-ports {{ stage.lan.uplink }}
+    hwaddress {{ stage.lan.mac }}
+{% for address in stage.lan.static + [stage.lan.dhcp_cidr] %}
+    address {{ address }}
+{% endfor %}
+    gateway {{ stage.lan.gateway }}

@@ -1,0 +1,3425 @@
+{
+  "schema_version": 1,
+  "files": [
+    {
+      "path": ".github/workflows/ansible-iac.yml",
+      "category": "github-workflow",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "actionlint"
+      ]
+    },
+    {
+      "path": ".github/workflows/application-integration.yml",
+      "category": "github-workflow",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "actionlint"
+      ]
+    },
+    {
+      "path": ".github/workflows/bgp-integration.yml",
+      "category": "github-workflow",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "actionlint"
+      ]
+    },
+    {
+      "path": ".github/workflows/gateway-integration.yml",
+      "category": "github-workflow",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "actionlint"
+      ]
+    },
+    {
+      "path": ".github/workflows/iac-validation.yml",
+      "category": "github-workflow",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "actionlint"
+      ]
+    },
+    {
+      "path": ".github/workflows/kubernetes-integration.yml",
+      "category": "github-workflow",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "actionlint"
+      ]
+    },
+    {
+      "path": ".github/workflows/release-candidate.yml",
+      "category": "github-workflow",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "actionlint"
+      ]
+    },
+    {
+      "path": ".github/workflows/upstream-refresh.yml",
+      "category": "github-workflow",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "actionlint"
+      ]
+    },
+    {
+      "path": "k8s-yaml-manifest-init/manifests/upstream/calico/calico.yaml.gz",
+      "category": "upstream-kubernetes",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema",
+        "crd-api-admission"
+      ]
+    },
+    {
+      "path": "k8s-yaml-manifest-init/manifests/upstream/cert-manager/cert-manager.yaml",
+      "category": "upstream-kubernetes",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema",
+        "crd-api-admission"
+      ]
+    },
+    {
+      "path": "k8s-yaml-manifest-init/manifests/upstream/envoy-gateway/install.yaml",
+      "category": "upstream-kubernetes",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema",
+        "crd-api-admission"
+      ]
+    },
+    {
+      "path": "k8s-yaml-manifest-init/manifests/upstream/envoy-gateway/kustomization.yaml",
+      "category": "upstream-kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "k8s-yaml-manifest-init/manifests/upstream/flux/install.yaml",
+      "category": "upstream-kubernetes",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema",
+        "crd-api-admission"
+      ]
+    },
+    {
+      "path": "k8s-yaml-manifest-init/manifests/upstream/flux/kustomization.yaml",
+      "category": "upstream-kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "k8s-yaml-manifest-init/manifests/upstream/metrics-server/components.yaml",
+      "category": "upstream-kubernetes",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/apps/jellyfin/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/apps/jellyfin/resources.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/apps/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/apps/monitoring/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/apps/monitoring/resources.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/apps/routes/httproutes.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/apps/routes/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/apps/static-media/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/apps/static-media/resources.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/apps/storage/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/apps/storage/nfs.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/apps/transmission/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/apps/transmission/resources.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/bootstrap/k3s-config.example.yaml",
+      "category": "configuration",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "kubernetes/config/calico/bgp.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/config/calico/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/config/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/config/tls/acme-dns01/issuer.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/config/tls/acme-dns01/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/config/tls/self-signed/issuers.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/config/tls/self-signed/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/controllers/cert-manager/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/controllers/envoy-gateway/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/controllers/flux/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/controllers/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/controllers/metrics-server/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/dns/coredns-example.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/dns/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/domains/certificates.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/domains/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/examples/all/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/flux/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/flux/source.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/flux/stages.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/gateway/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/gateway/resources.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/namespaces/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/namespaces/namespaces.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/source-map.yaml",
+      "category": "configuration",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "platform/ansible/activate_review.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/admission_begin.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/apply_stage.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/assets.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/bind_endpoints.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/bootstrap_stage.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/bridge.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/bridge_attempt.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/bridge_job.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/cluster.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/cluster_dns.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/compact_verify.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/compact_worker.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/compaction.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/controller_identity.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/debian_dns.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/discover.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/discovery_proposal.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/dns_preflight.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/expansion_evidence.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/extra_api_dns.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/flux.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/fqdn_seed.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/guest.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/guest_inventory.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/guest_observations.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/guests.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/historical_locks.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/host_package_check.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/https.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/https_endpoint.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/keys.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/lan_checkpoint.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/launch_workspace.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/node_dns.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/observe_dns_record.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/operator_access.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/package_archive.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/physical_bootstrap.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/policy/zero_touch.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/publish_checkpoint.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/publish_document.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/publish_grant.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/publish_review.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/r4_dns_preflight.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/refused_checkpoint.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/retire_worker.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/role_target.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/apt_bootstrap/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/apt_bootstrap/tasks/probe.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/apt_bootstrap/tasks/repair.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/bridge_apply/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/bridge_commit/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/bridge_native/tasks/apply.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/bridge_native/tasks/boot.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/bridge_native/tasks/commit.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/bridge_native/tasks/configure.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/bridge_native/tasks/deadline.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/bridge_native/tasks/emergency.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/bridge_native/tasks/guard.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/bridge_native/tasks/ifupdown_release.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/bridge_native/tasks/ifupdown_restore.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/bridge_native/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/bridge_native/tasks/preflight.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/bridge_native/tasks/publish.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/bridge_native/tasks/quiescence.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/bridge_native/tasks/recover.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/bridge_native/tasks/remove_configuration.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/bridge_native/tasks/rollback.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/bridge_observe/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/cluster_observe/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/cluster_observe/tasks/witness.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/control_plane/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/debian_resolver/tasks/configure.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/debian_resolver/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/debian_resolver/tasks/observe.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/dhcp_observe/tasks/capture.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/dhcp_observe/tasks/collect.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/dhcp_observe/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/flux_apply/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/gateway_forwarding/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/gateway_observe/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/guest_enrollment/tasks/key.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/guest_enrollment/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/guest_enrollment/tasks/operator.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/guest_identity/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/guest_observe/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/guest_package_inventory/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/guest_reboot/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/guest_runtime/tasks/images.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/guest_runtime/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/guest_runtime/tasks/ubuntu_hardening.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/host_audit/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/host_packages/tasks/emergency.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/host_packages/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/host_packages/tasks/packages.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/kubernetes_probe/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/kvm_guest/tasks/define.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/kvm_guest/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/kvm_guest/tasks/resize.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/kvm_guest/templates/network-config.j2",
+      "category": "ansible-template",
+      "checks": [
+        "publication-scan",
+        "template-syntax",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/kvm_guest/templates/user-data.j2",
+      "category": "ansible-template",
+      "checks": [
+        "publication-scan",
+        "template-syntax",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/kvm_memory_step/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/kvm_pool/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/kvm_worker_retire/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/libvirt_inventory/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/libvirt_inventory/tasks/scope.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/libvirt_observe/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/libvirt_services/tasks/archive_units.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/libvirt_services/tasks/autostart_prepare.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/libvirt_services/tasks/autostart_restore.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/libvirt_services/tasks/kvm.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/libvirt_services/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/libvirt_services/tasks/migration.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/libvirt_services/tasks/preservation.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/libvirt_services/tasks/reboot.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/libvirt_services/tasks/rollback.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/libvirt_services/tasks/source_build.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/libvirt_services/tasks/source_install.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/libvirt_services/tasks/source_verify.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/libvirt_services/tasks/verify_kvm_device.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/libvirt_services/tasks/verify_packages.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/local_probe/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/operational_signing/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/package_plan/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/pool_observe/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/r4_api_dns/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/r4_api_dns/tasks/sdk_admit.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/r4_api_dns/tasks/sdk_commit.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/r4_api_dns/tasks/sdk_effect.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/r4_dns_observe/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/site_apply/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/site_images/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/site_observe/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/storage_replica/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/target_runtime/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/tls_restore/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/vip_probe/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/vrrp_eligibility/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/workers/tasks/main.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/workers/tasks/token_create.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/roles/workers/tasks/token_revoke.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/routes.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/runtime.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/sign_request.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/site.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/site_cluster.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/site_existing.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/site_validate.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/stages.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/target_bind_variables.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/target_execute.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/target_job.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/target_reboot.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/target_reconnect.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/tart_inventory.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/templates/calico.yaml.j2",
+      "category": "ansible-template",
+      "checks": [
+        "publication-scan",
+        "template-syntax",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/templates/discovery_proposal.yaml.j2",
+      "category": "ansible-template",
+      "checks": [
+        "publication-scan",
+        "template-syntax",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/templates/inventory_seed.yaml.j2",
+      "category": "ansible-template",
+      "checks": [
+        "publication-scan",
+        "template-syntax",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/templates/kubeadm.yaml.j2",
+      "category": "ansible-template",
+      "checks": [
+        "publication-scan",
+        "template-syntax",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/templates/kubernetes-witness.yaml.j2",
+      "category": "ansible-template",
+      "checks": [
+        "publication-scan",
+        "template-syntax",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/templates/site/ingress.yaml.j2",
+      "category": "ansible-template",
+      "checks": [
+        "publication-scan",
+        "template-syntax",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/templates/site/media.yaml.j2",
+      "category": "ansible-template",
+      "checks": [
+        "publication-scan",
+        "template-syntax",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/templates/site/vrrp.yaml.j2",
+      "category": "ansible-template",
+      "checks": [
+        "publication-scan",
+        "template-syntax",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/templates/verifier.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/ubuntu_postboot.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/verify_clusters.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/verify_core.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/vip.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/vip_cluster.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/vip_dns.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/vip_drill.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/vip_owner.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/vip_preflight.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/ansible/worker_execute.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/deploy.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/k8s-cluster-prep/templates/meta-data.template",
+      "category": "ansible-template",
+      "checks": [
+        "publication-scan",
+        "template-syntax",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/k8s-cluster-prep/templates/network-config.template",
+      "category": "ansible-template",
+      "checks": [
+        "publication-scan",
+        "template-syntax",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/k8s-cluster-prep/templates/user-data.template",
+      "category": "ansible-template",
+      "checks": [
+        "publication-scan",
+        "template-syntax",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/artifact-cache.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/bridge-continuation.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/ci/backup-verify.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/ci/iac-plan.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/ci/image-factory.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/ci/native-build.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/controller-selection.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/coredns-lan.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/debian-image.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/docs.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/bridge-continuation-play.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/ci-flux/apps/configmaps.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/ci-flux/apps/kustomization.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/ci-flux/apps-pruned/configmaps.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/ci-flux/apps-pruned/kustomization.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/ci-flux/config/configmaps.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/ci-flux/config/kustomization.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/ci-flux/config-missing/configmaps.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/ci-flux/config-missing/kustomization.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/ci-flux/controllers/configmaps.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/ci-flux/controllers/kustomization.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/ci-flux/domains/configmaps.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/ci-flux/domains/kustomization.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/ci-flux/ingress/configmaps.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/ci-flux/ingress/kustomization.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/ci-flux/stages.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/gitops-routed-vars.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/historical-lock-commit.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media/ingress.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media-static/configmap.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media-static/deployment.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media-static/httproutes.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media-static/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media-static/pv.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media-static/pvc.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media-static/service.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/tls-certificate.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/transmission/ingress.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/transmission/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/cluster-vars.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/flux-system/gitrepository.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/flux-system/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/flux-system/kustomizations.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/calico/bgp-opt-in/bgpfilter.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/calico/bgp-opt-in/bgppeer.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/calico/bgp-opt-in/ippool.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/calico/bgp-opt-in/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/calico/bgpconfiguration.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/calico/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/cert-manager/cluster-issuer.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/cert-manager/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/config/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/controllers/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/controllers/namespaces.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/envoy-gateway/envoyproxy.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/envoy-gateway/gateway.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/envoy-gateway/gatewayclass.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/envoy-gateway/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/envoy-gateway/referencegrant.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/ingress/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/ingress/nginx-ingress-hostnet.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/infrastructure/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/routed-opt-in/apps/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/routed-opt-in/config/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/routed-opt-in/controllers/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/routed-opt-in/flux-system/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/routed-opt-in/ingress/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/r4/k3s-config.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/domains/example.test/certificate.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/domains/example.test/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/domains/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/domains/second.example.test/certificate.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/domains/second.example.test/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/domains/third.example.test/certificate.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/domains/third.example.test/kustomization.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/k8s-yaml-manifest-init/manifests/upstream/nginx-ingress/crds.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/k8s-yaml-manifest-init/manifests/upstream/nginx-ingress/ns-and-sa.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/k8s-yaml-manifest-init/manifests/upstream/nginx-ingress/rbac.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/prod-certs-invalid-selection.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/public-retired-case.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/r4-k3s-assets.yml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/r4-sdk-play.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/ubuntu-postboot-stage.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/guest-account.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/guest-image-allocation.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/historical-locks.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/host-package-check.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/invocation.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/legacy-git-roots.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/libvirt-frozen.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/libvirt-units.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/libvirt-vm-checks.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/libvirt-vm.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/management-dns.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/native-checks.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/native-contracts.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/native-readonly.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/native-runtime.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/networkd-fixture-stage.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/networkd-vm-checks.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/networkd-vm-handover.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/networkd-vm-live-drift.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/networkd-vm.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/offline.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/prod-certs-inputs.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/prod-certs-selection.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/prod-certs-shared.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/prod-certs.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/public-retired.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/public-source-archive.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/public-syntax.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/r4-dns.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/r4-k3s.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/r4-sdk-vm-checks.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/r4-sdk-vm.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/reconcile-domains.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/sshsig-case.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/sshsig.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/ubuntu-postboot.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "tests/fixtures/ci-flux/apps/configmaps.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/fixtures/ci-flux/apps/kustomization.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/fixtures/ci-flux/apps-pruned/configmaps.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/fixtures/ci-flux/apps-pruned/kustomization.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/fixtures/ci-flux/config/configmaps.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/fixtures/ci-flux/config/kustomization.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/fixtures/ci-flux/config-missing/configmaps.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/fixtures/ci-flux/config-missing/kustomization.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/fixtures/ci-flux/controllers/configmaps.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/fixtures/ci-flux/controllers/kustomization.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/fixtures/ci-flux/domains/configmaps.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/fixtures/ci-flux/domains/kustomization.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/fixtures/ci-flux/ingress/configmaps.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/fixtures/ci-flux/ingress/kustomization.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/fixtures/ci-flux/stages.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/kubernetes/applications/fixture.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/kubernetes/applications/kind.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/kubernetes/applications/kustomization.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/kubernetes/gateway/calico-patch.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/kubernetes/gateway/fixture.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/kubernetes/gateway/kind.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/kubernetes/gateway/kustomization.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/kubernetes/roots.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    }
+  ]
+}

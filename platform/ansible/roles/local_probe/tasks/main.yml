@@ -1,0 +1,24 @@
+---
+- name: Run the fixed verification commands
+  ansible.builtin.command:
+    argv: "{{ item }}"
+    expand_argument_vars: false
+  loop: "{{ stage.commands }}"
+  changed_when: false
+  register: local_probe
+  until: >-
+    stage.vip is not defined or (local_probe.rc == 0 and
+    ((local_probe.stdout | from_json | map(attribute='addr_info') | flatten |
+      selectattr('family', 'equalto', 'inet') | selectattr('local', 'equalto', stage.vip) | list | length)
+      == (1 if (stage_target | default(inventory_hostname)) == stage.owner else 0)))
+  retries: "{{ 16 if stage.vip is defined else 1 }}"
+  delay: 2
+  no_log: "{{ stage.vip is not defined }}"
+  environment:
+    NO_PROXY: '*'
+
+- name: Return outputs to the controller workspace
+  ansible.builtin.set_fact:
+    homelab_result:
+      stdout: "{{ local_probe.results | map(attribute='stdout') | list }}"
+  no_log: true

@@ -1,0 +1,7 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Stage 2: reconcile Calico Installation/BGP and cert-manager ClusterIssuer
+# after infrastructure-controllers has established their CRDs.
+resources:
+  - ../calico
+  - ../cert-manager

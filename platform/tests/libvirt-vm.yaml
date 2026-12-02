@@ -1,0 +1,237 @@
+---
+- name: Test native source libvirt in a newly allocated hardware KVM fixture
+  hosts: homelab_controller
+  gather_facts: false
+  vars:
+    homelab_checkout: "{{ playbook_dir | dirname }}"
+    fixture_lock: "{{ lookup('file', 'fixtures/libvirt-vm.lock.json') | from_json }}"
+    fixture_port: "{{ fixture_lock.port }}"
+  tasks:
+    - name: Read the enrolled Debian transport from the existing canonical profile
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -IB
+          - -c
+          - |
+            import json, sys
+            sys.path.insert(0, sys.argv[1] + '/ansible')
+            from discover import make_inventory, load_profile, api_dns_authority
+            profile, _ = load_profile()
+            endpoints = make_inventory(profile, False, '/tmp/homelab-fixture-readonly')['all']['hosts']
+            providers = [h for h in profile['hosts'] if 'prerequisites' in h['authorize']]
+            if len(providers) != 1:
+                raise ValueError('fixture requires one enrolled Debian provider')
+            provider, = providers
+            dns = api_dns_authority(profile, '/tmp/homelab-fixture-readonly')
+            if not dns:
+                raise ValueError('fixture requires the enrolled R4 DNS dependency')
+            print(json.dumps({'name': provider['id'], 'endpoint': endpoints[provider['id']], 'resolver': dns['resolver']}))
+          - "{{ homelab_checkout }}"
+      register: fixture_provider_read
+      changed_when: false
+      no_log: true
+    - ansible.builtin.set_fact: {fixture_provider: "{{ fixture_provider_read.stdout | from_json }}"}
+      no_log: true
+    - ansible.builtin.add_host:
+        name: "{{ fixture_provider.name }}"
+        ansible_connection: ssh
+        ansible_host: "{{ fixture_provider.endpoint.ansible_host }}"
+        ansible_user: "{{ fixture_provider.endpoint.ansible_user }}"
+        ansible_python_interpreter: /usr/bin/python3
+        ansible_ssh_private_key_file: "{{ fixture_provider.endpoint.ansible_ssh_private_key_file }}"
+        ansible_ssh_common_args: "{{ fixture_provider.endpoint.ansible_ssh_common_args }}"
+      no_log: true
+      changed_when: false
+    - name: Verify existing hardware access and package identity without changing the provider
+      ansible.builtin.shell: |
+        set -eu
+        test "$(uname -sm)" = 'Linux x86_64'
+        awk '/^MemAvailable:/ { if ($2 < 6291456) exit 1; found=1 } END { if (!found) exit 1 }' /proc/meminfo
+        test "$(dpkg-query -W -f='${Version}' qemu-system-x86)" = {{ fixture_lock.qemu_version | quote }}
+        command -v qemu-system-x86_64 qemu-img >/dev/null
+        test -r /usr/share/OVMF/OVMF_CODE_4M.fd -a -r /usr/share/OVMF/OVMF_VARS_4M.fd
+        printf '%s\n' "$HOME"
+      delegate_to: "{{ fixture_provider.name }}"
+      register: fixture_provider_home
+      changed_when: false
+    - name: Verify the existing root grant can open hardware KVM without changing device permissions
+      ansible.builtin.command: {argv: [/usr/bin/test, -r, /dev/kvm, -a, -w, /dev/kvm]}
+      delegate_to: "{{ fixture_provider.name }}"
+      become: true
+      changed_when: false
+    - ansible.builtin.wait_for: {host: 127.0.0.1, port: "{{ fixture_port }}", state: stopped, timeout: 1}
+      delegate_to: "{{ fixture_provider.name }}"
+    - ansible.builtin.tempfile: {state: directory, prefix: homelab-kvm-vm.}
+      register: fixture_work
+    - ansible.builtin.tempfile: {state: directory, path: /var/tmp, prefix: homelab-kvm-vm.}
+      delegate_to: "{{ fixture_provider.name }}"
+      register: fixture_remote
+    - ansible.builtin.set_fact:
+        fixture_id: "{{ fixture_remote.path | basename }}"
+        fixture_cache: "{{ lookup('env', 'HOME') }}/.local/share/homelab/kvm-fixture-cache"
+        homelab_work: "{{ fixture_work.path }}"
+        fixture_remote_cache: "{{ fixture_provider_home.stdout_lines | last }}/.cache/homelab-kvm-fixtures"
+    - name: Exercise only this fresh fixture and retire its private disk afterward
+      block:
+        - ansible.builtin.file: {path: "{{ fixture_work.path }}/seed", state: directory, mode: '0700'}
+        - ansible.builtin.command:
+            argv: [/usr/bin/ssh-keygen, -q, -t, ed25519, -N, '', -f, "{{ fixture_work.path }}/{{ item }}"]
+          loop: [operator, server, approval]
+          no_log: true
+        - name: Record the new fixture owner and exact lifecycle effect scope before creating its disk
+          ansible.builtin.copy:
+            dest: "{{ fixture_work.path }}/owner.json"
+            content: "{{ {'owner': 'native-ansible-libvirt-fixture', 'provider': fixture_provider.name,
+              'name': fixture_id, 'root': fixture_remote.path, 'image_sha512': fixture_lock.image.sha512,
+              'effects': ['create-new-overlay', 'start-private-usernet-vm', 'test-guest', 'stop-fixture', 'remove-fixture'],
+              'existing_resources': [], 'runner': 'existing-root-grant; no host KVM permission changes',
+              'source_sha256': homelab_checkout | homelab_source_digest} | to_nice_json }}\n"
+            mode: '0600'
+        - ansible.builtin.command:
+            argv: [/usr/bin/ssh-keygen, -Y, sign, -f, "{{ fixture_work.path }}/approval", -n, homelab-deploy,
+                   "{{ fixture_work.path }}/owner.json"]
+        - ansible.builtin.copy:
+            src: "{{ fixture_work.path }}/{{ item }}"
+            dest: "{{ fixture_remote.path }}/{{ item }}"
+            mode: '0600'
+          delegate_to: "{{ fixture_provider.name }}"
+          loop: [owner.json, owner.json.sig, approval.pub]
+        - ansible.builtin.file: {path: "{{ fixture_remote_cache }}", state: directory, mode: '0700'}
+          delegate_to: "{{ fixture_provider.name }}"
+        - ansible.builtin.file: {path: "{{ fixture_cache }}", state: directory, mode: '0700'}
+        - ansible.builtin.get_url:
+            url: "{{ fixture_lock.image.url }}"
+            dest: "{{ fixture_cache }}/base.qcow2"
+            checksum: "sha512:{{ fixture_lock.image.sha512 }}"
+            mode: '0400'
+            timeout: 120
+            use_proxy: false
+            use_netrc: false
+        - name: Carry the verified base image to the provider without depending on its resolver
+          ansible.builtin.copy:
+            src: "{{ fixture_cache }}/base.qcow2"
+            dest: "{{ fixture_remote_cache }}/base.qcow2"
+            mode: '0400'
+          delegate_to: "{{ fixture_provider.name }}"
+        - ansible.builtin.stat:
+            path: "{{ fixture_remote_cache }}/base.qcow2"
+            checksum_algorithm: sha512
+            follow: false
+          delegate_to: "{{ fixture_provider.name }}"
+          register: fixture_base_verified
+        - ansible.builtin.assert:
+            that: fixture_base_verified.stat.isreg and fixture_base_verified.stat.checksum == fixture_lock.image.sha512
+        - ansible.builtin.copy:
+            dest: "{{ fixture_work.path }}/seed/meta-data"
+            content: "instance-id: {{ fixture_id }}\nlocal-hostname: libvirt-fixture\n"
+            mode: '0600'
+        - ansible.builtin.copy:
+            dest: "{{ fixture_work.path }}/seed/user-data"
+            content: |
+              #cloud-config
+              users:
+                - name: fixture
+                  shell: /bin/bash
+                  sudo: 'ALL=(ALL) NOPASSWD:ALL'
+                  ssh_authorized_keys:
+                    - {{ lookup('file', fixture_work.path + '/operator.pub') }}
+              disable_root: true
+              ssh_pwauth: false
+              ssh_deletekeys: true
+              ssh_keys:
+                ed25519_private: |
+              {{ lookup('file', fixture_work.path + '/server') | indent(4, true) }}
+                ed25519_public: {{ lookup('file', fixture_work.path + '/server.pub') }}
+            mode: '0600'
+          no_log: true
+        - ansible.builtin.command:
+            argv: [/usr/bin/hdiutil, makehybrid, -quiet, -iso, -joliet, -default-volume-name, cidata,
+                   -o, "{{ fixture_work.path }}/seed.iso", "{{ fixture_work.path }}/seed"]
+        - ansible.builtin.copy:
+            src: "{{ fixture_work.path }}/seed.iso"
+            dest: "{{ fixture_remote.path }}/seed.iso"
+            mode: '0600'
+          delegate_to: "{{ fixture_provider.name }}"
+        - ansible.builtin.command:
+            argv: [/usr/bin/qemu-img, create, -q, -f, qcow2, -F, qcow2, -b,
+                   "{{ fixture_remote_cache }}/base.qcow2", "{{ fixture_remote.path }}/disk.qcow2", 24G]
+          delegate_to: "{{ fixture_provider.name }}"
+        - ansible.builtin.copy:
+            src: /usr/share/OVMF/OVMF_VARS_4M.fd
+            dest: "{{ fixture_remote.path }}/vars.fd"
+            remote_src: true
+            mode: '0600'
+          delegate_to: "{{ fixture_provider.name }}"
+        - ansible.builtin.command:
+            argv: [/usr/bin/qemu-system-x86_64, -name, "{{ fixture_id }}", -machine, 'q35,accel=kvm',
+              -cpu, host, -smp, '4', -m, '4096', -nodefaults,
+              -drive, 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd',
+              -drive, "if=pflash,format=raw,file={{ fixture_remote.path }}/vars.fd",
+              -drive, "if=virtio,format=qcow2,file={{ fixture_remote.path }}/disk.qcow2",
+              -drive, "if=virtio,format=raw,readonly=on,file={{ fixture_remote.path }}/seed.iso",
+              -netdev, "user,id=nic,dns=10.0.2.3,hostfwd=tcp:127.0.0.1:{{ fixture_port }}-:22",
+              -device, 'virtio-net-pci,netdev=nic,mac=52:54:00:ca:fe:02', -display, none,
+              -serial, "file:{{ fixture_remote.path }}/console.log",
+              -qmp, "unix:{{ fixture_remote.path }}/qmp,server=on,wait=off",
+              -pidfile, "{{ fixture_remote.path }}/qemu.pid", -daemonize]
+          delegate_to: "{{ fixture_provider.name }}"
+          become: true
+        - ansible.builtin.copy:
+            dest: "{{ fixture_work.path }}/known_hosts"
+            content: "libvirt-fixture.internal {{ lookup('file', fixture_work.path + '/server.pub') }}\n"
+            mode: '0600'
+        - ansible.builtin.add_host:
+            name: libvirt-fixture.internal
+            ansible_host: 127.0.0.1
+            ansible_port: "{{ fixture_port }}"
+            ansible_connection: ssh
+            ansible_user: fixture
+            ansible_python_interpreter: /usr/bin/python3
+            ansible_ssh_private_key_file: "{{ fixture_work.path }}/operator"
+            ansible_ssh_common_args: >-
+              -o IdentitiesOnly=yes -o UserKnownHostsFile={{ fixture_work.path }}/known_hosts
+              -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no -o HostKeyAlias=libvirt-fixture.internal
+              -o ProxyCommand={{ proxy_command | quote }}
+          vars:
+            proxy_command: >-
+              /usr/bin/ssh -i {{ fixture_provider.endpoint.ansible_ssh_private_key_file | quote }}
+              {{ fixture_provider.endpoint.ansible_ssh_common_args }} -o IdentitiesOnly=yes
+              -W %h:%p {{ (fixture_provider.endpoint.ansible_user + '@' + fixture_provider.endpoint.ansible_host) | quote }}
+        - ansible.builtin.wait_for_connection: {timeout: 120, connect_timeout: 5, sleep: 2}
+          delegate_to: libvirt-fixture.internal
+        - ansible.builtin.include_tasks: libvirt-vm-checks.yaml
+      always:
+        - ansible.builtin.file: {path: "{{ fixture_cache }}/evidence/{{ fixture_id }}", state: directory, mode: '0700'}
+        - ansible.builtin.fetch:
+            src: "{{ fixture_remote.path }}/{{ item }}"
+            dest: "{{ fixture_cache }}/evidence/{{ fixture_id }}/{{ item }}"
+            flat: true
+          delegate_to: "{{ fixture_provider.name }}"
+          loop: [owner.json, owner.json.sig, approval.pub, console.log]
+          failed_when: false
+          become: true
+        - name: Stop only the exact new VM recorded by the fixture owner
+          ansible.builtin.shell: |
+            set -eu
+            root={{ fixture_remote.path | quote }}
+            if test -f "$root/qemu.pid"; then
+              pid=$(cat "$root/qemu.pid")
+              test "$pid" -gt 1
+              if test -r "/proc/$pid/cmdline"; then
+                tr '\000' '\n' < "/proc/$pid/cmdline" | grep -Fx {{ fixture_id | quote }} >/dev/null
+                tr '\000' '\n' < "/proc/$pid/cmdline" | grep -Fx "if=virtio,format=qcow2,file=$root/disk.qcow2" >/dev/null
+                kill -TERM "$pid"
+                for attempt in $(seq 1 20); do
+                  if ! kill -0 "$pid" 2>/dev/null; then break; fi
+                  sleep 1
+                done
+                ! kill -0 "$pid" 2>/dev/null
+              fi
+            fi
+          delegate_to: "{{ fixture_provider.name }}"
+          changed_when: false
+          become: true
+        - ansible.builtin.file: {path: "{{ fixture_remote.path }}", state: absent}
+          delegate_to: "{{ fixture_provider.name }}"
+        - ansible.builtin.file: {path: "{{ fixture_work.path }}", state: absent}

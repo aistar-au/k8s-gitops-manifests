@@ -1,0 +1,9 @@
+---
+- name: Validate the public export documentation and complete source inventory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -IB, "{{ playbook_dir }}/../ci/check-export.py", --docs]
+      changed_when: false

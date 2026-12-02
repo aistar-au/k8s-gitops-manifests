@@ -1,0 +1,166 @@
+---
+- name: Allocate an isolated controller selection fixture
+  ansible.builtin.tempfile: {state: directory, prefix: homelab-controller-selection.}
+  register: controller_selection_fixture
+  changed_when: false
+
+- name: Verify declared controller and provider selection through discovery and review
+  block:
+    - name: Exercise Debian controllers, provider identity and ambiguity refusals
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -IB
+          - -c
+          - |
+            import copy, json, pathlib, sys
+            import yaml
+            from jinja2 import Environment, StrictUndefined
+            root, scratch = map(pathlib.Path, sys.argv[1:])
+            sys.path.insert(0, str(root / "ansible"))
+            import discover, networkd, operator_review
+            from admission import Refusal
+            from configuration import bootstrap_policy
+
+            def record(value, argv=()):
+                return {"rc": 0, "stdout": value if isinstance(value, str) else json.dumps(value), "argv": list(argv)}
+
+            policy = bootstrap_policy()
+            policy.update(guest_image="debian", layout={"debian": ["lab-a"], "tart": "lab-tart"})
+            policy["limits"] = {"clusters": [2, 2], "workers_per_cluster": [1, 1], "vms_total": 9}
+            profile = {"schema_version": 2, "policy": policy, "network": {}, "refs": {}, "hosts": [
+                {"id": "controller.internal", "address": "self", "roles": ["vm", "verifier"],
+                 "authorize": ["discover", "verify-lan"], "wipe": []},
+                {"id": "provider.internal", "address": "provider.internal", "roles": ["vm"],
+                 "authorize": ["discover"], "wipe": [], "transport": {"type": "ssh", "user": "d"}},
+            ]}
+            provider = {
+                "id": "provider.internal", "os": "Linux", "distribution": "Debian",
+                "distribution_major_version": "13", "architecture": "x86_64", "machine_id": "1" * 32,
+                "kvm": {"ischr": True}, "memory_mib": 16384, "cpu_count": 12, "mac": {},
+                "mounts": [{"mount": "/home", "device": "/dev/fixture", "fstype": "ext4",
+                            "options": "rw", "size_available": 200 * discover.GIB}],
+                "linux": {
+                    "domains_system": record(""), "domains_session": record(""),
+                    "memory": record("MemAvailable: 12582912 kB\n"),
+                    "routes": record([{"dst": "default", "gateway": "192.0.2.1", "dev": "eth0", "metric": 100},
+                                      {"dst": "192.0.2.0/24", "dev": "eth0"}]),
+                    "physical_links": record("eth0 -> ../../devices/pci0000:00/net/eth0\n"),
+                    "links": record([{"ifname": "eth0", "address": "52:54:00:11:22:33", "link_type": "ether",
+                                      "flags": ["UP", "LOWER_UP"]}]),
+                    "addresses": record([{"ifname": "eth0", "addr_info": [
+                        {"family": "inet", "local": "192.0.2.20", "prefixlen": 24}]}]),
+                    "nm_dhcp": record("GENERAL.DEVICE:eth0\nGENERAL.CON-UUID:11111111-1111-4111-8111-111111111111\n"
+                                      "DHCP4.OPTION[1]:ip_address = 192.0.2.20\n"
+                                      "DHCP4.OPTION[2]:dhcp_server_identifier = 192.0.2.1\n"
+                                      "DHCP4.OPTION[3]:dhcp_client_identifier = 01:52:54:00:11:22:33\n"),
+                    "resolver": record("nameserver 192.0.2.1\n"),
+                    "managers": record("Id=NetworkManager.service\nActiveState=active\n"),
+                },
+            }
+            controller = copy.deepcopy(provider)
+            controller.update(id="controller.internal", machine_id="2" * 32, mounts=[], memory_mib=1024)
+            controller["linux"] = {
+                "tart_inventory": record([]),
+                "debian_lan_route": record([{"dst": "192.0.2.20", "dev": "eth1", "prefsrc": "192.0.2.10"}],
+                                           ["ip", "-j", "route", "get", "192.0.2.20"]),
+                "addresses": record([{"ifname": "eth1", "addr_info": [
+                    {"family": "inet", "local": "192.0.2.10", "prefixlen": 24}]}]),
+            }
+            # A controller package observation must never become the provider closure.
+            controller["package_plan"] = {"replacements": ["controller packages are outside target scope"]}
+            from libvirt_contract import host_package_roots
+            locked = json.loads((root / "kvm/toolchain.lock.json").read_text())
+            pins = {**locked['debian_kvm'], 'host': host_package_roots(locked)}
+            provider["package_plan"] = {"simulation": [], "metadata": "\n\n".join(
+                f"Package: {name}\nVersion: {version}\nArchitecture: amd64\n"
+                f"Filename: pool/main/f/fixture/{name}.deb\nSHA256: {'a' * 64}"
+                for name, version in pins["host"].items())}
+            operator_review.review_directory = lambda: scratch / "review"
+            operator_review.STATE_ROOT = scratch / "state"
+            operator_review.CONFIG = scratch / "config"
+            templates = Environment(undefined=StrictUndefined)
+            guest_tasks = yaml.safe_load((root / "ansible/guests.yaml").read_text())
+            tart_expression = guest_tasks[0]["ansible.builtin.set_fact"]["tart_probe"].strip()[2:-2].strip()
+            tart_probe = templates.compile_expression(tart_expression)
+            discovery_tasks = yaml.safe_load((root / "ansible/discover.yaml").read_text())[0]["tasks"]
+            package_task = next(task for task in discovery_tasks
+                                if task.get("name") == "Observe the dependency closure for the reviewed Debian host")
+            package_conditions = [templates.compile_expression(condition) for condition in package_task["when"]]
+
+            for system, architecture in [("Linux", "x86_64"), ("Linux", "aarch64"), ("Darwin", "arm64")]:
+                launcher = copy.deepcopy(controller)
+                launcher.update(os=system, architecture=architecture,
+                                distribution="MacOSX" if system == "Darwin" else "Debian")
+                if system == "Darwin":
+                    launcher["mac"] = {
+                        "tart_inventory": record([]),
+                        "debian_lan_route": record("interface: en0\n", ["route", "get", "192.0.2.20"]),
+                        "links": record("en0: flags\n\tinet 192.0.2.10 netmask 0xffffff00\n"),
+                        "debian_lan_dhcp_server": record("192.0.2.1\n"),
+                        "debian_lan_dhcp_router": record("192.0.2.1\n"),
+                    }
+                observations = [provider, launcher]
+                before = copy.deepcopy((profile, observations))
+                assert discover.declared_host_observations(profile, observations) == (launcher, provider)
+                assert discover.declared_host_observations(profile, list(reversed(observations))) == (launcher, provider)
+                forecast = discover.preview(profile, observations)
+                assert forecast.get("host_id") == provider["id"] and len(forecast.get("clusters", [])) == 1, forecast
+                preflight = networkd.preflight(profile, observations)
+                assert preflight["status"] == "PASS", preflight
+                assert preflight["candidate"]["lan"]["verifier"] == "192.0.2.10"
+                report = {"observations": observations, "networkd_preflight": preflight}
+                packages = operator_review.observe_packages(profile, report)
+                assert {name: value["version"] for name, value in packages["host"]["packages"].items()} == pins["host"]
+                proposal = operator_review.prepare_review(profile, report)
+                draft = yaml.safe_load(proposal["files"][proposal["draft"]])
+                expected_site, _ = operator_review.proposal_identity(policy, provider["machine_id"])
+                assert draft["policy"]["installation"] == expected_site
+                assert draft["network"]["storage_pool"]["source"] == "/dev/fixture"
+                assert draft["hosts"][0]["authorize"] == ["discover", "verify-lan"]
+                assert "prerequisites" in draft["hosts"][1]["authorize"]
+                expected_probe = launcher["mac" if system == "Darwin" else "linux"]["tart_inventory"]
+                assert tart_probe(context={"mac_facts": launcher}) == expected_probe
+                for host, connection, allowed in [(launcher, "local", False), (provider, "ssh", True)]:
+                    scope = {"launch_data": {"profile": profile, "installed": False, "first": False},
+                             "inventory_hostname": host["id"], "ansible_connection": connection,
+                             "observed": {"ansible_facts": {"ansible_distribution": host["distribution"]}}}
+                    assert all(condition(**scope) for condition in package_conditions) == allowed
+                assert (profile, observations) == before
+
+            malformed = [
+                [provider], [provider, provider], [provider, controller, copy.deepcopy(controller)],
+                [provider, {**controller, "id": "foreign.internal"}],
+            ]
+            invalid_profiles = []
+            for field, value in [("id", "controller.internal"), ("address", "self"), ("roles", [])]:
+                altered = copy.deepcopy(profile)
+                altered["hosts"][1][field] = value
+                invalid_profiles.append(altered)
+            cases = [(profile, rows) for rows in malformed] + [(p, [provider, controller]) for p in invalid_profiles]
+            cases += [(profile, [{**provider, "architecture": "aarch64"}, controller]),
+                      (profile, [{**provider, "distribution": "Ubuntu"}, controller])]
+            for selected, observations in cases:
+                try:
+                    discover.declared_host_observations(selected, observations)
+                except Refusal:
+                    pass
+                else:
+                    raise AssertionError("ambiguous or unsupported provider accepted")
+                assert "clusters" not in discover.preview(selected, observations)
+                assert networkd.preflight(selected, observations)["status"] != "PASS"
+                try:
+                    operator_review.observe_packages(selected, {"observations": observations})
+                except Refusal:
+                    pass
+                else:
+                    raise AssertionError("invalid observation accepted for package planning")
+            assert not list(scratch.iterdir()), "read-only planning wrote fixture state"
+            print("PASS: declared provider selection across three controller platforms and nine refusal cases")
+          - "{{ playbook_dir }}/.."
+          - "{{ controller_selection_fixture.path }}"
+        expand_argument_vars: false
+      changed_when: false
+  always:
+    - ansible.builtin.file: {path: "{{ controller_selection_fixture.path }}", state: absent}
+      changed_when: false

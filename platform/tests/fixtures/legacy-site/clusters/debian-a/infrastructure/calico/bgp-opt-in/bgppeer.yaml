@@ -1,0 +1,11 @@
+apiVersion: crd.projectcalico.org/v1
+kind: BGPPeer
+metadata:
+  name: r4-upstream
+spec:
+  peerIP: "${BGP_PEER_IP}"
+  asNumber: ${BGP_PEER_ASN}
+  # Only nodes eligible to run the gateway may peer with R4.
+  nodeSelector: "homelab.io/ingress == 'true'"
+  filters:
+    - r4-service-only

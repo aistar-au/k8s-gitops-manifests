@@ -1,0 +1,24 @@
+---
+- name: Inspect the kernel-created KVM character device
+  ansible.builtin.stat:
+    path: /dev/kvm
+    follow: false
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: kvm_device
+
+- name: Require the real root-owned KVM character device
+  ansible.builtin.assert:
+    that:
+      - kvm_device.stat.ischr | default(false)
+      - not (kvm_device.stat.islnk | default(false))
+      - kvm_device.stat.uid == 0
+    fail_msg: "/dev/kvm is missing or not a root-owned character device; verify hardware virtualization and kernel modules."
+
+- name: Confirm the kernel KVM major and minor device numbers
+  ansible.builtin.command:
+    argv: [/usr/bin/stat, --format=%t:%T, /dev/kvm]
+  register: kvm_device_number
+  changed_when: false
+  failed_when: kvm_device_number.rc != 0 or kvm_device_number.stdout != 'a:e8'

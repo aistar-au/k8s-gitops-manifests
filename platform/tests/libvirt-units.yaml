@@ -1,0 +1,93 @@
+---
+- name: Allocate disposable native unit-retention planning fixtures
+  ansible.builtin.tempfile: {state: directory, prefix: homelab-libvirt-units.}
+  register: unit_fixture
+
+- name: Exercise the production retention planner without moving host files
+  vars:
+    unit_tasks: "{{ unit_fixture.path }}/plan.yaml"
+    unit_live: /etc/systemd/system/libvirtd.service
+    unit_enabled: /etc/systemd/system/multi-user.target.wants/virtlogd.service
+    unit_directory: /var/lib/homelab-fixture
+    unit_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    stage:
+      directory: "{{ unit_directory }}"
+      override_paths: ["{{ unit_live }}", "{{ unit_enabled }}"]
+      retained_units:
+        /etc/systemd/system/libvirtd.service: {sha256: "{{ unit_digest }}"}
+    live_override_stats:
+      results:
+        - {item: "{{ unit_live }}", stat: {exists: true, islnk: false, checksum: "{{ unit_digest }}"}}
+        - {item: "{{ unit_enabled }}", stat: {exists: true, islnk: true, lnk_target: '../../../../usr/lib/systemd/system/virtlogd.service'}}
+    backup_override_stats:
+      results:
+        - {item: "{{ unit_live }}", stat: {exists: false}}
+        - {item: "{{ unit_enabled }}", stat: {exists: false}}
+  block:
+    - name: Select the native planner and conflict refusal without its effect tasks
+      ansible.builtin.set_fact:
+        unit_plan_tasks: "{{ lookup('file', '../ansible/roles/libvirt_services/tasks/archive_units.yml') | from_yaml
+          | selectattr('name', 'in', ['Plan retention of reviewed inactive unit overrides',
+              'Refuse unreviewed or mismatched systemd unit overrides']) | list }}"
+
+    - ansible.builtin.assert:
+        that: unit_plan_tasks | length == 2
+    - ansible.builtin.copy:
+        dest: "{{ unit_tasks }}"
+        mode: '0600'
+        content: "{{ unit_plan_tasks | to_nice_yaml }}"
+
+    - ansible.builtin.include_tasks: "{{ unit_tasks }}"
+
+    - name: Verify archive destination differs from source and relative vendor links are retained
+      ansible.builtin.assert:
+        that:
+          - "planned_unit_moves.moves == [{'src': unit_live, 'dest': unit_directory + '/retained-units/libvirtd.service'}]"
+          - planned_unit_moves.errors == []
+
+    - name: Verify an already archived override and existing vendor link require no move
+      ansible.builtin.include_tasks: "{{ unit_tasks }}"
+      vars:
+        live_override_stats:
+          results:
+            - {item: "{{ unit_live }}", stat: {exists: false}}
+            - {item: "{{ unit_enabled }}", stat: {exists: true, islnk: true, lnk_target: '/lib/systemd/system/virtlogd.service'}}
+        backup_override_stats:
+          results:
+            - {item: "{{ unit_live }}", stat: {exists: true, islnk: false, checksum: "{{ unit_digest }}"}}
+            - {item: "{{ unit_enabled }}", stat: {exists: false}}
+
+    - ansible.builtin.assert:
+        that: planned_unit_moves.moves == [] and planned_unit_moves.errors == []
+
+    - name: Refuse a substituted non-vendor enablement link
+      block:
+        - ansible.builtin.include_tasks: "{{ unit_tasks }}"
+          vars:
+            live_override_stats:
+              results:
+                - {item: "{{ unit_live }}", stat: {exists: true, islnk: false, checksum: "{{ unit_digest }}"}}
+                - {item: "{{ unit_enabled }}", stat: {exists: true, islnk: true, lnk_target: '../../../../opt/unowned/virtlogd.service'}}
+        - ansible.builtin.fail: {msg: An unreviewed non-vendor enablement link was accepted.}
+      rescue:
+        - ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Refuse unreviewed or mismatched systemd unit overrides'
+              - planned_unit_moves.errors == [unit_enabled]
+
+    - name: Refuse a live override that differs from its reviewed digest
+      block:
+        - ansible.builtin.include_tasks: "{{ unit_tasks }}"
+          vars:
+            live_override_stats:
+              results:
+                - {item: "{{ unit_live }}", stat: {exists: true, islnk: false, checksum: different}}
+                - {item: "{{ unit_enabled }}", stat: {exists: true, islnk: true, lnk_target: '/usr/lib/systemd/system/virtlogd.service'}}
+        - ansible.builtin.fail: {msg: An override with different bytes was accepted.}
+      rescue:
+        - ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Refuse unreviewed or mismatched systemd unit overrides'
+              - planned_unit_moves.errors == [unit_live]
+  always:
+    - ansible.builtin.file: {path: "{{ unit_fixture.path }}", state: absent}

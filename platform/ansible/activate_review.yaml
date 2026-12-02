@@ -1,0 +1,50 @@
+---
+- name: Inspect the exact canonical and approved profile bytes
+  ansible.builtin.stat: {path: "{{ item }}", follow: false, checksum_algorithm: sha256}
+  loop: "{{ [approval.canonical, approval.candidate] }}"
+  register: activation_inputs
+  no_log: true
+
+- name: Require the profile bytes checked during admission
+  ansible.builtin.assert:
+    that:
+      - activation_inputs.results[0].stat.mode | default('') is match('^0[0-7]00$')
+      - activation_inputs.results[0].stat.checksum | default('') == approval.canonical_sha256
+      - activation_inputs.results[1].stat.mode | default('') is match('^0[0-7]00$')
+      - activation_inputs.results[1].stat.checksum | default('') == approval.candidate_sha256
+    fail_msg: Activation profiles differ from the admitted files.
+
+- ansible.builtin.include_tasks: publish_grant.yaml
+  vars: {signing: "{{ approval.signing }}"}
+  when: approval.signing is not none and approval.signing.grant is defined
+
+- name: Preserve the original profile bytes before activation
+  ansible.builtin.copy: {src: "{{ approval.canonical }}", dest: "{{ approval.backup }}",
+    remote_src: true, mode: '0600', force: false}
+  no_log: true
+
+- name: Read back the archived profile
+  ansible.builtin.stat: {path: "{{ approval.backup }}", follow: false, checksum_algorithm: sha256}
+  register: activation_backup
+  no_log: true
+
+- name: Require the exact predecessor archive
+  ansible.builtin.assert:
+    that:
+      - activation_backup.stat.mode | default('') == '0600'
+      - activation_backup.stat.uid == activation_inputs.results[0].stat.uid
+      - activation_backup.stat.checksum | default('') == approval.canonical_sha256
+    fail_msg: The predecessor profile archive differs from the admitted file.
+
+- name: Flush the verified predecessor before changing the canonical profile
+  ansible.builtin.command: {argv: [/bin/sync]}
+  changed_when: false
+
+- name: Activate the approved profile bytes
+  ansible.builtin.copy: {src: "{{ approval.candidate }}", dest: "{{ approval.canonical }}",
+    remote_src: true, mode: '0600', checksum: "{{ approval.candidate_sha1 }}"}
+  no_log: true
+
+- name: Flush the activated canonical profile
+  ansible.builtin.command: {argv: [/bin/sync]}
+  changed_when: false

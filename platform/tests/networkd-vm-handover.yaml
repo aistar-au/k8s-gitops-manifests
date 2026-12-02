@@ -1,0 +1,284 @@
+---
+- name: Reconcile resolver policy after the fixture installs its predecessor network manager
+  ansible.builtin.include_tasks: networkd-fixture-stage.yaml
+  vars:
+    fixture_role: debian_resolver
+    fixture_effect: prerequisites
+    fixture_inputs:
+      machine_id: "{{ fixture_machine.stdout }}"
+      file: /etc/resolv.conf
+      state: /var/lib/homelab/resolver
+      servers: ["{{ fixture_resolver }}"]
+      names: [deb.debian.org, download.libvirt.org]
+      desired: "# Managed by homelab debian_resolver\nnameserver {{ fixture_resolver }}\n"
+- name: Read the fixture's physical management interface
+  ansible.builtin.command: {argv: [/usr/sbin/ip, -j, route, show, default]}
+  delegate_to: networkd-fixture.internal
+  register: fixture_route
+  changed_when: false
+- ansible.builtin.set_fact:
+    fixture_primary: "{{ (fixture_route.stdout | from_json | first).dev }}"
+    fixture_route_metric: "{{ (fixture_route.stdout | from_json | first).metric | default(0) }}"
+    fixture_connection_uuid: 3aa32202-2f8e-4d04-882b-33ad47b11445
+- name: Prepare the default NetworkManager owner used as the fixture input
+  ansible.builtin.copy:
+    dest: /etc/NetworkManager/system-connections/fixture.nmconnection
+    content: |
+      [connection]
+      id=fixture
+      uuid={{ fixture_connection_uuid }}
+      type=ethernet
+      interface-name={{ fixture_primary }}
+      autoconnect=true
+      [ethernet]
+      [ipv4]
+      method=auto
+      dhcp-client-id=mac
+      route-metric={{ fixture_route_metric }}
+      ignore-auto-dns=true
+      dns={{ fixture_resolver }};
+      [ipv6]
+      method=link-local
+    owner: root
+    group: root
+    mode: '0600'
+  delegate_to: networkd-fixture.internal
+  become: true
+- name: Relinquish the disposable cloud image's seed renderer before modeling a NetworkManager host
+  ansible.builtin.copy:
+    dest: /etc/cloud/cloud.cfg.d/99-fixture-network-owner.cfg
+    content: "network: {config: disabled}\n"
+    owner: root
+    group: root
+    mode: '0644'
+  delegate_to: networkd-fixture.internal
+  become: true
+- ansible.builtin.find: {paths: /etc/netplan, patterns: '*.yaml', file_type: file}
+  delegate_to: networkd-fixture.internal
+  become: true
+  register: fixture_cloud_network_sources
+- name: Retire only the new fixture's cloud seed network definitions
+  ansible.builtin.file: {path: "{{ item.path }}", state: absent}
+  loop: "{{ fixture_cloud_network_sources.files }}"
+  delegate_to: networkd-fixture.internal
+  become: true
+- ansible.builtin.copy:
+    dest: /etc/NetworkManager/conf.d/10-fixture-no-auto-default.conf
+    content: "[main]\nno-auto-default=*\n"
+    owner: root
+    group: root
+    mode: '0644'
+  delegate_to: networkd-fixture.internal
+  become: true
+- name: Register fixture input activation independently of its SSH connection
+  ansible.builtin.command:
+    argv: [/usr/bin/systemd-run, --quiet, --collect, --on-active=2s, --unit=fixture-networkmanager-input,
+           /usr/bin/systemctl, enable, --now, NetworkManager.service]
+  delegate_to: networkd-fixture.internal
+  become: true
+- ansible.builtin.systemd_service: {name: "{{ item }}", state: stopped, enabled: false}
+  loop: [systemd-networkd.socket, systemd-networkd.service]
+  delegate_to: networkd-fixture.internal
+  become: true
+  ignore_unreachable: true
+- name: Remove the seed renderer's remaining runtime-only networkd activation
+  ansible.builtin.command:
+    argv: [/usr/bin/systemctl, disable, --runtime, systemd-networkd.service, systemd-networkd.socket]
+  delegate_to: networkd-fixture.internal
+  become: true
+- ansible.builtin.wait_for_connection: {timeout: 120, connect_timeout: 5, sleep: 2}
+  delegate_to: networkd-fixture.internal
+- ansible.builtin.command:
+    argv: [/usr/bin/nmcli, -g, GENERAL.CON-UUID, device, show, "{{ fixture_primary }}"]
+  delegate_to: networkd-fixture.internal
+  register: fixture_nm_input
+  until: fixture_nm_input.rc == 0 and fixture_nm_input.stdout == fixture_connection_uuid
+  retries: 20
+  delay: 2
+  changed_when: false
+- name: Record predecessor global service defaults independently of per-link ownership
+  ansible.builtin.command:
+    argv: [/usr/bin/systemctl, show, --property=UnitFileState, NetworkManager.service,
+           NetworkManager-wait-online.service, networking.service]
+  delegate_to: networkd-fixture.internal
+  register: fixture_manager_defaults
+  changed_when: false
+- ansible.builtin.include_role:
+    name: bridge_observe
+    apply: {delegate_to: networkd-fixture.internal}
+  vars:
+    stage: {uplink: "{{ fixture_primary }}"}
+- ansible.builtin.set_fact:
+    fixture_before: "{{ homelab_result }}"
+    fixture_dhcp: "{{ dict(homelab_result.nm_all | regex_findall('(?m)^DHCP4.OPTION\\[\\d+\\]:([^ =]+) = (.+)$')) }}"
+    fixture_link: "{{ homelab_result.links | selectattr('ifname', 'equalto', fixture_primary) | first }}"
+    fixture_ipv4: "{{ (homelab_result.addresses | selectattr('ifname', 'equalto', fixture_primary) | first).addr_info | selectattr('family', 'equalto', 'inet') | first }}"
+- ansible.builtin.command: {argv: [/usr/bin/printenv, SSH_CONNECTION]}
+  delegate_to: networkd-fixture.internal
+  register: fixture_ssh_socket
+  changed_when: false
+- ansible.builtin.set_fact:
+    fixture_lan:
+      cidr: 10.0.2.0/24
+      uplink: "{{ fixture_primary }}"
+      mac: "{{ fixture_link.address }}"
+      physical_mac: "{{ fixture_link.permaddr | default(fixture_link.address) }}"
+      verifier: "{{ fixture_ssh_socket.stdout.split()[0] }}"
+      verifier_interface: fixture-nat
+      nm_uuid: "{{ fixture_connection_uuid }}"
+      dhcp_cidr: "{{ fixture_ipv4.local }}/{{ fixture_ipv4.prefixlen }}"
+      static: []
+      gateway: "{{ (fixture_route.stdout | from_json | first).gateway }}"
+      server: "{{ fixture_dhcp.dhcp_server_identifier }}"
+      metric: "{{ fixture_route_metric | int }}"
+      resolvers: ["{{ fixture_resolver }}"]
+      target_resolvers: ["{{ fixture_resolver }}"]
+- ansible.builtin.set_fact:
+    fixture_lan: "{{ fixture_lan | homelab_physical_handover(fixture_before) }}"
+    fixture_bridge_transaction: "{{ (fixture_id + '-bridge') | hash('md5') }}"
+- ansible.builtin.assert: {that: 'fixture_before | homelab_bridge_matches(fixture_lan, false)'}
+
+- name: Start the production handover and leave it unconfirmed to exercise autonomous rollback
+  ansible.builtin.include_tasks: networkd-fixture-stage.yaml
+  vars: &bridge_apply_fixture
+    fixture_role: bridge_apply
+    fixture_effect: bridge
+    fixture_inputs: {lan: "{{ fixture_lan }}", transaction: "{{ fixture_bridge_transaction }}"}
+- name: Inject an inactive predecessor manager only inside the unconfirmed disposable fixture
+  ansible.builtin.systemd_service: {name: NetworkManager.service, state: stopped}
+  delegate_to: networkd-fixture.internal
+  become: true
+- name: Schedule the private QEMU link recovery beyond the previous 90 second reconnect limit
+  ansible.builtin.shell:
+    cmd: |
+      sleep 210
+      printf '%s\n' '{"execute":"qmp_capabilities"}' '{"execute":"set_link","arguments":{"name":"nic","up":true}}' |
+        /usr/bin/nc -U -w 3 {{ (fixture_work.path + '/qmp') | quote }}
+  async: 230
+  poll: 0
+  register: fixture_link_restore_job
+  vars: {ansible_async_dir: "{{ fixture_work.path }}/async"}
+- name: Interrupt only the private fixture network while the native rollback deadline runs
+  ansible.builtin.command:
+    argv: [/usr/bin/nc, -U, -w, '3', "{{ fixture_work.path }}/qmp"]
+    stdin: |
+      {"execute":"qmp_capabilities"}
+      {"execute":"set_link","arguments":{"name":"nic","up":false}}
+  register: fixture_link_down
+- ansible.builtin.assert:
+    that: "'\"return\": {}' in fixture_link_down.stdout and '\"error\"' not in fixture_link_down.stdout"
+- name: Exercise the production reconnect task across a real 210 second link outage and automatic rollback
+  ansible.builtin.include_tasks: ../ansible/target_reconnect.yaml
+  vars:
+    stage_target: networkd-fixture.internal
+    stage_ticket: {data: {role: bridge_apply}}
+- ansible.builtin.async_status: {jid: "{{ fixture_link_restore_job.ansible_job_id }}"}
+  register: fixture_link_restore
+  until: fixture_link_restore.finished
+  retries: 10
+  delay: 2
+  vars: {ansible_async_dir: "{{ fixture_work.path }}/async"}
+- ansible.builtin.assert:
+    that: "'\"return\": {}' in fixture_link_restore.stdout and '\"error\"' not in fixture_link_restore.stdout"
+- name: Wait for the host-local watchdog without confirming the new bridge
+  ansible.builtin.command: {argv: [/usr/bin/cat, /var/lib/homelab/bridge/state]}
+  delegate_to: networkd-fixture.internal
+  become: true
+  register: fixture_rollback
+  until: fixture_rollback.stdout == 'rolled-back'
+  retries: 75
+  delay: 3
+  changed_when: false
+- ansible.builtin.include_role:
+    name: bridge_observe
+    apply: {delegate_to: networkd-fixture.internal}
+  vars: {stage: {uplink: "{{ fixture_primary }}", wait: true}}
+- ansible.builtin.assert:
+    that:
+      - homelab_result | homelab_bridge_matches(fixture_lan, false)
+      - homelab_result.resolver == fixture_before.resolver
+
+- name: Retry the same authorized handover after its verified automatic rollback
+  ansible.builtin.include_tasks: networkd-fixture-stage.yaml
+  vars: *bridge_apply_fixture
+- name: Reboot the isolated fixture during the unconfirmed handover
+  ansible.builtin.reboot: {reboot_timeout: 120}
+  delegate_to: networkd-fixture.internal
+  become: true
+- ansible.builtin.command: {argv: [/usr/bin/cat, /var/lib/homelab/bridge/state]}
+  delegate_to: networkd-fixture.internal
+  become: true
+  register: fixture_boot_rollback
+  until: fixture_boot_rollback.stdout == 'rolled-back'
+  retries: 30
+  delay: 3
+  changed_when: false
+
+- name: Recover again through the same native adapter after interrupted-boot read-back
+  ansible.builtin.include_tasks: networkd-fixture-stage.yaml
+  vars: *bridge_apply_fixture
+- ansible.builtin.include_role:
+    name: bridge_observe
+    apply: {delegate_to: networkd-fixture.internal}
+  vars: {stage: {uplink: "{{ fixture_primary }}", wait: true}}
+- ansible.builtin.assert: {that: 'homelab_result | homelab_bridge_matches(fixture_lan, true)'}
+- name: Commit the observed bridge using its separately authenticated confirmation
+  ansible.builtin.include_tasks: networkd-fixture-stage.yaml
+  vars:
+    fixture_role: bridge_commit
+    fixture_effect: bridge
+    fixture_inputs: {transaction: "{{ fixture_bridge_transaction }}"}
+- ansible.builtin.reboot: {reboot_timeout: 120}
+  delegate_to: networkd-fixture.internal
+  become: true
+- ansible.builtin.include_role:
+    name: bridge_observe
+    apply: {delegate_to: networkd-fixture.internal}
+  vars: {stage: {uplink: "{{ fixture_primary }}", wait: true}}
+- name: Require persistent networkd ownership and preserved NetworkManager service defaults
+  ansible.builtin.assert:
+    that:
+      - homelab_result | homelab_bridge_matches(fixture_lan, true)
+      - homelab_result.persistent and homelab_result.native_recovery and homelab_result.networkmanager_unmanaged
+      - homelab_result.networkmanager_active and not homelab_result.networkmanager_masked
+      - homelab_result.configuration_drift | length == 0
+      - homelab_result.resolver == fixture_before.resolver
+- ansible.builtin.command:
+    argv: [/usr/bin/systemctl, show, --property=UnitFileState, NetworkManager.service,
+           NetworkManager-wait-online.service, networking.service]
+  delegate_to: networkd-fixture.internal
+  register: fixture_manager_defaults_after
+  changed_when: false
+- ansible.builtin.assert: {that: fixture_manager_defaults_after.stdout == fixture_manager_defaults.stdout}
+- name: Inject and repair loaded ownership drift while preserving every owned configuration file
+  ansible.builtin.include_tasks: networkd-vm-live-drift.yaml
+- name: Snapshot durable networking state for an identical read-only repeat
+  ansible.builtin.stat: {path: "{{ item }}", checksum_algorithm: sha256}
+  loop: "{{ (fixture_lan | homelab_network_files).keys() | list + ['/etc/resolv.conf', '/var/lib/homelab/bridge/state', '/var/lib/homelab/bridge/authority.json', '/var/lib/homelab/writer/authority'] }}"
+  delegate_to: networkd-fixture.internal
+  become: true
+  register: fixture_repeat_before
+- name: Reconcile the accepted owner through its native service for the identical repeat
+  ansible.builtin.command: {argv: [/usr/bin/systemctl, start, homelab-bridge-rollback.service]}
+  delegate_to: networkd-fixture.internal
+  become: true
+  changed_when: false
+- ansible.builtin.include_role:
+    name: bridge_observe
+    apply: {delegate_to: networkd-fixture.internal}
+  vars: {stage: {uplink: "{{ fixture_primary }}", wait: true}}
+- ansible.builtin.assert:
+    that:
+      - homelab_result.persistent and homelab_result.native_recovery and homelab_result.networkmanager_unmanaged
+      - homelab_result.configuration_drift | length == 0
+- ansible.builtin.stat: {path: "{{ item }}", checksum_algorithm: sha256}
+  loop: "{{ (fixture_lan | homelab_network_files).keys() | list + ['/etc/resolv.conf', '/var/lib/homelab/bridge/state', '/var/lib/homelab/bridge/authority.json', '/var/lib/homelab/writer/authority'] }}"
+  delegate_to: networkd-fixture.internal
+  become: true
+  register: fixture_repeat_after
+- ansible.builtin.assert:
+    that:
+      - fixture_repeat_before.results | map(attribute='stat.checksum') | list == fixture_repeat_after.results | map(attribute='stat.checksum') | list
+      - fixture_repeat_before.results | map(attribute='stat.mtime') | list == fixture_repeat_after.results | map(attribute='stat.mtime') | list
+- ansible.builtin.debug:
+    msg: Native fixture passed pinned archive installation, autonomous rollback, interrupted-boot recovery, committed reboot and zero-change networking repeat.

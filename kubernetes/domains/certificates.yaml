@@ -1,0 +1,51 @@
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: kit-tls-primary
+  namespace: kit-certificates
+spec:
+  secretName: kit-tls-primary
+  issuerRef:
+    name: kit-ca
+    kind: ClusterIssuer
+  dnsNames:
+  - example.test
+  - '*.example.test'
+  privateKey:
+    rotationPolicy: Always
+  renewBeforePercentage: 33
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: kit-tls-secondary
+  namespace: kit-certificates
+spec:
+  secretName: kit-tls-secondary
+  issuerRef:
+    name: kit-ca
+    kind: ClusterIssuer
+  dnsNames:
+  - example.org
+  - '*.example.org'
+  privateKey:
+    rotationPolicy: Always
+  renewBeforePercentage: 33
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: kit-tls-tertiary
+  namespace: kit-certificates
+spec:
+  secretName: kit-tls-tertiary
+  issuerRef:
+    name: kit-ca
+    kind: ClusterIssuer
+  dnsNames:
+  - example.net
+  - '*.example.net'
+  privateKey:
+    rotationPolicy: Always
+  renewBeforePercentage: 33

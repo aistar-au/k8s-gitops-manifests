@@ -1,0 +1,26 @@
+---
+- name: Publish the exact unsigned installation request
+  ansible.builtin.copy:
+    dest: "{{ signing.operational_request }}"
+    content: "{{ signing.request_content }}"
+    mode: '0600'
+    force: false
+  when: signing.request_content is defined
+  no_log: true
+
+- name: Record the installation owner delegation before creating the signing key
+  when: signing.grant is defined
+  block:
+    - ansible.builtin.file: {path: "{{ item }}", state: directory, mode: '0700'}
+      loop: "{{ [signing.grant_path | dirname | dirname, signing.grant_path | dirname] }}"
+      no_log: true
+    - ansible.builtin.copy:
+        dest: "{{ signing.grant_path }}"
+        content: "{{ signing.grant | to_nice_json }}\n"
+        mode: '0600'
+        force: false
+      no_log: true
+
+- name: Flush the request and delegation before signing or activation
+  ansible.builtin.command: {argv: [/bin/sync]}
+  changed_when: false

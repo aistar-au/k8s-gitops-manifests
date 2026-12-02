@@ -1,0 +1,4 @@
+---
+- name: Require an explicit authenticated bridge operation
+  ansible.builtin.fail:
+    msg: The native bridge role requires its admitted apply, commit, boot, recover or deadline task entry.

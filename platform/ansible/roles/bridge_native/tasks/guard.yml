@@ -1,0 +1,31 @@
+---
+- name: Observe the exact kernel NIC and bridge identities before ownership effects
+  ansible.builtin.command: {argv: [/usr/sbin/ip, -j, -d, link, show]}
+  register: bridge_kernel_links
+  changed_when: false
+- ansible.builtin.set_fact:
+    bridge_kernel_uplink: "{{ bridge_kernel_links.stdout | from_json | selectattr('ifname', 'equalto', stage.lan.uplink) | first }}"
+    bridge_kernel_bridge: "{{ bridge_kernel_links.stdout | from_json | selectattr('ifname', 'equalto', 'br-lan') | list }}"
+- name: Inventory every physical NIC before disabling its predecessor manager
+  ansible.builtin.shell: |
+    for path in /sys/class/net/*; do
+      if test -e "$path/device"; then printf '%s\n' "${path##*/}"; fi
+    done
+  register: bridge_physical_names
+  changed_when: false
+- name: Preserve foreign links and require the enrolled Ethernet identity
+  ansible.builtin.assert:
+    that:
+      - bridge_kernel_uplink.address in [stage.lan.mac, stage.lan.physical_mac | default(stage.lan.mac)]
+      - bridge_kernel_uplink.master | default('br-lan') == 'br-lan'
+      - bridge_kernel_bridge | length == 0 or
+        (bridge_kernel_bridge[0].address == stage.lan.mac and bridge_kernel_bridge[0].linkinfo.info_kind == 'bridge')
+      - bridge_physical_names.stdout_lines | difference([stage.lan.uplink] + (stage.lan.additional_interfaces | default({})).keys() | list) | length == 0
+    fail_msg: The enrolled NIC or bridge identity differs from the admitted hardware.
+- name: Require retained identities for the additional physical NICs
+  ansible.builtin.assert:
+    that: (bridge_kernel_links.stdout | from_json | selectattr('ifname', 'equalto', item.key) | first).address
+      in [item.value.mac, item.value.physical_mac]
+  loop: "{{ stage.lan.additional_interfaces | default({}) | dict2items }}"
+- ansible.builtin.include_tasks: quiescence.yml
+  when: bridge_native_state == 'accepted' and bridge_kernel_bridge | length == 0 and not bridge_early_boot | default(false)

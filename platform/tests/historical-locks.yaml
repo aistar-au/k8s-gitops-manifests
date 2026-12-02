@@ -1,0 +1,75 @@
+---
+- name: Allocate a private Git history for lock resolution
+  ansible.builtin.tempfile: {state: directory, prefix: homelab-lock-history.}
+  register: lock_history_test
+
+- name: Exercise the production historical lock resolver across observations
+  vars:
+    homelab_checkout: "{{ lock_history_test.path }}/repo"
+    launch: {data: {report_path: "{{ lock_history_test.path }}/state/report.json"}}
+    lock_fixture_versions:
+      - {toolchain: {revision: first}, releases: {revision: first}}
+      - {toolchain: {revision: matching}, releases: {revision: matching}}
+      - {toolchain: {revision: current}, releases: {revision: current}}
+  environment:
+    GIT_CONFIG_NOSYSTEM: '1'
+    GIT_CONFIG_GLOBAL: /dev/null
+  block:
+    - name: Create only disposable repository and journal directories
+      ansible.builtin.file: {path: "{{ item }}", state: directory, mode: '0700'}
+      loop: ["{{ homelab_checkout }}/kvm", "{{ lock_history_test.path }}/state"]
+
+    - name: Initialize the isolated lock-history repository
+      ansible.builtin.command:
+        argv: [/usr/bin/git, init, --quiet, --template=, "{{ homelab_checkout }}"]
+
+    - name: Create three distinct historical lock pairs
+      ansible.builtin.include_tasks: fixtures/historical-lock-commit.yaml
+      loop: "{{ lock_fixture_versions }}"
+      loop_control: {loop_var: lock_fixture_version}
+
+    - name: Bind the fixture journal to the non-first candidate
+      ansible.builtin.copy:
+        dest: "{{ lock_history_test.path }}/state/transaction.json"
+        content: "{{ {'binding': {'locks_sha256': lock_fixture_versions[1] | homelab_digest}} | to_nice_json }}\n"
+        mode: '0600'
+
+    - name: Resolve the historical pair through the production tasks
+      ansible.builtin.include_tasks: ../ansible/historical_locks.yaml
+
+    - name: Verify a later matching candidate survives the Jinja loop
+      ansible.builtin.assert:
+        that:
+          - resolved_historical_locks == lock_fixture_versions[1]
+          - lock_commits.stdout_lines | length == 3
+          - hist_toolchains.results[0].stdout | from_json != lock_fixture_versions[1].toolchain
+          - hist_toolchains.results[1].stdout | from_json == lock_fixture_versions[1].toolchain
+
+    - name: Bind the next observation to the current lock files
+      ansible.builtin.copy:
+        dest: "{{ lock_history_test.path }}/state/transaction.json"
+        content: "{{ {'binding': {'locks_sha256': lock_fixture_versions[2] | homelab_digest}} | to_nice_json }}\n"
+        mode: '0600'
+
+    - name: Reobserve matching current locks through the same production tasks
+      ansible.builtin.include_tasks: ../ansible/historical_locks.yaml
+
+    - name: Verify a current-lock observation clears the prior historical selection
+      ansible.builtin.assert:
+        that: resolved_historical_locks is none
+
+    - name: Bind the final observation to a pair absent from Git history
+      ansible.builtin.copy:
+        dest: "{{ lock_history_test.path }}/state/transaction.json"
+        content: "{{ {'binding': {'locks_sha256': {'missing': true} | homelab_digest}} | to_nice_json }}\n"
+        mode: '0600'
+
+    - name: Observe the unavailable historical pair through the production tasks
+      ansible.builtin.include_tasks: ../ansible/historical_locks.yaml
+
+    - name: Leave an absent signed lock pair unresolved for the authority check
+      ansible.builtin.assert:
+        that: resolved_historical_locks is none
+  always:
+    - name: Remove disposable history and journal files
+      ansible.builtin.file: {path: "{{ lock_history_test.path }}", state: absent}

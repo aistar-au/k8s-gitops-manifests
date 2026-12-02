@@ -1,0 +1,72 @@
+---
+- name: Prepare owner-only artifact storage
+  vars:
+    cache_directories: ["{{ asset_root }}", "{{ asset_root }}/sha256", "{{ asset_root }}/sha512"]
+  block:
+    - name: Read cache directory ownership without following links
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+        get_checksum: false
+        get_mime: false
+        get_attributes: false
+      loop: "{{ cache_directories }}"
+      register: cache_directory_stats
+
+    - name: Refuse linked or foreign cache directories
+      ansible.builtin.assert:
+        that: not item.stat.exists or (item.stat.isdir and item.stat.uid == context.uid)
+      loop: "{{ cache_directory_stats.results }}"
+      loop_control: {label: "{{ item.item }}"}
+
+    - name: Set private modes on the admitted cache directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        follow: false
+        mode: '0700'
+      loop: "{{ cache_directories }}"
+
+- name: Read exact cache destinations without following links
+  ansible.builtin.stat:
+    path: "{{ asset_root }}/{{ 'sha512/' + item.value.sha512 if item.value.sha512 is defined else 'sha256/' + item.value.sha256 }}"
+    follow: false
+    checksum_algorithm: "{{ 'sha512' if item.value.sha512 is defined else 'sha256' }}"
+  loop: "{{ asset_pins | dict2items }}"
+  register: cache_paths
+  no_log: true
+
+- name: Refuse symbolic links and foreign artifacts
+  ansible.builtin.assert:
+    that:
+      - item.item.value.url is match('^https://')
+      - not item.stat.exists or (item.stat.isreg and item.stat.uid == context.uid and item.stat.mode in ['0600', '0700'])
+      - not item.stat.exists or item.stat.checksum == (item.item.value.sha512 | default(item.item.value.sha256 | default('')))
+  loop: "{{ cache_paths.results }}"
+  no_log: true
+
+- name: Acquire each HTTPS artifact by its exact pinned digest
+  ansible.builtin.get_url:
+    url: "{{ item.item.value.url }}"
+    dest: "{{ item.stat.path | default(asset_root + '/' + ('sha512/' + item.item.value.sha512 if item.item.value.sha512 is defined else 'sha256/' + item.item.value.sha256)) }}"
+    checksum: "{{ 'sha512:' + item.item.value.sha512 if item.item.value.sha512 is defined else 'sha256:' + item.item.value.sha256 }}"
+    tmp_dest: "{{ work }}/.incoming"
+    mode: "{{ '0700' if item.item.value.executable | default(false) else '0600' }}"
+    use_proxy: false
+    use_netrc: false
+    timeout: 150
+  loop: "{{ cache_paths.results }}"
+  no_log: true
+
+- name: Report verified Debian cloud image
+  ansible.builtin.debug:
+    msg: "Debian cloud image SHA-512 verified ({{ 'cache hit' if cache_paths.results[0].stat.exists else 'downloaded' }})"
+  when: "'debian_image' in asset_pins"
+
+- name: Project verified files into the role's transport inputs
+  ansible.builtin.set_fact:
+    asset_files: "{{ asset_files | default({}) | combine({item.key: {'path': asset_root + '/' +
+      ('sha512/' + item.value.sha512 if item.value.sha512 is defined else 'sha256/' + item.value.sha256),
+      'sha256': item.value.sha256 | default(none)}}) }}"
+  loop: "{{ asset_pins | dict2items }}"
+  no_log: true

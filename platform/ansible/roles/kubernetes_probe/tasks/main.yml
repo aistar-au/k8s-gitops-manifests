@@ -1,0 +1,39 @@
+---
+- name: Recheck scoped controller authorization at role entry
+  homelab_stage:
+    expected_roles: [kubernetes_probe]
+  no_log: true
+  tags: [always]
+
+- name: Wait for Calico BGP CRD registration
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", wait,
+           --timeout=60s, --for=condition=Established, crd/bgpconfigurations.crd.projectcalico.org]
+  changed_when: false
+
+- name: Apply pinned independent networking witness pods and services
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=45s,
+           apply, --server-side, --field-manager=homelab-bootstrap, -f, -]
+    stdin: "{{ stage.manifest }}"
+
+- name: Wait for nodes and witness pods to become Ready
+  ansible.builtin.command:
+    argv: "{{ [guest_bin + '/kubectl', '--kubeconfig=' + guest_admin, 'wait', '--timeout=210s', '--for=condition=Ready'] + item }}"
+  loop:
+    - [nodes, --all]
+    - [-n, homelab-verify, pods, --all]
+  changed_when: false
+
+- name: Label the admitted Ready workers
+  ansible.builtin.command:
+    argv: ["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=10s,
+           label, node, "{{ item }}", node-role.kubernetes.io/worker=]
+  loop: "{{ stage.worker_nodes }}"
+  register: worker_label
+  changed_when: "'not labeled' not in worker_label.stdout"
+
+- name: Record readiness of all expected attached nodes and witness workloads
+  ansible.builtin.set_fact:
+    homelab_result:
+      ready: true

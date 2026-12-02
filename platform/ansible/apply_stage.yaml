@@ -1,0 +1,74 @@
+---
+- ansible.builtin.include_tasks: bind_endpoints.yaml
+
+- name: Prepare a successor only when live observations require a completed-stage repair
+  homelab_prepare_repair:
+    role: "{{ job.role }}"
+    name: "{{ job.name }}"
+    inputs: "{{ job.args | default({}) }}"
+    phase: "{{ job.phase }}"
+    observation: "{{ job.observation }}"
+  register: repair_preparation
+  when:
+    - job.phase is defined and job.name is defined
+    - job.observation is defined
+    - (job.phase | homelab_journal_stage(job.name)).state | default('') == 'done'
+  no_log: true
+
+- ansible.builtin.include_tasks: publish_checkpoint.yaml
+  vars: {checkpoint: "{{ repair_preparation }}"}
+  when: repair_preparation.documents | default({}) | length > 0
+
+- ansible.builtin.include_tasks: sign_request.yaml
+  vars: {signing: "{{ repair_preparation.data.signing }}"}
+  when: repair_preparation.data.signing is defined
+
+- name: Admit the newly signed successor stage
+  homelab_prepare_repair:
+    role: "{{ job.role }}"
+    name: "{{ job.name }}"
+    inputs: "{{ job.args | default({}) }}"
+    phase: "{{ job.phase }}"
+    observation: "{{ job.observation }}"
+  register: signed_repair
+  when: repair_preparation.data.signing is defined
+  no_log: true
+
+- ansible.builtin.set_fact:
+    effective_stage_phase: "{{ signed_repair.data.phase if signed_repair.data.phase is defined else
+      (repair_preparation.data.phase if repair_preparation.data.phase is defined else job.phase | default(none)) }}"
+  no_log: true
+
+- name: Admit {{ job.role }} with its sealed inputs
+  homelab_admit_stage:
+    role: "{{ job.role }}"
+    targets: "{{ job.targets }}"
+    stage_inputs: "{{ job.args | default({}) }}"
+    delegates: "{{ job.delegates | default({}) }}"
+    name: "{{ job.name | default(none) }}"
+    phase: "{{ effective_stage_phase }}"
+    repeat: "{{ repeat_pass | default(false) or ((compaction_verification | default(false) or
+      (context.compaction_receipt is not none and not context.automatic_compaction))
+      and job.role not in ['kvm_memory_step', 'kvm_worker_retire']) }}"
+  register: stage_ticket
+  no_log: true
+
+- name: Publish the admitted intent before dispatch
+  ansible.builtin.include_tasks: publish_checkpoint.yaml
+  vars: {checkpoint: "{{ stage_ticket }}"}
+  when: stage_ticket.documents | length > 0
+
+- name: Execute and read back the admitted role
+  when: stage_ticket.data is not none
+  block:
+    - ansible.builtin.set_fact: {stage_results: {}}
+    - ansible.builtin.include_tasks: role_target.yaml
+      loop: "{{ stage_ticket.data.targets }}"
+      loop_control: {loop_var: stage_target}
+    - homelab_complete_stage: {ticket: "{{ stage_ticket.data }}", results: "{{ stage_results }}", phase: "{{ effective_stage_phase }}"}
+      when: job.role != 'kvm_memory_step'
+      register: role_result
+      no_log: true
+    - ansible.builtin.include_tasks: publish_checkpoint.yaml
+      vars: {checkpoint: "{{ role_result }}"}
+      when: role_result.documents | default({}) | length > 0

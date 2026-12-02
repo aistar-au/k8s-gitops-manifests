@@ -1,0 +1,41 @@
+---
+- name: Stage isolated ifupdown2 without conflicting with the active Debian package
+  ansible.builtin.file:
+    path: /var/lib/homelab/ifupdown2
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+- name: Extract the exact authenticated package without running lifecycle scripts
+  ansible.builtin.command:
+    argv: [/usr/bin/dpkg-deb, --extract, "{{ stage.package_dir }}/ifupdown2.deb", /var/lib/homelab/ifupdown2]
+    creates: /var/lib/homelab/ifupdown2/usr/sbin/ifquery
+
+- name: Make the unpackaged ifupdown2 entry point executable
+  ansible.builtin.file:
+    path: /var/lib/homelab/ifupdown2/usr/share/ifupdown2/__main__.py
+    state: file
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Make packaged ifupdown2 configuration available under the isolated Python package
+  ansible.builtin.copy:
+    src: /var/lib/homelab/ifupdown2/etc/
+    dest: /var/lib/homelab/ifupdown2/usr/share/ifupdown2/etc/
+    remote_src: true
+    directory_mode: '0700'
+    mode: preserve
+    owner: root
+    group: root
+
+- name: Keep emergency state independent of the active interfaces manager
+  ansible.builtin.lineinfile:
+    path: /var/lib/homelab/ifupdown2/usr/share/ifupdown2/etc/network/ifupdown2/ifupdown2.conf
+    regexp: '^state_dir='
+    line: "state_dir={{ bridge_directory }}/ifupdown-state/"
+
+- name: Record passive fallback tool provenance
+  ansible.builtin.set_fact:
+    homelab_result: "{{ homelab_result | combine({'ifupdown2': stage.package_lock.packages.ifupdown2.version}) }}"

@@ -1,0 +1,25 @@
+---
+- ansible.builtin.stat: {path: "{{ bridge_directory }}/ifupdown-before.json", follow: false}
+  register: bridge_ifupdown_snapshot
+- name: Restore only this transition's automatic activation changes during rollback
+  when: bridge_ifupdown_snapshot.stat.isreg | default(false)
+  block:
+    - ansible.builtin.slurp: {src: "{{ bridge_directory }}/ifupdown-before.json"}
+      register: bridge_ifupdown_before
+      no_log: true
+    - ansible.builtin.stat: {path: "{{ item.path }}", follow: false, checksum_algorithm: sha256}
+      loop: "{{ bridge_ifupdown_before.content | b64decode | from_json }}"
+      register: bridge_ifupdown_restore_stats
+      no_log: true
+    - ansible.builtin.assert:
+        that: item.stat.isreg and item.stat.uid == 0 and
+          item.stat.checksum in [item.item.after_sha256, item.item.before | b64decode | hash('sha256')]
+      loop: "{{ bridge_ifupdown_restore_stats.results }}"
+      no_log: true
+    - ansible.builtin.copy:
+        dest: "{{ item.path }}"
+        content: "{{ item.before | b64decode }}"
+        mode: "{{ item.mode }}"
+        follow: false
+      loop: "{{ bridge_ifupdown_before.content | b64decode | from_json }}"
+      no_log: true

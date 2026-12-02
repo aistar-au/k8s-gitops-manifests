@@ -1,0 +1,65 @@
+---
+- name: Clear the historical lock selection before each installation observation
+  ansible.builtin.set_fact:
+    resolved_historical_locks: null
+  no_log: true
+
+- name: Check whether an existing installation journal binds historical lock digests
+  ansible.builtin.stat:
+    path: "{{ (launch.data.report_path | dirname) }}/transaction.json"
+    follow: false
+  register: existing_tx_stat
+  no_log: true
+
+- name: Resolve signed historical lock files through Ansible git tasks when current locks advanced
+  when:
+    - existing_tx_stat.stat.exists
+    - current_locks_digest != expected_locks_digest
+  vars:
+    repo_root: "{{ homelab_checkout | default(playbook_dir) }}"
+    current_locks:
+      toolchain: "{{ lookup('ansible.builtin.file', repo_root + '/kvm/toolchain.lock.json') | from_json }}"
+      releases: "{{ lookup('ansible.builtin.file', repo_root + '/kvm/releases.lock.json') | from_json }}"
+    current_locks_digest: "{{ current_locks | homelab_digest }}"
+    expected_locks_digest: "{{ (((launch.data.report_path | dirname) + '/transaction.json') | homelab_private_json).binding.locks_sha256 }}"
+  block:
+    - name: List commits that changed the locked inputs
+      ansible.builtin.command:
+        argv: [/usr/bin/git, -C, "{{ repo_root }}", rev-list, HEAD, --, ":(top)kvm/toolchain.lock.json", ":(top)kvm/releases.lock.json"]
+      register: lock_commits
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Read each historical toolchain lock
+      ansible.builtin.command:
+        argv: [/usr/bin/git, -C, "{{ repo_root }}", show, "{{ item }}:kvm/toolchain.lock.json"]
+      loop: "{{ lock_commits.stdout_lines | default([]) }}"
+      register: hist_toolchains
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Read each historical release lock
+      ansible.builtin.command:
+        argv: [/usr/bin/git, -C, "{{ repo_root }}", show, "{{ item }}:kvm/releases.lock.json"]
+      loop: "{{ lock_commits.stdout_lines | default([]) }}"
+      register: hist_releases
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Retain the first historical pair matching the signed lock digest
+      ansible.builtin.set_fact:
+        resolved_historical_locks: >-
+          {%- set match = namespace(value=none) -%}
+          {%- for idx in range((lock_commits.stdout_lines | default([])) | length) -%}
+          {%-   if match.value is none and hist_toolchains.results[idx].rc == 0 and hist_releases.results[idx].rc == 0 -%}
+          {%-     set candidate = {'toolchain': hist_toolchains.results[idx].stdout | from_json, 'releases': hist_releases.results[idx].stdout | from_json} -%}
+          {%-     if (candidate | homelab_digest) == expected_locks_digest -%}
+          {%-       set match.value = candidate -%}
+          {%-     endif -%}
+          {%-   endif -%}
+          {%- endfor -%}
+          {{ match.value }}
+      no_log: true

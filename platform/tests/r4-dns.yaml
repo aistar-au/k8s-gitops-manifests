@@ -1,0 +1,113 @@
+---
+- name: Allocate disposable R4 DNS fixtures
+  ansible.builtin.tempfile: {state: directory, prefix: homelab-r4-test.}
+  register: r4_test
+
+- name: Exercise DNS registration, repeat and conflict handling
+  vars:
+    r4_file: "{{ r4_test.path }}/hosts"
+    r4_probe: "{{ r4_test.path }}/resolver"
+    r4_task_file: "{{ r4_test.path }}/tasks.yaml"
+    r4_baseline: "127.0.0.1 localhost\n192.0.2.12 router.internal\n"
+    launch: {data: {api_dns: {}}}
+    stage: {fqdn: api.lab.internal, address: 192.0.2.33, resolver: 192.0.2.12}
+    r4_admission: {execution_scope: target}
+  block:
+    - name: Stage the disposable hosts file and DNS command
+      ansible.builtin.copy: {dest: "{{ item.path }}", mode: '0700', content: "{{ item.content }}"}
+      loop:
+        - {path: "{{ r4_file }}", content: "{{ r4_baseline }}"}
+        - path: "{{ r4_probe }}"
+          content: |
+            #!/bin/sh
+            set -eu
+            ip=$(awk '$2=="api.lab.internal" {print $1}' {{ r4_file | quote }})
+            case "$1" in
+              -c) case "$2" in %u) printf '0\n';; %a) printf '644\n';; esac ;;
+              -kn)
+                if [ "$2" = -e ] && [ "$SUDO_EDITOR" = '/bin/sh -s' ]; then
+                  temp=$(mktemp {{ (r4_test.path + '/hosts.XXXXXXXX') | quote }})
+                  trap 'rm -f -- "$temp"' EXIT
+                  cp -- "$3" "$temp"
+                  /bin/sh -s "$temp"
+                  cp -- "$temp" "$3"
+                else
+                  [ "$3" = flush-caches ]
+                fi ;;
+              -s) [ -n "$ip" ] || exit 2; printf '%s api.lab.internal\n' "$ip" ;;
+              *) case "$*" in
+                   *+short*) printf '%s\n' "$ip" ;;
+                   *) if [ -n "$ip" ]; then
+                        printf 'status: NOERROR,\napi.lab.internal. 0 IN A %s\n' "$ip"
+                      else
+                        printf 'status: NXDOMAIN,\n'
+                      fi ;;
+                 esac ;;
+            esac
+      no_log: true
+
+    - name: Read the role body with commands bound to disposable fixtures
+      ansible.builtin.set_fact:
+        r4_fixture_tasks: >-
+          {{ lookup('file', '../ansible/roles/r4_api_dns/tasks/main.yml')
+             | regex_replace('/usr/bin/(dig|getent|resolvectl|stat|sudo)', r4_probe)
+             | replace('/etc/hosts', r4_file) | replace('/usr/bin/sha256sum', digest_command) }}
+      vars:
+        digest_command: "{{ '/usr/bin/shasum -a 256' if lookup('pipe', 'uname -s') == 'Darwin' else '/usr/bin/sha256sum' }}"
+
+    - name: Ensure the fixture cannot touch the real R4 DNS paths
+      ansible.builtin.assert:
+        that:
+          - r4_probe in r4_fixture_tasks
+          - r4_fixture_tasks is not search('/etc/hosts|/usr/bin/(dig|getent|resolvectl|stat|sudo)')
+
+    - name: Stage the role tasks for fixture execution
+      ansible.builtin.copy:
+        dest: "{{ r4_task_file }}"
+        mode: '0600'
+        content: "{{ (r4_fixture_tasks | from_yaml)[1:] | to_nice_yaml }}"
+
+    - &register_r4_record
+      ansible.builtin.include_tasks: "{{ r4_task_file }}"
+
+    - ansible.builtin.stat: {path: "{{ r4_file }}"}
+      register: r4_first
+
+    - <<: *register_r4_record
+
+    - ansible.builtin.stat: {path: "{{ r4_file }}"}
+      register: r4_repeat
+
+    - name: Verify one record and a zero-write repeat
+      ansible.builtin.assert:
+        that:
+          - registered.startswith(r4_baseline)
+          - registered.count('192.0.2.33 api.lab.internal') == 1
+          - r4_first.stat.checksum == r4_repeat.stat.checksum
+          - r4_first.stat.mtime == r4_repeat.stat.mtime
+      vars:
+        registered: "{{ lookup('file', r4_file) }}"
+
+    - name: Seed a conflicting address
+      ansible.builtin.copy: {dest: "{{ r4_file }}", mode: '0700', content: "{{ r4_conflict }}"}
+      vars:
+        r4_conflict: "{{ (lookup('file', r4_file) | replace('192.0.2.33', '192.0.2.90')) + '\n' }}"
+
+    - ansible.builtin.stat: {path: "{{ r4_file }}"}
+      register: r4_conflict_before
+
+    - name: Refuse the conflicting address
+      block:
+        - <<: *register_r4_record
+        - ansible.builtin.fail: {msg: A conflicting R4 DNS entry was accepted}
+      rescue:
+        - ansible.builtin.assert:
+            that: "'R4 already serves a different record' in ansible_failed_result.msg"
+
+    - ansible.builtin.stat: {path: "{{ r4_file }}"}
+      register: r4_conflict_after
+
+    - ansible.builtin.assert:
+        that: r4_conflict_before.stat.checksum == r4_conflict_after.stat.checksum
+  always:
+    - ansible.builtin.file: {path: "{{ r4_test.path }}", state: absent}

@@ -1,0 +1,75 @@
+---
+- ansible.builtin.include_tasks: guard.yml
+- name: Bind the owned links present in the current kernel
+  ansible.builtin.set_fact:
+    bridge_owned_live_links: "{{ [stage.lan.uplink] + (stage.lan.additional_interfaces | default({})).keys() | list
+      + (['br-lan'] if bridge_kernel_bridge | length > 0 else []) }}"
+- name: Install the owned configuration for every enrolled physical NIC
+  ansible.builtin.copy:
+    dest: "{{ item.key }}"
+    content: "{{ item.value }}"
+    owner: root
+    group: root
+    mode: '0644'
+    follow: false
+  loop: "{{ bridge_files | dict2items }}"
+  register: bridge_network_files
+- ansible.builtin.include_tasks: ifupdown_release.yml
+- name: Observe NetworkManager without changing its global service policy
+  ansible.builtin.command: {argv: [/usr/bin/systemctl, is-active, NetworkManager.service]}
+  register: bridge_nm_active
+  changed_when: false
+  failed_when: false
+  when: not bridge_early_boot | default(false)
+- name: Observe live NetworkManager ownership independently of configuration bytes
+  ansible.builtin.command: {argv: [/usr/bin/nmcli, -g, GENERAL.STATE, device, show, "{{ item }}"]}
+  loop: "{{ bridge_owned_live_links }}"
+  register: bridge_nm_live_owner
+  changed_when: false
+  failed_when: false
+  when: not bridge_early_boot | default(false) and bridge_nm_active.rc == 0
+- name: Observe loaded physical-link ownership rules independently of their files
+  ansible.builtin.command:
+    argv: [/usr/bin/udevadm, info, --query=property, "--path=/sys/class/net/{{ item }}"]
+  loop: "{{ bridge_owned_live_links }}"
+  register: bridge_udev_live_owner
+  changed_when: false
+  failed_when: false
+  when: not bridge_early_boot | default(false)
+- name: Select a runtime ownership refresh from observed drift or admitted repair
+  ansible.builtin.set_fact:
+    bridge_owner_refresh: "{{ bridge_network_files.changed or bridge_command == 'apply' or
+      bridge_kernel_bridge | length == 0 or bridge_kernel_uplink.master | default('') != 'br-lan' or
+      (bridge_nm_active.rc == 0 and bridge_nm_live_owner.results | rejectattr('stdout', 'match', '^10(?:\\s|$)') | list | length > 0) or
+      bridge_udev_live_owner.results | rejectattr('stdout', 'search', '(?m)^ID_NET_MANAGED_BY=io\\.systemd\\.Network$') | list | length > 0 }}"
+  when: not bridge_early_boot | default(false)
+- name: Reload the scoped unmanaged policy while preserving other devices and service defaults
+  ansible.builtin.command: {argv: [/usr/bin/nmcli, general, reload, conf]}
+  when: not bridge_early_boot | default(false) and bridge_nm_active.rc == 0 and bridge_owner_refresh
+- name: Reload physical NIC ownership rules after file or live ownership drift
+  ansible.builtin.command: {argv: [/usr/bin/udevadm, control, --reload-rules]}
+  when: not bridge_early_boot | default(false) and bridge_owner_refresh
+- name: Apply the loaded ownership rules only to the enrolled links
+  ansible.builtin.command:
+    argv: [/usr/bin/udevadm, trigger, --action=change, --subsystem-match=net, "--sysname-match={{ item }}"]
+  loop: "{{ bridge_owned_live_links }}"
+  when: not bridge_early_boot | default(false) and bridge_owner_refresh
+- name: Wait for the scoped NIC ownership events to settle
+  ansible.builtin.command: {argv: [/usr/bin/udevadm, settle, --timeout=10]}
+  when: not bridge_early_boot | default(false) and bridge_owner_refresh
+  changed_when: false
+- name: Start networkd as the sole active physical NIC manager
+  ansible.builtin.systemd_service:
+    name: systemd-networkd.service
+    state: "{{ omit if bridge_early_boot | default(false) else 'started' }}"
+    enabled: "{{ bridge_native_state == 'accepted' }}"
+    masked: false
+  register: bridge_networkd_service
+- name: Reload networkd after an ownership refresh or service activation
+  ansible.builtin.command: {argv: [/usr/bin/networkctl, reload]}
+  when: not bridge_early_boot | default(false) and (bridge_owner_refresh or bridge_networkd_service.changed)
+- name: Reconcile the admitted bridge and physical ports after runtime drift
+  ansible.builtin.command:
+    argv: "{{ ['/usr/bin/networkctl', 'reconfigure', stage.lan.uplink, 'br-lan'] + (stage.lan.additional_interfaces | default({})).keys() | list }}"
+  when: not bridge_early_boot | default(false) and
+    (bridge_owner_refresh or bridge_networkd_service.changed or bridge_native_state != 'accepted')

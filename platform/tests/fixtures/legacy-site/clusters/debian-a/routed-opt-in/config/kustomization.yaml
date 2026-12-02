@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Select the routed BGP configuration IN PLACE of the default Calico base.
+# Required cluster-vars keys: BGP_CLUSTER_ASN, BGP_PEER_IP, BGP_PEER_ASN,
+# BGP_CLIENT_CIDR and GATEWAY_VIP (single IPv4 address, no slash).
+resources:
+  - ../../infrastructure/calico/bgp-opt-in
+  - ../../infrastructure/cert-manager

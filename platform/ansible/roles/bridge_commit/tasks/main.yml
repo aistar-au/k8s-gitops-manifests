@@ -1,0 +1,34 @@
+---
+- name: Recheck scoped controller authorization at role entry
+  homelab_stage:
+    expected_roles: [bridge_commit]
+  no_log: true
+  tags: [always]
+
+- name: Read the protected native bridge service binding
+  ansible.builtin.slurp: {src: "{{ bridge_directory }}/authority.json"}
+  register: native_bridge_authority
+  become: true
+  no_log: true
+
+- ansible.builtin.assert:
+    that: (native_bridge_authority.content | b64decode | from_json).transaction == stage.transaction
+
+- name: Confirm the native transition after fresh physical-verifier authentication
+  ansible.builtin.command:
+    argv: [/usr/bin/systemd-run, --quiet, --wait, --collect, --unit=homelab-bridge-commit,
+      --property=Type=exec, --property=ExitType=cgroup, --property=KillMode=control-group,
+      /usr/bin/flock, -x, -w, '15', "{{ bridge_directory }}/lock",
+      /usr/bin/env, "HOMELAB_BRIDGE_JOB={{ bridge_directory }}/authority.json",
+      "HOMELAB_BRIDGE_CONFIRM={{ target_admission.job.root }}/jobs/{{ target_admission.job.operation }}/{{ target_admission.job.epoch }}/job.json",
+      "ANSIBLE_CONFIG={{ bridge_service.source }}/ansible/target.cfg",
+      "ANSIBLE_HOME={{ bridge_directory }}/ansible-home", "ANSIBLE_LOCAL_TEMP={{ bridge_directory }}/tmp",
+      PYTHONDONTWRITEBYTECODE=1, LC_ALL=C.UTF-8, "{{ bridge_service.runtime }}", -IBm, ansible.cli.playbook,
+      -i, 'localhost,', "{{ bridge_service.source }}/ansible/bridge_job.yml", -e, bridge_command=commit]
+  vars: {bridge_service: "{{ native_bridge_authority.content | b64decode | from_json }}"}
+  become: true
+
+- name: Record persisted networkd ownership
+  ansible.builtin.set_fact:
+    homelab_result:
+      committed: true

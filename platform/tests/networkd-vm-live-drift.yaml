@@ -1,0 +1,67 @@
+---
+- name: Pause only the fixture watchdog while constructing its runtime ownership fault
+  ansible.builtin.systemd_service: {name: homelab-bridge-rollback.timer, state: stopped}
+  delegate_to: networkd-fixture.internal
+  become: true
+- ansible.builtin.command: {argv: [/usr/bin/systemctl, is-active, homelab-bridge-rollback.service]}
+  delegate_to: networkd-fixture.internal
+  register: fixture_watch_drained
+  until: fixture_watch_drained.stdout not in ['active', 'activating', 'deactivating']
+  retries: 20
+  delay: 1
+  changed_when: false
+  failed_when: false
+- ansible.builtin.stat: {path: "{{ item }}", checksum_algorithm: sha256}
+  loop: "{{ (fixture_lan | homelab_network_files).keys() | list }}"
+  delegate_to: networkd-fixture.internal
+  become: true
+  register: fixture_drift_files_before
+- ansible.builtin.slurp: {src: "/sys/class/net/{{ fixture_primary }}/ifindex"}
+  delegate_to: networkd-fixture.internal
+  register: fixture_uplink_ifindex
+- ansible.builtin.set_fact:
+    fixture_udev_database: "/run/udev/data/n{{ fixture_uplink_ifindex.content | b64decode | trim }}"
+- name: Read the loaded owner before fault injection
+  ansible.builtin.command:
+    argv: [/usr/bin/udevadm, info, --query=property, "--path=/sys/class/net/{{ fixture_primary }}"]
+  delegate_to: networkd-fixture.internal
+  register: fixture_udev_before
+  changed_when: false
+- ansible.builtin.assert: {that: "'ID_NET_MANAGED_BY=io.systemd.Network' in fixture_udev_before.stdout_lines"}
+- name: Change only the disposable fixture runtime database owner
+  ansible.builtin.lineinfile:
+    path: "{{ fixture_udev_database }}"
+    regexp: '^E:ID_NET_MANAGED_BY='
+    line: E:ID_NET_MANAGED_BY=org.freedesktop.NetworkManager
+    create: false
+  delegate_to: networkd-fixture.internal
+  become: true
+- ansible.builtin.command:
+    argv: [/usr/bin/udevadm, info, --query=property, "--path=/sys/class/net/{{ fixture_primary }}"]
+  delegate_to: networkd-fixture.internal
+  register: fixture_udev_fault
+  changed_when: false
+- ansible.builtin.assert: {that: "'ID_NET_MANAGED_BY=org.freedesktop.NetworkManager' in fixture_udev_fault.stdout_lines"}
+- name: Repair live ownership through the production accepted-owner service
+  ansible.builtin.command: {argv: [/usr/bin/systemctl, start, homelab-bridge-rollback.service]}
+  delegate_to: networkd-fixture.internal
+  become: true
+- ansible.builtin.command:
+    argv: [/usr/bin/udevadm, info, --query=property, "--path=/sys/class/net/{{ fixture_primary }}"]
+  delegate_to: networkd-fixture.internal
+  register: fixture_udev_repaired
+  changed_when: false
+- ansible.builtin.assert: {that: "'ID_NET_MANAGED_BY=io.systemd.Network' in fixture_udev_repaired.stdout_lines"}
+- ansible.builtin.stat: {path: "{{ item }}", checksum_algorithm: sha256}
+  loop: "{{ (fixture_lan | homelab_network_files).keys() | list }}"
+  delegate_to: networkd-fixture.internal
+  become: true
+  register: fixture_drift_files_after
+- name: Require runtime repair with unchanged owned file bytes and modification times
+  ansible.builtin.assert:
+    that:
+      - fixture_drift_files_before.results | map(attribute='stat.checksum') | list == fixture_drift_files_after.results | map(attribute='stat.checksum') | list
+      - fixture_drift_files_before.results | map(attribute='stat.mtime') | list == fixture_drift_files_after.results | map(attribute='stat.mtime') | list
+- ansible.builtin.systemd_service: {name: homelab-bridge-rollback.timer, state: started}
+  delegate_to: networkd-fixture.internal
+  become: true

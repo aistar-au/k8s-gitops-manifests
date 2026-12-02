@@ -1,0 +1,79 @@
+---
+- name: Refuse retired VRRP and F5 gateway effects in the public export
+  ansible.builtin.fail:
+    msg: >-
+      RETIRED_GATEWAY: this retained source is syntax and regression coverage only.
+      The current gateway contract uses Calico BGP, FRR/ECMP and Envoy Gateway.
+- name: Recheck scoped controller authorization at role entry
+  homelab_stage:
+    expected_roles: [gateway_forwarding]
+  no_log: true
+  tags: [always]
+
+- name: Prepare the exclusive service forwarding configuration
+  ansible.builtin.file:
+    path: /var/lib/homelab-ingress-gateway
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+- name: Install exact VIP-only forwarding and alternate port protection
+  ansible.builtin.copy:
+    content: "{{ lookup('ansible.builtin.template', 'rules.sh.j2') }}"
+    dest: /var/lib/homelab-ingress-gateway/rules.sh
+    owner: root
+    group: root
+    mode: '0700'
+    force: false
+
+- name: Check ownership and match the installed rules to the admitted configuration
+  ansible.builtin.stat:
+    path: /var/lib/homelab-ingress-gateway/rules.sh
+    checksum_algorithm: sha256
+    follow: false
+  register: forwarding_file
+  failed_when: >-
+    not forwarding_file.stat.isreg or forwarding_file.stat.uid != 0 or
+    forwarding_file.stat.checksum != lookup('ansible.builtin.template', 'rules.sh.j2') | hash('sha256')
+
+- name: Install the service-local forwarding unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/homelab-ingress-gateway.service
+    owner: root
+    group: root
+    mode: '0644'
+    force: false
+    content: |
+      [Unit]
+      Description=Forward the owned ingress service address to the local NGINX gateway
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/var/lib/homelab-ingress-gateway/rules.sh start
+      ExecStop=/var/lib/homelab-ingress-gateway/rules.sh stop
+      ExecStopPost=/var/lib/homelab-ingress-gateway/rules.sh stop
+
+      [Install]
+      WantedBy=multi-user.target
+
+- name: Validate the unit before activating exact forwarding rules
+  ansible.builtin.command:
+    argv: [/usr/bin/systemd-analyze, verify, /etc/systemd/system/homelab-ingress-gateway.service]
+  changed_when: false
+
+- name: Admit forwarding on this ingress worker
+  ansible.builtin.systemd_service:
+    name: homelab-ingress-gateway.service
+    daemon_reload: true
+    enabled: true
+    state: started
+
+- name: Record the exact forwarding endpoint
+  ansible.builtin.set_fact:
+    homelab_result:
+      vip: "{{ stage.vip }}"
+      gateway: "{{ stage.local }}"

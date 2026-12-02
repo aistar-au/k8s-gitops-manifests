@@ -1,0 +1,66 @@
+---
+- name: Plan the exact enrolled prerequisite bootstrap
+  homelab_bootstrap_request: &bootstrap_request
+    profile: "{{ launch.data.profile }}"
+    target: "{{ bootstrap_host }}"
+    machine: "{{ bootstrap_machine }}"
+    role: "{{ bootstrap_role }}"
+    inputs: "{{ bootstrap_inputs }}"
+    endpoints: "{{ {bootstrap_host: launch.data.hosts[bootstrap_host]} }}"
+    needs_apply: "{{ bootstrap_needs_apply }}"
+  register: bootstrap_preparation
+  no_log: true
+
+- name: Publish and sign only a required or interrupted bootstrap stage
+  when: bootstrap_preparation.data.dispatch
+  block:
+    - ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0700'
+      loop: ["{{ bootstrap_preparation.data.key | dirname }}", "{{ bootstrap_preparation.data.request | dirname }}"]
+    - name: Create a private bootstrap signer for this physical enrollment
+      ansible.builtin.command:
+        argv: [/usr/bin/ssh-keygen, -q, -t, ed25519, -N, '', -f, "{{ bootstrap_preparation.data.key }}"]
+        creates: "{{ bootstrap_preparation.data.key }}"
+      no_log: true
+    - ansible.builtin.copy:
+        dest: "{{ bootstrap_preparation.data.request }}"
+        content: "{{ bootstrap_preparation.data.document }}"
+        mode: '0600'
+        force: false
+      no_log: true
+    - name: Sign only the bounded physical bootstrap receipt
+      ansible.builtin.command:
+        argv: [/usr/bin/ssh-keygen, -Y, sign, -f, "{{ bootstrap_preparation.data.key }}", -n,
+               homelab-deploy, "{{ bootstrap_preparation.data.request }}"]
+        creates: "{{ bootstrap_preparation.data.request }}.sig"
+      no_log: true
+    - homelab_bootstrap_request: *bootstrap_request
+      register: bootstrap_ready
+      no_log: true
+    - ansible.builtin.assert: {that: bootstrap_ready.data.ready}
+    - name: Record the bootstrap effect in the per-run report before dispatch
+      ansible.builtin.copy:
+        dest: "{{ homelab_work }}/report.json"
+        content: "{{ ((homelab_work + '/report.json') | homelab_private_json)
+          | combine({'effects': ((homelab_work + '/report.json') | homelab_private_json).effects + [bootstrap_role]}) | to_nice_json }}\n"
+        mode: '0600'
+      no_log: true
+    - ansible.builtin.set_fact:
+        stage_ticket: {data: "{{ bootstrap_ready.data.ticket }}", authority: "{{ bootstrap_ready.data.authority }}"}
+        stage_target: "{{ bootstrap_host }}"
+        bootstrap_authority: "{{ bootstrap_ready.data.authority }}"
+      no_log: true
+    - ansible.builtin.include_tasks: target_execute.yaml
+      vars:
+        context: {locks: "{{ {'toolchain': lookup('file', playbook_dir + '/kvm/toolchain.lock.json') | from_json} }}"}
+        job: {role: "{{ bootstrap_role }}", timeout: 600}
+        homelab_checkout: "{{ playbook_dir }}"
+    - name: Publish bootstrap completion only after authenticated target read-back
+      ansible.builtin.copy:
+        dest: "{{ bootstrap_ready.data.completed }}"
+        content: "{{ homelab_result | to_nice_json }}\n"
+        mode: '0600'
+        force: false
+      no_log: true

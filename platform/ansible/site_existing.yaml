@@ -1,0 +1,61 @@
+---
+- name: Require production names, certificate and media probe from the canonical YAML
+  ansible.builtin.assert:
+    that:
+      - site.production.keys() | difference(['canonical','fingerprint','resolver','vrid','dhcp_excluded']) | length == 0
+      - site.production.canonical is match(fqdn_pattern)
+      - site.production.resolver is not defined or site.production.resolver is match(fqdn_pattern)
+      - site.production.fingerprint is match('^[a-f0-9]{64}$')
+      - site.fqdn is match(fqdn_pattern)
+      - site.probe_path is match('^(?:/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)+$')
+      - site.http_prefix | default('') is match('^(?:/[a-zA-Z0-9_-]+)*$')
+      - site.file_sha256 is match('^[a-f0-9]{64}$') and site.range_sha256 is match('^[a-f0-9]{64}$')
+      - site.range_bytes is integer and 1 <= site.range_bytes <= 1048576
+      - site.receipt is not defined or site.receipt is match('^(?:/|~/).+')
+      - site.keys() | intersect(['vips','excluded_vips','failover','flux']) | length == 0
+      - not restore_published_vip or (serve_site and site.production.dhcp_excluded is true
+        and site.production.vrid is integer and 1 <= site.production.vrid <= 255)
+
+- name: Discover the address already published in DNS
+  ansible.builtin.include_tasks: vip_dns.yaml
+
+- name: Record the verified DNS before testing the VIP
+  homelab_verify_checkpoint:
+    fields:
+      site: {existing_dns: PASS, existing_https: NOT_TESTED}
+      reason: "Production HTTPS and media verification did not complete for {{ site.fqdn }}"
+  register: checkpoint_result
+  no_log: true
+
+- ansible.builtin.include_tasks: publish_checkpoint.yaml
+  vars: {checkpoint: "{{ checkpoint_result.data }}"}
+
+- name: Verify the existing production certificate and static media over the VIP
+  ansible.builtin.include_tasks: https.yaml
+  vars:
+    https_owners: "{{ {discovered_service_address: 'existing-production'} }}"
+    production_observation: true
+  when: not restore_published_vip
+
+- name: Retain the independent production evidence
+  ansible.builtin.set_fact:
+    production_proof: {existing_dns: PASS, existing_https: "{{ 'NOT_TESTED' if restore_published_vip else https_proof }}"}
+
+- name: Require the staging guests to be separate from the currently published VIP
+  ansible.builtin.include_tasks: apply_stage.yaml
+  vars:
+    job: {role: local_probe, targets: "{{ guests }}", timeout: 65,
+          args: {commands: [[/usr/sbin/ip, -j, address, show]], vip: "{{ discovered_service_address }}", owner: ""}}
+  when: serve_site and not restore_published_vip
+
+- name: Require separate staging clusters before changing their ingress workloads
+  when: serve_site and not restore_published_vip
+  block:
+    - ansible.builtin.include_tasks: apply_stage.yaml
+      vars:
+        control_guests: "{{ controls.values() | list }}"
+        job: {role: local_probe, targets: "{{ dict(control_guests | zip(control_guests | map('extract', guests))) }}",
+              args: {commands: [["{{ guest_bin }}/kubectl", "--kubeconfig={{ guest_admin }}", --request-timeout=10s,
+                                 -n, homelab-vrrp, get, daemonset, vrrp, --ignore-not-found, -o, name]]}}
+    - ansible.builtin.assert:
+        that: role_result.data.values() | map(attribute='stdout') | flatten | reject('equalto', '') | length == 0
