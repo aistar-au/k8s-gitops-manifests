@@ -1,4 +1,4 @@
-# gitops-manifests-kit
+# k8s-gitops-manifests
 
 Byte-verified vendored upstream Kubernetes manifests and isolated CI integration tests for GitOps controller and BGP control-plane validation.
 
