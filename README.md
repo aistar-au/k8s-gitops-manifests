@@ -1,6 +1,6 @@
-# gitops-manifests-kit
+# k8s-gitops-manifests
 
-Public, reusable Infrastructure-as-Code kit for an Ansible-managed Kubernetes platform: byte-verified upstream manifests, portable Ansible roles and fixtures, Kustomize gateway and application stacks, and disposable integration tests.
+Public, reusable Infrastructure-as-Code repository for an Ansible-managed Kubernetes platform: byte-verified upstream manifests, portable Ansible roles and fixtures, Kustomize gateway and application stacks, and disposable integration tests.
 
 ## Architecture
 
@@ -82,7 +82,7 @@ For portable Ansible checks, see [platform/README.md](platform/README.md#run-the
 
 ## Consuming a Release
 
-Pin an immutable commit SHA peeled from a verified release tag (for example `v0.2.0` or [v0.1.0](https://github.com/aistar-au/gitops-manifests-kit/tree/v0.1.0)) in your Git submodule or Flux `GitRepository` source. The example Flux graph ships suspended until you bind your own approved commit and enable each stage.
+Pin an immutable commit SHA peeled from a verified release tag (for example `v0.2.0` or [v0.1.0](https://github.com/aistar-au/k8s-gitops-manifests/tree/v0.1.0)) in your Git submodule or Flux `GitRepository` source. The example Flux graph ships suspended until you bind your own approved commit and enable each stage.
 
 ### Scope Boundaries
 
