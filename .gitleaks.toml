@@ -1,4 +1,4 @@
-title = "homelab-controller-kit"
+title = "k8s-gitops-manifests"
 
 [extend]
 useDefault = true
