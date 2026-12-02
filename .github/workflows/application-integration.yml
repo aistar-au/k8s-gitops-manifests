@@ -30,7 +30,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   jellyfin-transmission:
-    runs-on: ubuntu-latest
+    # kind does not support nested AppArmor enforcement; keep the tested host
+    # family explicit rather than inheriting Ubuntu 26.04 path-attached profiles.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       CI_CLUSTER: gitops-kit-applications
@@ -46,6 +48,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/application-bin" "$CI_EVIDENCE"
+          jq -n --arg os "$RUNNER_OS" --arg architecture "$RUNNER_ARCH" \
+            --arg image_os "${ImageOS:?}" --arg image_version "${ImageVersion:?}" \
+            --arg kernel "$(uname -r)" \
+            '{os:$os,architecture:$architecture,image_os:$image_os,image_version:$image_version,kernel:$kernel}' \
+            > "$CI_EVIDENCE/runner-version.json"
           bin="$RUNNER_TEMP/application-bin"
           fetch() {
             local url="$1" digest="$2" name="$3"
@@ -74,6 +81,7 @@ jobs:
           done
           test -z "$(yq -rN 'select(.kind == "Secret" or .kind == "PersistentVolume" or .kind == "PersistentVolumeClaim") | .kind' "$RUNNER_TEMP/application-fixture.yaml")"
           bash -n tests/kubernetes/applications/verify.sh
+          bash -n tests/kubernetes/applications/observe-transmission.sh
       - name: Create one-node kind and synthetic runtime credentials
         run: |
           set -euo pipefail
@@ -103,7 +111,7 @@ jobs:
           set +x
           mkdir -p "$CI_EVIDENCE"
           delete_failed=false
-          printf '%s\n' 'One-node disposable kind using actual pinned Jellyfin and LinuxServer Transmission bases. CI-only emptyDir storage and synthetic runtime credentials; Jellyfin /health and public API; Transmission HTTP 401/401/409, JSON-RPC 2.0 session_get, empty torrent_get and idle session_stats. DHT/PEX/LPD/UPnP and automatic torrent starts disabled. No torrents added, downloads, media playback, NFS, durable data, production authentication, ingress/TLS or live estate claims.' > "$CI_EVIDENCE/scope.txt"
+          printf '%s\n' 'One-node disposable kind on ubuntu-24.04 using actual pinned Jellyfin and LinuxServer Transmission bases. CI-only emptyDir storage and synthetic runtime credentials; Jellyfin /health and public API; Transmission HTTP 401/401/409, JSON-RPC 2.0 session_get, empty torrent_get and idle session_stats. DHT/PEX/LPD/UPnP and automatic torrent starts disabled. Observed AppArmor profile is diagnostic only; nested AppArmor enforcement is outside kind support. No torrents added, downloads, media playback, NFS, durable data, production authentication, ingress/TLS, AppArmor confinement or live estate claims.' > "$CI_EVIDENCE/scope.txt"
           if command -v kind >/dev/null && kind get clusters | grep -Fxq "$CI_CLUSTER"; then
             if command -v kubectl >/dev/null && [[ "$(kubectl config current-context 2>/dev/null)" == "kind-$CI_CLUSTER" ]]; then
               kubectl get events -A --sort-by=.lastTimestamp > "$CI_EVIDENCE/events.txt" 2>&1 || true
