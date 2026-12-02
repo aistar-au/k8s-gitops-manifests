@@ -7,6 +7,6 @@ metadata:
 spec:
   interval: 5m
   suspend: true
-  url: https://github.com/aistar-au/gitops-manifests-kit.git
+  url: https://github.com/aistar-au/k8s-gitops-manifests.git
   ref:
     tag: v0.2.0
