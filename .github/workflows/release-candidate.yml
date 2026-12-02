@@ -25,7 +25,7 @@ jobs:
     uses: ./.github/workflows/upstream-refresh.yml
   tag-tested-release:
     needs: [inventory, ansible, crds-and-flux, frr, calico-and-envoy, applications, upstream]
-    if: github.event_name == 'push' && github.repository == 'aistar-au/gitops-manifests-kit' && github.ref == 'refs/heads/release/v0.2.0-iac'
+    if: github.event_name == 'push' && github.repository == 'aistar-au/k8s-gitops-manifests' && github.ref == 'refs/heads/release/v0.2.0-iac'
     runs-on: ubuntu-latest
     permissions:
       contents: write
