@@ -11,7 +11,7 @@ Public, reusable Infrastructure-as-Code repository for a managed Kubernetes plat
 
 All addresses, domains, ASNs, and credentials in this repository are documentation-only examples. Consumers provide their own overlays, enrollment, secrets, and storage bindings.
 
-## Pinned Upstream Versions
+## Locked Upstream Versions
 
 Tracked in [PINNED_VERSIONS](k8s-yaml-manifest-init/manifests/upstream/PINNED_VERSIONS) and verified against [CHECKSUMS](k8s-yaml-manifest-init/manifests/upstream/CHECKSUMS):
 
@@ -30,7 +30,7 @@ Tracked in [PINNED_VERSIONS](k8s-yaml-manifest-init/manifests/upstream/PINNED_VE
 | [k8s-yaml-manifest-init/manifests/upstream/](k8s-yaml-manifest-init/manifests/upstream/) | Byte-verified upstream manifests and checksums for Calico, Envoy Gateway, Flux, cert-manager, and metrics-server. |
 | [kubernetes/](kubernetes/README.md) | 22 Kustomize roots covering controllers, Calico BGP, TLS, Envoy Gateway, Flux stages, CoreDNS, and applications. |
 | [platform/](platform/README.md) | Shareable Automation playbooks, roles, Jinja templates, verification keyrings, and offline/native regression fixtures. |
-| [kvm/releases.lock.json](kvm/releases.lock.json), [kvm/toolchain.lock.json](kvm/toolchain.lock.json), [kubernetes/images.lock.json](kubernetes/images.lock.json) | Pinned versions, artifact URLs, checksums, and container image digests. |
+| [kvm/releases.lock.json](kvm/releases.lock.json), [kvm/toolchain.lock.json](kvm/toolchain.lock.json), [kubernetes/images.lock.json](kubernetes/images.lock.json) | Version locks, artifact URLs, checksums, and container image digests. |
 | [tests/kubernetes/roots.yaml](tests/kubernetes/roots.yaml) | Inventory of all Kustomize roots and bootstrap inputs. |
 | [release/](release/COVERAGE.md) | Release metadata ([version.json](release/version.json)), source/YAML inventories ([source-scope.json](release/source-scope.json), [yaml-inventory.json](release/yaml-inventory.json)), and the [coverage contract](release/COVERAGE.md). |
 
@@ -41,12 +41,12 @@ The [release workflow](.github/workflows/release-candidate.yml) gates the `v0.2.
 | Workflow | What it verifies |
 | --- | --- |
 | [iac-validation.yml](.github/workflows/iac-validation.yml) | Source/YAML inventories, Jinja/YAML parsing, `actionlint`, `gitleaks`, Kustomize builds, and strict native + vendored-CRD schema checks. |
-| [automation-iac.yml](.github/workflows/automation-iac.yml) | Hash-locked automation Core `2.22.0`, playbook/task syntax, offline and native contract fixtures on Linux `amd64` and `arm64`, retired-path refusals, and source-archive digest preservation. |
+| [ansible-iac.yml](.github/workflows/ansible-iac.yml) | Hash-locked automation Core `2.22.0`, playbook/task syntax, offline and native contract fixtures on Linux `amd64` and `arm64`, retired-path refusals, and source-archive digest preservation. |
 | [kubernetes-integration.yml](.github/workflows/kubernetes-integration.yml) | Vendored CRD admission, server dry-run of all 22 Kustomize roots, cert-manager/Envoy/metrics readiness, disposable CA certificates, and Flux reconciliation/drift/pruning/refusal behavior. |
 | [bgp-integration.yml](.github/workflows/bgp-integration.yml) | Three-peer FRR lab verifying `/32` advertisement, Linux ECMP, withdrawal, and re-advertisement. |
 | [gateway-integration.yml](.github/workflows/gateway-integration.yml) | Three-node `kind` cluster with native Calico (no IPIP/VXLAN) and Envoy Gateway: cross-node static media traffic, host refusal, backend failover/recovery, and Prometheus/Blackbox probes. |
-| [application-integration.yml](.github/workflows/application-integration.yml) | Pinned Jellyfin and Transmission workloads in `kind`: health/public API, auth/CSRF refusal, and read-only JSON-RPC checks using synthetic runtime credentials. |
-| [upstream-refresh.yml](.github/workflows/upstream-refresh.yml) | Checksum and lock integrity verification plus upstream release checks (read-only; never auto-bumps pins). |
+| [application-integration.yml](.github/workflows/application-integration.yml) | Version-locked Jellyfin and Transmission workloads in `kind`: health/public API, auth/CSRF refusal, and read-only JSON-RPC checks using synthetic runtime credentials. |
+| [upstream-refresh.yml](.github/workflows/upstream-refresh.yml) | Checksum and lock integrity verification plus upstream release checks (read-only; never auto-upgrades versions). |
 
 ## Running Local Checks
 
@@ -82,12 +82,12 @@ For portable automation checks, see [platform/README.md](platform/README.md#run-
 
 ## Consuming a Release
 
-Pin an immutable commit SHA peeled from a verified release tag (for example `v0.2.0` or [v0.1.0](https://github.com/aistar-au/k8s-gitops-manifests/tree/v0.1.0)) in your Git submodule or Flux `GitRepository` source. The example Flux graph ships suspended until you bind your own approved commit and enable each stage.
+Reference an immutable commit SHA resolved from a verified release tag (for example `v0.2.0` or [v0.1.0](https://github.com/aistar-au/k8s-gitops-manifests/tree/v0.1.0)) in your Git submodule or Flux `GitRepository` source. The example Flux graph ships suspended until you bind your own approved commit and enable each stage.
 
 ### Scope Boundaries
 
 Public CI covers disposable containers and `kind` clusters only. Hardware provisioning, physical routing, live FRR/R4/K3s estates, NFS persistence, external DNS/ACME, and live recovery are **out of scope** for these public lanes—see [release/COVERAGE.md](release/COVERAGE.md) for exact boundaries.
 
-## Updating Upstream Pins
+## Upgrading Upstream Components
 
 Follow [GITOPS_UPSTREAM_PINS.md](k8s-yaml-manifest-init/manifests/upstream/GITOPS_UPSTREAM_PINS.md): update [PINNED_VERSIONS](k8s-yaml-manifest-init/manifests/upstream/PINNED_VERSIONS) and the relevant lockfiles, regenerate [CHECKSUMS](k8s-yaml-manifest-init/manifests/upstream/CHECKSUMS), update the inventory files if paths change, and verify all seven CI lanes pass on the resulting commit before tagging a release.
