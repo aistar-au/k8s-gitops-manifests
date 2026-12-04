@@ -4953,6 +4953,11 @@
       "classification": "public-export-gate-or-documentation"
     },
     {
+      "path": "ci/build-native.sh",
+      "sha256": "e1feb81853db5dfdc2340636390e0851a0afb0d76061c2aadd52028d40748e41",
+      "classification": "public-ci-manufacturing"
+    },
+    {
       "path": "ci/check-export.py",
       "sha256": "87b3eabf6b78c47c7b8ba37105feb9bd78f2525e90349991339f303388c90ae7",
       "classification": "public-export-gate-or-documentation"

@@ -10,7 +10,8 @@ umask 077
 [[ "$ID/$VERSION_ID" == Debian/13 || "$ID/$VERSION_ID" == debian/13 ]]
 [[ ${CI_DEBIAN_SNAPSHOT:-} =~ ^https://snapshot[.]debian[.]org/archive/debian/[0-9]{8}T[0-9]{6}Z$ ]]
 snapshot=${CI_DEBIAN_SNAPSHOT##*/}
-mkdir -p /build/kit /output
+export RUNNER_TEMP=/build/temporary
+mkdir -p /build/kit /output "$RUNNER_TEMP"
 cp -a /src/. /build/kit/
 cd /build/kit/platform
 libvirt_work=
