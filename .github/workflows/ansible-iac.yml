@@ -11,6 +11,10 @@ on:
         description: Publish completed attested bundles as revision-addressed prereleases
         type: boolean
         default: false
+      golden_from_libvirt_revision:
+        description: Full SHA of a published libvirt bundle to reuse for a golden-only build
+        type: string
+        default: ''
   pull_request:
     paths: ['platform/**', 'kvm/**', 'k8s-yaml-manifest-init/manifests/upstream/**', '.github/workflows/ansible-iac.yml']
   push:
@@ -107,20 +111,53 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1; Node 24
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Verify and stage the previously published guest package closure
+        if: ${{ inputs.golden_from_libvirt_revision != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIBVIRT_REVISION: ${{ inputs.golden_from_libvirt_revision }}
+        run: |
+          set -euo pipefail
+          [[ "$LIBVIRT_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$LIBVIRT_REVISION" "$GITHUB_SHA"
+          git diff --exit-code "$LIBVIRT_REVISION" "$GITHUB_SHA" -- \
+            kvm/toolchain.lock.json platform/kvm/toolchain.lock.json platform/ci/package-bundles.sh
+          input="$RUNNER_TEMP/qualified-libvirt"
+          mkdir -m 700 "$input"
+          gh release download "kit-libvirt-debian13-amd64-$LIBVIRT_REVISION" --repo "$GITHUB_REPOSITORY" \
+            --dir "$input" --pattern CHECKSUMS --pattern CHECKSUMS.sig --pattern allowed_signers \
+            --pattern guest-packages.tar.gz
+          cd "$input"
+          gh attestation verify CHECKSUMS --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ansible-iac.yml" \
+            --source-digest "$LIBVIRT_REVISION" --deny-self-hosted-runners
+          ssh-keygen -Y verify -f allowed_signers -I release-ci -n kit-libvirt-artifact \
+            -s CHECKSUMS.sig < CHECKSUMS
+          grep -Ex '[a-f0-9]{64}  [.]\/guest-packages[.]tar[.]gz' CHECKSUMS > guest-checksum
+          test "$(wc -l < guest-checksum)" -eq 1
+          sha256sum --strict -c guest-checksum
       - name: Build and test the public locked source without host devices
         id: manufacture
         env:
           BUILDER_IMAGE: debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+          LIBVIRT_REVISION: ${{ inputs.golden_from_libvirt_revision }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/native-libvirt"
           mkdir -m 700 "$out"
           snapshot=$(jq -er '.debian_kvm.snapshot' kvm/toolchain.lock.json)
+          reuse=()
+          if [[ -n "$LIBVIRT_REVISION" ]]; then
+            reuse+=(--env "CI_LIBVIRT_REVISION=$LIBVIRT_REVISION"
+              --mount "type=bind,src=$RUNNER_TEMP/qualified-libvirt,dst=/qualified-libvirt,readonly")
+          fi
           docker pull --platform linux/amd64 "$BUILDER_IMAGE"
           if ! docker run --rm --platform linux/amd64 \
             --env CI_ARCH=amd64 --env CI_DEBIAN_SNAPSHOT="$snapshot" --env GITHUB_ACTIONS=true --env ANSIBLE_NOCOLOR=1 \
             --env CI_REVISION="$GITHUB_SHA" --env CI_BUILDER_IMAGE="$BUILDER_IMAGE" \
+            "${reuse[@]}" \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/src,readonly" \
             --mount "type=bind,src=$out,dst=/output" "$BUILDER_IMAGE" bash /src/platform/ci/build-native.sh \
             2>&1 | tee "$RUNNER_TEMP/native-build.log"; then
@@ -143,8 +180,10 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           BUILD_OUTCOME: ${{ steps.manufacture.outcome }}
+          LIBVIRT_REVISION: ${{ inputs.golden_from_libvirt_revision }}
         run: |
           for bundle in libvirt golden; do
+            if [[ "$bundle" == libvirt && -n "$LIBVIRT_REVISION" ]]; then continue; fi
             scope="$RUNNER_TEMP/native-libvirt/$bundle"
             if [[ ! -x "$RUNNER_TEMP/native-libvirt" ]]; then
               echo '::error::The hosted runner cannot traverse the manufacturing output mount.'

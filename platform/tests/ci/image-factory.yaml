@@ -61,9 +61,10 @@
         dest: "{{ image_work }}/download.yaml"
         mode: '0600'
         content: >-
-          {{ ([check_image | combine({'failed_when': check_image.failed_when | replace('uid != 0', 'uid != ' + uid)}),
+          {{ ([check_image | combine({'failed_when': check_image.failed_when | replace('uid != 0', 'uid != ' + uid),
+              'timeout': 120}),
                verify_gpg,
-               download_image | combine({'ansible.builtin.get_url': download_options})]) | to_nice_yaml }}
+               download_image | combine({'ansible.builtin.get_url': download_options, 'timeout': 600})]) | to_nice_yaml }}
       vars:
         download_options: "{{ download_image['ansible.builtin.get_url'] | dict2items
           | rejectattr('key', 'in', ['owner', 'group']) | items2dict }}"

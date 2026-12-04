@@ -144,7 +144,7 @@
         state: directory
         mode: '0700'
     - ansible.builtin.copy:
-        src: /output/libvirt/guest-packages.tar.gz
+        src: "{{ lookup('env', 'CI_GUEST_PACKAGES') }}"
         dest: "{{ stage.package_dir }}/packages.tar.gz"
         mode: '0600'
     - ansible.builtin.unarchive:
@@ -179,7 +179,7 @@
           - golden_check.results[4].stdout == 'enabled'
     - ansible.builtin.set_fact:
         bake_machine_id: "{{ golden_check.results[2].stdout }}"
-    - name: Seal all disposable CI identity and per-instance state before shutdown
+    - name: Seal disposable CI identity and schedule shutdown in the same authenticated session
       ansible.builtin.shell:
         cmd: |
           set -eu
@@ -189,12 +189,8 @@
           test ! -e /etc/kubernetes/admin.conf
           test ! -e /etc/kubernetes/pki/ca.key
           sync
+          /usr/bin/systemd-run --on-active=3s /usr/bin/systemctl poweroff
       changed_when: true
-    - name: Shut down the sealed disposable image
-      ansible.builtin.command:
-        argv: [/usr/sbin/shutdown, -h, now]
-      async: 10
-      poll: 0
 
 - name: Boot a writable clone of the exact compressed sealed image
   hosts: localhost
@@ -315,7 +311,8 @@
       ansible.builtin.copy:
         dest: /output/golden/golden-build.json
         mode: '0644'
-        content: "{{ {'source_revision': lookup('env', 'CI_REVISION'), 'boot_ssh': 'PASS',
+        content: "{{ {'source_revision': lookup('env', 'CI_REVISION'),
+          'guest_packages_revision': lookup('env', 'CI_LIBVIRT_REVISION'), 'boot_ssh': 'PASS',
           'guest_configuration': 'PASS', 'containerd': baked.results[0].stdout,
           'kubelet': baked.results[1].stdout, 'image_sha256': published_golden.stat.checksum,
           'machine_id_present_before_seal': true, 'instance_identity_sealed': true,
