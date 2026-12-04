@@ -15,7 +15,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ansible-iac-${{ github.workflow }}-${{ github.ref }}
+  group: ansible-iac-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && inputs.manufacture && github.sha || github.ref }}
   cancel-in-progress: true
 jobs:
   portable:
