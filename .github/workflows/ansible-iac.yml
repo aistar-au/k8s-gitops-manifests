@@ -7,6 +7,10 @@ on:
         description: Build and attest locked libvirt in a disposable Debian container
         type: boolean
         default: false
+      publish:
+        description: Publish completed attested bundles as revision-addressed prereleases
+        type: boolean
+        default: false
   pull_request:
     paths: ['platform/**', 'kvm/**', 'k8s-yaml-manifest-init/manifests/upstream/**', '.github/workflows/ansible-iac.yml']
   push:
@@ -96,7 +100,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
-      contents: read
+      contents: write
       id-token: write
       attestations: write
     steps:
@@ -105,6 +109,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Build and test the public locked source without host devices
+        id: manufacture
         env:
           BUILDER_IMAGE: debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
         run: |
@@ -119,21 +124,90 @@ jobs:
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/src,readonly" \
             --mount "type=bind,src=$out,dst=/output" "$BUILDER_IMAGE" bash /src/platform/ci/build-native.sh \
             2>&1 | tee "$RUNNER_TEMP/native-build.log"; then
-            # Publish task identity without embedding module arguments or cloud-init data.
-            task=$(awk '/^TASK \[/ { last=$0 } /^fatal:|^ERROR!|^\[ERROR\]/ { print last; exit }' "$RUNNER_TEMP/native-build.log")
-            printf '::error::Public manufacture failed. %s\n' "${task:-Inspect native-build.log for the failing build command.}"
-            cp "$RUNNER_TEMP/native-build.log" "$out/native-build.log"
+            # Clear rescued failures after a successful recap. Never publish task arguments.
+            location=$(awk '
+              /^KIT_PHASE / { phase=substr($0,11); task=""; failure="" }
+              /^TASK \[/ { task=$0 }
+              /^(fatal:|ERROR!|\[ERROR\])/ { failure=task }
+              /unreachable=0[[:space:]]+failed=0[[:space:]]/ { failure="" }
+              END { print phase, failure }
+            ' "$RUNNER_TEMP/native-build.log")
+            printf '::error::Public manufacture failed. %s\n' "$location"
             exit 1
           fi
-          (cd "$out"; sha256sum --strict -c CHECKSUMS)
-      - name: Authenticate the public build outputs using the workflow identity
+      - name: Verify each completed bundle before attestation
+        id: bundles
+        if: ${{ !cancelled() }}
+        env:
+          BUILD_OUTCOME: ${{ steps.manufacture.outcome }}
+        run: |
+          for bundle in libvirt golden; do
+            scope="$RUNNER_TEMP/native-libvirt/$bundle"
+            if [[ ! -r "$scope/CHECKSUMS" || ! -r "$scope/CHECKSUMS.sig" || ! -r "$scope/allowed_signers" ]]; then
+              if [[ "$BUILD_OUTCOME" == success ]]; then
+                printf '::error::Successful manufacture did not provide a complete %s bundle.\n' "$bundle"
+                exit 1
+              fi
+              continue
+            fi
+            (
+              cd "$scope"
+              ssh-keygen -Y verify -f allowed_signers -I release-ci -n kit-libvirt-artifact -s CHECKSUMS.sig < CHECKSUMS
+              sha256sum --strict -c CHECKSUMS
+            )
+            printf '%s=true\n' "$bundle" >> "$GITHUB_OUTPUT"
+          done
+      - name: Authenticate the completed libvirt bundle using the workflow identity
+        id: attest_libvirt
+        if: ${{ !cancelled() && steps.bundles.outputs.libvirt == 'true' }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ runner.temp }}/native-libvirt/*
+          subject-path: ${{ runner.temp }}/native-libvirt/libvirt/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2; Node 24
-        if: always()
+        if: ${{ !cancelled() && steps.attest_libvirt.outcome == 'success' }}
         with:
           name: libvirt-debian13-amd64-${{ github.sha }}
-          path: ${{ runner.temp }}/native-libvirt
+          path: ${{ runner.temp }}/native-libvirt/libvirt
           if-no-files-found: error
+          retention-days: 14
+      - name: Authenticate the independently booted golden image using the workflow identity
+        id: attest_golden
+        if: ${{ !cancelled() && steps.bundles.outputs.golden == 'true' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/native-libvirt/golden/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2; Node 24
+        if: ${{ !cancelled() && steps.attest_golden.outcome == 'success' }}
+        with:
+          name: golden-debian13-amd64-${{ github.sha }}
+          path: ${{ runner.temp }}/native-libvirt/golden
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish only successfully attested revision-addressed bundles
+        if: ${{ !cancelled() && inputs.publish }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LIBVIRT_ATTESTED: ${{ steps.attest_libvirt.outcome == 'success' }}
+          GOLDEN_ATTESTED: ${{ steps.attest_golden.outcome == 'success' }}
+        run: |
+          publish() {
+            local bundle=$1 tag="kit-$1-debian13-amd64-$GITHUB_SHA"
+            if gh release view "$tag" --json url --jq .url >/dev/null 2>&1; then
+              printf 'Existing published bundle retained. %s\n' "$tag"
+              return
+            fi
+            gh release create "$tag" "$RUNNER_TEMP/native-libvirt/$bundle/"* \
+              --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "KIT $bundle for Debian 13 amd64 ($GITHUB_SHA)" \
+              --notes "Attested by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. See the signed scope asset for qualification details."
+          }
+          if [[ "$LIBVIRT_ATTESTED" == true ]]; then publish libvirt; fi
+          if [[ "$GOLDEN_ATTESTED" == true ]]; then publish golden; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2; Node 24
+        if: ${{ failure() }}
+        with:
+          name: native-build-diagnostics-${{ github.sha }}
+          path: ${{ runner.temp }}/native-build.log
+          if-no-files-found: ignore
           retention-days: 14

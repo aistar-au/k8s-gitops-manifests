@@ -15,15 +15,23 @@ mkdir -p /build/kit /output "$RUNNER_TEMP"
 cp -a /src/. /build/kit/
 chown -R 0:0 /build/kit
 cd /build/kit/platform
-libvirt_work=
-finish() {
-    if [[ -n "$libvirt_work" && -f "$libvirt_work/build/meson-logs/testlog.txt" ]]; then
-        cp "$libvirt_work/build/meson-logs/testlog.txt" /output/upstream-tests.log
-    fi
-    find /output -maxdepth 1 -type f -exec chmod 0644 {} +
-    chmod 0755 /output
+seal() {
+    local bundle=$1 key
+    key=$(mktemp -d "$RUNNER_TEMP/artifact-key.XXXXXXXX")
+    # Consumers pin this disposable public key from the workflow attestation.
+    ssh-keygen -q -t ed25519 -N '' -f "$key/ed25519"
+    printf 'release-ci namespaces="kit-libvirt-artifact" %s\n' "$(cat "$key/ed25519.pub")" > "$bundle/allowed_signers"
+    bash /src/.github/scripts/hash-evidence.sh "$bundle"
+    ssh-keygen -Y sign -f "$key/ed25519" -n kit-libvirt-artifact "$bundle/CHECKSUMS"
+    ssh-keygen -Y verify -f "$bundle/allowed_signers" -I release-ci -n kit-libvirt-artifact \
+        -s "$bundle/CHECKSUMS.sig" < "$bundle/CHECKSUMS"
+    (cd "$bundle"; sha256sum --strict -c CHECKSUMS)
+    rm -f -- "$key/ed25519" "$key/ed25519.pub"
+    rmdir -- "$key"
+    find "$bundle" -maxdepth 1 -type f -exec chmod 0644 {} +
+    chmod 0755 "$bundle"
 }
-trap finish EXIT
+printf '%s\n' 'KIT_PHASE Snapshot dependencies and locked Ansible controller'
 printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/%s/ trixie main\ndeb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/%s/ trixie-security main\n' "$snapshot" "$snapshot" > /etc/apt/sources.list
 rm -f /etc/apt/sources.list.d/debian.sources
 printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
@@ -58,32 +66,33 @@ from libvirt_contract import libvirt_source_contract
 print('/var/cache/homelab-libvirt-build/' + libvirt_source_contract(json.loads(Path('kvm/toolchain.lock.json').read_text()))['sha256'])
 PY
 )
+printf '%s\n' 'KIT_PHASE Build and test libvirt'
 /build/controller/bin/ansible-playbook -i localhost, tests/ci/native-build.yaml
 test -s "$libvirt_work/build/meson-logs/testlog.txt"
+cp "$libvirt_work/build/meson-logs/testlog.txt" /output/upstream-tests.log
 prefix="$libvirt_work/staging/opt/homelab/libvirt/12.9.0"
 LD_LIBRARY_PATH="$prefix/lib" "$prefix/bin/virsh" --version > /output/staged-virsh-version
 getconf GNU_LIBC_VERSION > /output/glibc-version
 export CI_LIBVIRT_PREFIX="$prefix"
+printf '%s\n' 'KIT_PHASE Resolve and verify Debian package closures'
 bash ci/package-bundles.sh
+mkdir -m 0700 /output/libvirt
+mv -- /output/*.tar.gz /output/*.json /output/build-packages.tsv /output/libvirt-runtime-roots \
+    /output/staged-virsh-version /output/glibc-version /output/upstream-tests.log /output/libvirt/
+printf '%s\n' 'Public Debian 13 amd64 source compilation, upstream Meson tests and signed-snapshot package closures. Native KVM, AppArmor enforcement, promotion and hardware qualification were not tested.' > /output/libvirt/scope
+printf '%s\n' 'KIT_PHASE Sign the completed libvirt bundle'
+seal /output/libvirt
+
+printf '%s\n' 'KIT_PHASE Exercise synthetic encrypted backup recovery'
 export CI_BACKUP_EVIDENCE="$RUNNER_TEMP/backup-evidence"
 mkdir -m 700 "$CI_BACKUP_EVIDENCE"
 /build/controller/bin/ansible-playbook -i localhost, tests/ci/backup-verify.yaml
-cp "$CI_BACKUP_EVIDENCE/result.json" /output/backup-restore.json
+mkdir -m 0700 /output/golden
+cp "$CI_BACKUP_EVIDENCE/result.json" /output/golden/backup-restore.json
 export CI_IMAGE_WORK CI_IMAGE_DISTRO=debian CI_IMAGE_ARCH=amd64
 CI_IMAGE_WORK=$(mktemp -d "$RUNNER_TEMP/homelab-image.XXXXXXXX")
+printf '%s\n' 'KIT_PHASE Bake and independently boot the golden image'
 /build/controller/bin/ansible-playbook -i localhost, tests/ci/golden-factory.yaml
-printf '%s\n' 'Public Debian 13 amd64 source compilation, upstream Meson tests, closed signed-snapshot OS bundles, synthetic backup restore and sealed common-runtime image boot under bounded TCG. No host devices, native KVM, AppArmor enforcement, private inputs or live cluster qualification.' > /output/scope
-finish
-trap - EXIT
-# This disposable artifact key is authenticated by the workflow's Sigstore
-# attestation. Consumers must independently pin its public bytes; never TOFU it.
-ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/artifact-ed25519"
-printf 'release-ci namespaces="kit-libvirt-artifact" %s\n' "$(cat "$RUNNER_TEMP/artifact-ed25519.pub")" > /output/allowed_signers
-bash /src/.github/scripts/hash-evidence.sh /output
-ssh-keygen -Y sign -f "$RUNNER_TEMP/artifact-ed25519" -n kit-libvirt-artifact /output/CHECKSUMS
-ssh-keygen -Y verify -f /output/allowed_signers -I release-ci -n kit-libvirt-artifact \
-  -s /output/CHECKSUMS.sig < /output/CHECKSUMS
-cat /output/CHECKSUMS
-sha256sum /output/allowed_signers
-rm -f "$RUNNER_TEMP/artifact-ed25519" "$RUNNER_TEMP/artifact-ed25519.pub"
-chmod 0644 /output/CHECKSUMS /output/CHECKSUMS.sig /output/allowed_signers
+printf '%s\n' 'The sealed Debian image and its independent clone booted under TCG with a preconfigured common runtime. Native KVM and physical-site workload qualification were not tested.' > /output/golden/scope
+printf '%s\n' 'KIT_PHASE Sign the independently booted golden image'
+seal /output/golden

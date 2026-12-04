@@ -3959,9 +3959,10 @@
       "path": "tests/ci/image-factory.yaml",
       "classification": "test-source",
       "transforms": [
-        "allow exact pinned disposable Debian CI container root"
+        "allow exact pinned disposable Debian CI container root",
+        "isolate fixture inputs from the reused image task variables"
       ],
-      "sha256": "fe8988f14c88fc10d67325051674655fc24c81218f73c6e0ea0bdfd2eb3c501d",
+      "sha256": "b273c64cf4c07e68508af84ea3a781ceb7a546520af2f5f562b369e7dd36296b",
       "validation": [
         "yaml-parse",
         "ansible-syntax-if-playbook-or-task"
@@ -4956,7 +4957,7 @@
     },
     {
       "path": "ci/build-native.sh",
-      "sha256": "51b9cd6007566fa446327df99b5f09ebd1c7491693b3d2499d33f2ad4e2de71f",
+      "sha256": "f995d55d7e1c5b6031969008b65679a066a53c3e77f003a7acfaecce5f4b2bfa",
       "classification": "public-ci-manufacturing"
     },
     {
@@ -5006,7 +5007,7 @@
     },
     {
       "path": "tests/ci/golden-factory.yaml",
-      "sha256": "54f88b8315872a4954de390900f3f6d43451523687f33021b1c018047cf9863a",
+      "sha256": "48dd62f37e130f3b7db33ae08f8a91ce52a7adaad37996391c86a2631d49824f",
       "classification": "public-ci-manufacturing"
     }
   ],
