@@ -50,7 +50,7 @@ DEBIAN_FRONTEND=noninteractive "${apt_safe[@]}" -y --no-remove --no-install-reco
 dpkg-query -W -f '${binary:Package}\t${Version}\n' > /output/build-packages.tsv
 export KIT_CONTROLLER_DIR=/build/controller KIT_CONTROLLER_PYTHON=/usr/bin/python3
 bash ci/install-controller.sh
-tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf /output/controller-runtime.tar.gz -C /build/controller/share/homelab .
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf /output/controller-runtime.tar.gz -C /build/controller share/homelab
 libvirt_work=$(/build/controller/bin/python -IB - <<'PY'
 import json, sys
 from pathlib import Path
