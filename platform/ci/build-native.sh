@@ -82,6 +82,9 @@ mv -- /output/*.tar.gz /output/*.json /output/build-packages.tsv /output/libvirt
 printf '%s\n' 'Public Debian 13 amd64 source compilation, upstream Meson tests and signed-snapshot package closures. Native KVM, AppArmor enforcement, promotion and hardware qualification were not tested.' > /output/libvirt/scope
 printf '%s\n' 'KIT_PHASE Sign the completed libvirt bundle'
 seal /output/libvirt
+# The source role makes the payload parent private inside the container.
+# Let the hosted runner traverse the mount after the public bundle is sealed.
+chmod 0755 /output
 
 printf '%s\n' 'KIT_PHASE Exercise synthetic encrypted backup recovery'
 export CI_BACKUP_EVIDENCE="$RUNNER_TEMP/backup-evidence"

@@ -119,19 +119,22 @@ jobs:
           snapshot=$(jq -er '.debian_kvm.snapshot' kvm/toolchain.lock.json)
           docker pull --platform linux/amd64 "$BUILDER_IMAGE"
           if ! docker run --rm --platform linux/amd64 \
-            --env CI_ARCH=amd64 --env CI_DEBIAN_SNAPSHOT="$snapshot" --env GITHUB_ACTIONS=true \
+            --env CI_ARCH=amd64 --env CI_DEBIAN_SNAPSHOT="$snapshot" --env GITHUB_ACTIONS=true --env ANSIBLE_NOCOLOR=1 \
             --env CI_REVISION="$GITHUB_SHA" --env CI_BUILDER_IMAGE="$BUILDER_IMAGE" \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/src,readonly" \
             --mount "type=bind,src=$out,dst=/output" "$BUILDER_IMAGE" bash /src/platform/ci/build-native.sh \
             2>&1 | tee "$RUNNER_TEMP/native-build.log"; then
             # Clear rescued failures after a successful recap. Never publish task arguments.
             location=$(awk '
-              /^KIT_PHASE / { phase=substr($0,11); task=""; failure="" }
+              /^KIT_PHASE / { phase=substr($0,11); task=""; failure=""; error="" }
               /^TASK \[/ { task=$0 }
-              /^(fatal:|ERROR!|\[ERROR\])/ { failure=task }
-              /unreachable=0[[:space:]]+failed=0[[:space:]]/ { failure="" }
-              END { print phase, failure }
+              /^fatal:/ { failure=task }
+              /^(ERROR!|\[ERROR\])/ { failure=task; error=$0 }
+              /unreachable=0[[:space:]]+failed=0[[:space:]]/ { failure=""; error="" }
+              END { print phase, (failure == "" ? task : failure), substr(error,1,380) }
             ' "$RUNNER_TEMP/native-build.log")
+            location=${location//$'\r'/}
+            location=${location//%/%25}
             printf '::error::Public manufacture failed. %s\n' "$location"
             exit 1
           fi
@@ -143,6 +146,10 @@ jobs:
         run: |
           for bundle in libvirt golden; do
             scope="$RUNNER_TEMP/native-libvirt/$bundle"
+            if [[ ! -x "$RUNNER_TEMP/native-libvirt" ]]; then
+              echo '::error::The hosted runner cannot traverse the manufacturing output mount.'
+              exit 1
+            fi
             if [[ ! -r "$scope/CHECKSUMS" || ! -r "$scope/CHECKSUMS.sig" || ! -r "$scope/allowed_signers" ]]; then
               if [[ "$BUILD_OUTCOME" == success ]]; then
                 printf '::error::Successful manufacture did not provide a complete %s bundle.\n' "$bundle"
