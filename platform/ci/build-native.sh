@@ -29,7 +29,7 @@ printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
 chmod 0755 /usr/sbin/policy-rc.d
 apt_safe=(apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::AllowInsecureRepositories=false)
 "${apt_safe[@]}" update
-DEBIAN_FRONTEND=noninteractive "${apt_safe[@]}" -y --no-remove --no-install-recommends install python3 python3-venv ca-certificates curl git
+DEBIAN_FRONTEND=noninteractive "${apt_safe[@]}" -y --no-remove --no-install-recommends install python3 python3-venv ca-certificates curl git openssh-client
 mapfile -t packages < <(/usr/bin/python3 -IB - <<'PY'
 import json
 from pathlib import Path
@@ -38,8 +38,7 @@ roots = dict(lock['build_packages'])
 roots.update({name: version for name, version in lock['debian_kvm']['host'].items()
               if not name.startswith('libvirt') and name != 'ifupdown2'})
 roots['apparmor'] = lock['build_packages']['libapparmor-dev']
-for name in ('age', 'openssl'):
-    roots[name] = lock['packages'][name]
+roots['age'] = lock['packages']['age']
 for name, version in sorted(roots.items()):
     print(name + '=' + version)
 PY
@@ -69,5 +68,13 @@ cp "$CI_BACKUP_EVIDENCE/result.json" /output/backup-restore.json
 printf '%s\n' 'Debian 13 amd64 source compilation, upstream Meson tests and staged payload only. No host devices, KVM, AppArmor enforcement, service promotion, private inputs or live deployment qualification.' > /output/scope
 finish
 trap - EXIT
+# This disposable artifact key is authenticated by the workflow's Sigstore
+# attestation. Consumers must independently pin its public bytes; never TOFU it.
+ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/artifact-ed25519"
+printf 'release-ci namespaces="kit-libvirt-artifact" %s\n' "$(cat "$RUNNER_TEMP/artifact-ed25519.pub")" > /output/allowed_signers
 bash /src/.github/scripts/hash-evidence.sh /output
-chmod 0644 /output/CHECKSUMS
+ssh-keygen -Y sign -f "$RUNNER_TEMP/artifact-ed25519" -n kit-libvirt-artifact /output/CHECKSUMS
+ssh-keygen -Y verify -f /output/allowed_signers -I release-ci -n kit-libvirt-artifact \
+  -s /output/CHECKSUMS.sig < /output/CHECKSUMS
+rm -f "$RUNNER_TEMP/artifact-ed25519" "$RUNNER_TEMP/artifact-ed25519.pub"
+chmod 0644 /output/CHECKSUMS /output/CHECKSUMS.sig /output/allowed_signers
