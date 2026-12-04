@@ -113,11 +113,18 @@ jobs:
           mkdir -m 700 "$out"
           snapshot=$(jq -er '.debian_kvm.snapshot' kvm/toolchain.lock.json)
           docker pull --platform linux/amd64 "$BUILDER_IMAGE"
-          docker run --rm --platform linux/amd64 \
+          if ! docker run --rm --platform linux/amd64 \
             --env CI_ARCH=amd64 --env CI_DEBIAN_SNAPSHOT="$snapshot" --env GITHUB_ACTIONS=true \
             --env CI_REVISION="$GITHUB_SHA" --env CI_BUILDER_IMAGE="$BUILDER_IMAGE" \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/src,readonly" \
-            --mount "type=bind,src=$out,dst=/output" "$BUILDER_IMAGE" bash /src/platform/ci/build-native.sh
+            --mount "type=bind,src=$out,dst=/output" "$BUILDER_IMAGE" bash /src/platform/ci/build-native.sh \
+            2>&1 | tee "$RUNNER_TEMP/native-build.log"; then
+            # Publish task identity without embedding module arguments or cloud-init data.
+            task=$(awk '/^TASK \[/ { last=$0 } /^fatal:|^ERROR!|^\[ERROR\]/ { print last; exit }' "$RUNNER_TEMP/native-build.log")
+            printf '::error::Public manufacture failed. %s\n' "${task:-Inspect native-build.log for the failing build command.}"
+            cp "$RUNNER_TEMP/native-build.log" "$out/native-build.log"
+            exit 1
+          fi
           (cd "$out"; sha256sum --strict -c CHECKSUMS)
       - name: Authenticate the public build outputs using the workflow identity
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

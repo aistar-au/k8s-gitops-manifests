@@ -2176,6 +2176,15 @@
       ]
     },
     {
+      "path": "platform/tests/ci/golden-factory.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
       "path": "platform/tests/ci/iac-plan.yaml",
       "category": "ansible-source-or-fixture",
       "checks": [
