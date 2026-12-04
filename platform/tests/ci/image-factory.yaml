@@ -36,7 +36,7 @@
           - ansible_system == 'Linux'
           - image_distro in ['debian', 'ubuntu']
           - (image_arch == 'amd64' and ansible_architecture == 'x86_64') or (image_arch == 'arm64' and ansible_architecture == 'aarch64')
-          - uid | int != 0
+          - uid | int != 0 or lookup('env', 'CI_BUILDER_IMAGE') is match('^debian@sha256:[a-f0-9]{64}$')
     - name: Check the scratch directory without following links
       ansible.builtin.stat:
         path: "{{ image_work }}"

@@ -30,7 +30,8 @@ printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
 chmod 0755 /usr/sbin/policy-rc.d
 apt_safe=(apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::AllowInsecureRepositories=false)
 "${apt_safe[@]}" update
-DEBIAN_FRONTEND=noninteractive "${apt_safe[@]}" -y --no-remove --no-install-recommends install python3 python3-venv ca-certificates curl git openssh-client
+DEBIAN_FRONTEND=noninteractive "${apt_safe[@]}" -y --no-remove --no-install-recommends install python3 python3-venv ca-certificates curl git openssh-client jq
+bash ci/package-bundles.sh
 mapfile -t packages < <(/usr/bin/python3 -IB - <<'PY'
 import json
 from pathlib import Path
@@ -49,6 +50,7 @@ DEBIAN_FRONTEND=noninteractive "${apt_safe[@]}" -y --no-remove --no-install-reco
 dpkg-query -W -f '${binary:Package}\t${Version}\n' > /output/build-packages.tsv
 export KIT_CONTROLLER_DIR=/build/controller KIT_CONTROLLER_PYTHON=/usr/bin/python3
 bash ci/install-controller.sh
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf /output/controller-runtime.tar.gz -C /build/controller/share/homelab .
 libvirt_work=$(/build/controller/bin/python -IB - <<'PY'
 import json, sys
 from pathlib import Path
@@ -66,7 +68,10 @@ export CI_BACKUP_EVIDENCE="$RUNNER_TEMP/backup-evidence"
 mkdir -m 700 "$CI_BACKUP_EVIDENCE"
 /build/controller/bin/ansible-playbook -i localhost, tests/ci/backup-verify.yaml
 cp "$CI_BACKUP_EVIDENCE/result.json" /output/backup-restore.json
-printf '%s\n' 'Debian 13 amd64 source compilation, upstream Meson tests and staged payload only. No host devices, KVM, AppArmor enforcement, service promotion, private inputs or live deployment qualification.' > /output/scope
+export CI_IMAGE_WORK CI_IMAGE_DISTRO=debian CI_IMAGE_ARCH=amd64
+CI_IMAGE_WORK=$(mktemp -d "$RUNNER_TEMP/homelab-image.XXXXXXXX")
+/build/controller/bin/ansible-playbook -i localhost, tests/ci/golden-factory.yaml
+printf '%s\n' 'Public Debian 13 amd64 source compilation, upstream Meson tests, closed signed-snapshot OS bundles, synthetic backup restore and sealed common-runtime image boot under bounded TCG. No host devices, native KVM, AppArmor enforcement, private inputs or live cluster qualification.' > /output/scope
 finish
 trap - EXIT
 # This disposable artifact key is authenticated by the workflow's Sigstore
@@ -77,5 +82,7 @@ bash /src/.github/scripts/hash-evidence.sh /output
 ssh-keygen -Y sign -f "$RUNNER_TEMP/artifact-ed25519" -n kit-libvirt-artifact /output/CHECKSUMS
 ssh-keygen -Y verify -f /output/allowed_signers -I release-ci -n kit-libvirt-artifact \
   -s /output/CHECKSUMS.sig < /output/CHECKSUMS
+cat /output/CHECKSUMS
+sha256sum /output/allowed_signers
 rm -f "$RUNNER_TEMP/artifact-ed25519" "$RUNNER_TEMP/artifact-ed25519.pub"
 chmod 0644 /output/CHECKSUMS /output/CHECKSUMS.sig /output/allowed_signers

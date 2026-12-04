@@ -1,0 +1,296 @@
+---
+- import_playbook: image-factory.yaml
+
+- name: Bake only common runtime state into a disposable public Debian image
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    work: "{{ lookup('env', 'CI_IMAGE_WORK') }}"
+    checkout: "{{ playbook_dir }}/../.."
+    releases: "{{ lookup('file', checkout + '/kvm/releases.lock.json') | from_json }}"
+    kubernetes: "{{ releases.kubernetes.keys() | first }}"
+    containerd: "{{ releases.containerd.keys() | first }}"
+    runtime_pins: "{{ releases.kubernetes[kubernetes].amd64 | combine(releases.containerd[containerd].amd64,
+      releases.runc[releases.runc.keys() | first].amd64, releases.cni[releases.cni.keys() | first].amd64,
+      releases.crictl[releases.crictl.keys() | first].amd64) }}"
+  tasks:
+    - ansible.builtin.assert:
+        that:
+          - lookup('env', 'GITHUB_ACTIONS') == 'true'
+          - lookup('env', 'CI_IMAGE_DISTRO') == 'debian'
+          - lookup('env', 'CI_IMAGE_ARCH') == 'amd64'
+          - work is match('^' + (lookup('env', 'RUNNER_TEMP') | regex_escape) + '/homelab-image[.][A-Za-z0-9]+$')
+    - name: Generate disposable guest client and authenticated host identities
+      ansible.builtin.command:
+        argv: [ssh-keygen, -q, -t, ed25519, -N, '', -f, "{{ work }}/{{ item }}"]
+        creates: "{{ work }}/{{ item }}"
+      loop: [client-key, host-key]
+      no_log: true
+    - ansible.builtin.file:
+        path: "{{ work }}/runtime"
+        state: directory
+        mode: '0700'
+    - name: Acquire common guest runtime from the existing locked binary pins
+      ansible.builtin.get_url:
+        url: "{{ item.value.url }}"
+        dest: "{{ work }}/runtime/{{ item.key }}"
+        checksum: "sha256:{{ item.value.sha256 }}"
+        mode: '0600'
+        timeout: 180
+        use_netrc: false
+      loop: "{{ runtime_pins | dict2items }}"
+    - name: Inject only disposable CI host identity and public login identity
+      ansible.builtin.copy:
+        dest: "{{ work }}/user-data"
+        mode: '0600'
+        content: |
+          #cloud-config
+          disable_root: false
+          ssh_pwauth: false
+          users:
+            - name: root
+              lock_passwd: true
+              ssh_authorized_keys:
+                - {{ lookup('file', work + '/client-key.pub') }}
+          ssh_keys:
+            ed25519_private: |
+          {{ lookup('file', work + '/host-key') | indent(4, true) }}
+            ed25519_public: {{ lookup('file', work + '/host-key.pub') }}
+    - name: Use a fresh cloud-init instance identity for each proof boot
+      ansible.builtin.copy:
+        dest: "{{ work }}/meta-data"
+        mode: '0600'
+        content: "instance-id: kit-golden-bake\nlocal-hostname: kit-golden\n"
+    - name: Pin SSH to the injected host key without agent or TOFU
+      ansible.builtin.copy:
+        dest: "{{ work }}/known_hosts"
+        mode: '0600'
+        content: "[127.0.0.1]:2222 {{ lookup('file', work + '/host-key.pub') }}\n"
+    - name: Create the disposable NoCloud seed with the existing native tool
+      ansible.builtin.command:
+        argv: [genisoimage, -quiet, -output, "{{ work }}/seed.iso", -volid, cidata, -joliet, -rock,
+          "{{ work }}/user-data", "{{ work }}/meta-data"]
+    - name: Expand the standalone bake disk without a mutable backing image
+      ansible.builtin.command:
+        argv: [qemu-img, resize, "{{ work }}/output/base.qcow2", 12G]
+    - name: Start the isolated bake VM with bounded TCG and loopback-only SSH
+      ansible.builtin.command:
+        argv: [qemu-system-x86_64, -machine, q35, -accel, tcg, -cpu, max, -smp, '2', -m, '3072',
+          -display, none, -no-reboot, -daemonize, -pidfile, "{{ work }}/qemu.pid",
+          -serial, "file:{{ work }}/serial.log", -drive, "file={{ work }}/output/base.qcow2,if=virtio,format=qcow2",
+          -drive, "file={{ work }}/seed.iso,media=cdrom,readonly=on", -netdev, 'user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22',
+          -device, 'virtio-net-pci,netdev=net0']
+    - ansible.builtin.add_host:
+        name: kit-golden
+        groups: [golden_bake]
+        ansible_host: 127.0.0.1
+        ansible_port: 2222
+        ansible_user: root
+        ansible_ssh_private_key_file: "{{ work }}/client-key"
+        ansible_ssh_common_args: "-o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={{ work }}/known_hosts -o GlobalKnownHostsFile=/dev/null"
+        ansible_python_interpreter: /usr/bin/python3
+        work: "{{ work }}"
+        runtime_pins: "{{ runtime_pins }}"
+        kubernetes_version: "{{ kubernetes }}"
+        containerd_version: "{{ containerd }}"
+        pause_image: "{{ releases.deployment_images['registry.k8s.io/pause:3.10.2'] }}"
+    - name: Reuse the production common runtime tasks without per-instance admission or cluster bootstrap
+      ansible.builtin.copy:
+        dest: "{{ work }}/common-runtime.yaml"
+        mode: '0600'
+        content: "{{ common_tasks | to_nice_yaml }}"
+      vars:
+        original: "{{ lookup('file', checkout + '/ansible/roles/guest_runtime/tasks/main.yml') | from_yaml }}"
+        first_name: Prepare versioned native runtime directories
+        last_name: Enable kubelet for kubeadm and reboot
+        names: "{{ original | selectattr('name', 'defined') | map(attribute='name') | list }}"
+        common_tasks: >-
+          {%- set out = [] -%}
+          {%- for task in original -%}
+          {%- if task.name is defined and names.index(task.name) >= names.index(first_name) and names.index(task.name) <= names.index(last_name) -%}
+          {%- if task.name == 'Configure pinned containerd runtime' -%}
+          {%- set _ = out.append(task | combine({'ansible.builtin.template': task['ansible.builtin.template'] | combine({'src': checkout + '/ansible/roles/guest_runtime/templates/containerd.toml.j2'})})) -%}
+          {%- else -%}{%- set _ = out.append(task) -%}{%- endif -%}
+          {%- endif -%}{%- endfor -%}{{ out }}
+
+- name: Configure and verify a reusable Kubernetes runtime with no cluster credentials
+  hosts: golden_bake
+  gather_facts: false
+  vars:
+    guest_runtime_root: /opt/homelab/guest-runtime
+    guest_bin: /opt/homelab/guest-runtime/bin
+    kubeadm_directory: /etc/kubernetes
+    stage:
+      package_dir: /var/cache/kit-golden
+      binaries: [kubeadm, kubelet, kubectl, runc]
+      pause: "{{ pause_image }}"
+      artifact_files: >-
+        {%- set out = {} -%}{%- for name,pin in runtime_pins.items() -%}
+        {%- set _ = out.update({name:{'path':work + '/runtime/' + name,'sha256':pin.sha256}}) -%}
+        {%- endfor -%}{{ out }}
+  tasks:
+    - ansible.builtin.wait_for_connection:
+        timeout: 600
+        sleep: 5
+    - name: Require successful completion of image initialization
+      ansible.builtin.command:
+        argv: [cloud-init, status, --wait]
+      changed_when: false
+    - ansible.builtin.file:
+        path: "{{ stage.package_dir }}"
+        state: directory
+        mode: '0700'
+    - ansible.builtin.copy:
+        src: /output/guest-packages.tar.gz
+        dest: "{{ stage.package_dir }}/packages.tar.gz"
+        mode: '0600'
+    - ansible.builtin.unarchive:
+        src: "{{ stage.package_dir }}/packages.tar.gz"
+        dest: "{{ stage.package_dir }}"
+        remote_src: true
+    - name: Install the public signed-snapshot dependency closure without repository access
+      ansible.builtin.shell:
+        cmd: 'apt-get -y --no-remove --no-install-recommends install ./[a-z0-9]*.deb'
+        chdir: "{{ stage.package_dir }}"
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+    - name: Execute the reused production persistent runtime tasks
+      ansible.builtin.include_tasks: "{{ work }}/common-runtime.yaml"
+    - name: Read independently installed runtime and fresh machine identity
+      ansible.builtin.command:
+        argv: "{{ item }}"
+      loop:
+        - ["{{ guest_bin }}/containerd", --version]
+        - ["{{ guest_bin }}/kubelet", --version]
+        - [/usr/bin/cat, /etc/machine-id]
+        - [/usr/bin/systemctl, is-active, containerd.service]
+        - [/usr/bin/systemctl, is-enabled, kubelet.service]
+      register: golden_check
+      changed_when: false
+    - ansible.builtin.assert:
+        that:
+          - "('v' + containerd_version) in golden_check.results[0].stdout.split()"
+          - golden_check.results[1].stdout == 'Kubernetes ' + kubernetes_version
+          - golden_check.results[2].stdout is match('^[a-f0-9]{32}$')
+          - golden_check.results[3].stdout == 'active'
+          - golden_check.results[4].stdout == 'enabled'
+    - name: Run an independent no-change convergence of the common runtime
+      ansible.builtin.include_tasks: "{{ work }}/common-runtime.yaml"
+    - ansible.builtin.set_fact:
+        bake_machine_id: "{{ golden_check.results[2].stdout }}"
+    - name: Record actual boot, runtime and independent repeat evidence
+      ansible.builtin.copy:
+        dest: /output/golden-build.json
+        mode: '0644'
+        content: "{{ {'source_revision': lookup('env', 'CI_REVISION'), 'boot_ssh': 'PASS',
+          'guest_configuration': 'PASS', 'independent_common_runtime_repeat': 'PASS',
+          'containerd': golden_check.results[0].stdout, 'kubelet': golden_check.results[1].stdout,
+          'machine_id_present_before_seal': true, 'instance_identity_sealed': true,
+          'fresh_clone_unique_identity': 'NOT_TESTED', 'native_KVM': 'NOT_TESTED',
+          'cluster_qualification': 'NOT_TESTED'} | to_nice_json }}\n"
+      delegate_to: localhost
+    - name: Seal all disposable CI identity and per-instance state before shutdown
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          cloud-init clean --logs --machine-id --seed
+          rm -f /etc/ssh/ssh_host_* /root/.ssh/authorized_keys /var/lib/dbus/machine-id
+          rm -rf /var/cache/kit-golden /var/lib/cloud/instances /var/lib/cloud/instance
+          test ! -e /etc/kubernetes/admin.conf
+          test ! -e /etc/kubernetes/pki/ca.key
+          sync
+      changed_when: true
+    - name: Shut down the sealed disposable image
+      ansible.builtin.command:
+        argv: [/usr/sbin/shutdown, -h, now]
+      async: 10
+      poll: 0
+
+- name: Reboot the sealed image with an independent cloud-init identity
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    work: "{{ lookup('env', 'CI_IMAGE_WORK') }}"
+  tasks:
+    - name: Wait until QEMU releases the sealed image
+      ansible.builtin.wait_for:
+        path: "{{ work }}/qemu.pid"
+        state: absent
+        timeout: 120
+    - ansible.builtin.copy:
+        dest: "{{ work }}/meta-data"
+        mode: '0600'
+        content: "instance-id: kit-golden-independent\nlocal-hostname: kit-golden\n"
+    - ansible.builtin.command:
+        argv: [genisoimage, -quiet, -output, "{{ work }}/seed.iso", -volid, cidata, -joliet, -rock,
+          "{{ work }}/user-data", "{{ work }}/meta-data"]
+    - ansible.builtin.command:
+        argv: [qemu-system-x86_64, -machine, q35, -accel, tcg, -cpu, max, -smp, '2', -m, '3072',
+          -display, none, -no-reboot, -daemonize, -pidfile, "{{ work }}/qemu.pid",
+          -serial, "file:{{ work }}/independent-serial.log", -drive, "file={{ work }}/output/base.qcow2,if=virtio,format=qcow2",
+          -drive, "file={{ work }}/seed.iso,media=cdrom,readonly=on", -netdev, 'user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22',
+          -device, 'virtio-net-pci,netdev=net0']
+
+- name: Require unique fresh identity and working preconfigured runtime after sealing
+  hosts: golden_bake
+  gather_facts: false
+  tasks:
+    - ansible.builtin.meta: reset_connection
+    - ansible.builtin.wait_for_connection:
+        timeout: 600
+        sleep: 5
+    - ansible.builtin.command:
+        argv: [cloud-init, status, --wait]
+      changed_when: false
+    - ansible.builtin.command:
+        argv: "{{ item }}"
+      loop:
+        - [/usr/bin/cat, /etc/machine-id]
+        - [/opt/homelab/guest-runtime/bin/kubelet, --version]
+        - [/usr/bin/systemctl, is-active, containerd.service]
+      register: independent_golden
+      changed_when: false
+    - ansible.builtin.assert:
+        that:
+          - independent_golden.results[0].stdout is match('^[a-f0-9]{32}$')
+          - independent_golden.results[0].stdout != bake_machine_id
+          - independent_golden.results[1].stdout == 'Kubernetes ' + kubernetes_version
+          - independent_golden.results[2].stdout == 'active'
+    - name: Update evidence only after actual independent fresh boot succeeds
+      ansible.builtin.copy:
+        dest: /output/golden-build.json
+        mode: '0644'
+        content: "{{ (lookup('file', '/output/golden-build.json') | from_json) | combine({'fresh_clone_unique_identity':'PASS'}) | to_nice_json }}\n"
+      delegate_to: localhost
+    - name: Seal the independently tested image again
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          cloud-init clean --logs --machine-id --seed
+          rm -f /etc/ssh/ssh_host_* /root/.ssh/authorized_keys /var/lib/dbus/machine-id
+          rm -rf /var/lib/cloud/instances /var/lib/cloud/instance
+          sync
+      changed_when: true
+    - ansible.builtin.command:
+        argv: [/usr/sbin/shutdown, -h, now]
+      async: 10
+      poll: 0
+
+- name: Publish only the independently booted and sealed standalone golden image
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    work: "{{ lookup('env', 'CI_IMAGE_WORK') }}"
+  tasks:
+    - ansible.builtin.wait_for:
+        path: "{{ work }}/qemu.pid"
+        state: absent
+        timeout: 120
+    - ansible.builtin.command:
+        argv: [qemu-img, check, -f, qcow2, "{{ work }}/output/base.qcow2"]
+      changed_when: false
+    - ansible.builtin.command:
+        argv: [qemu-img, convert, -f, qcow2, -O, qcow2, -c, "{{ work }}/output/base.qcow2", /output/golden-debian13-amd64.qcow2]
