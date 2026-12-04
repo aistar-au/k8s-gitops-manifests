@@ -4956,7 +4956,7 @@
     },
     {
       "path": "ci/build-native.sh",
-      "sha256": "21618949de794102120e7e1b840ef00c02f221ed3fcb5908f1e494ce82ae865f",
+      "sha256": "51b9cd6007566fa446327df99b5f09ebd1c7491693b3d2499d33f2ad4e2de71f",
       "classification": "public-ci-manufacturing"
     },
     {
@@ -5001,7 +5001,7 @@
     },
     {
       "path": "ci/package-bundles.sh",
-      "sha256": "afb4cec3e9134030b8c6b576ec8f148d251661b811b023b98bcb145ba56b7fb5",
+      "sha256": "28abd65d2ae069fca849c25933144a927648ef757985f9976142daa0db980d87",
       "classification": "public-ci-manufacturing"
     },
     {

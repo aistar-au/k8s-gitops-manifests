@@ -31,7 +31,6 @@ chmod 0755 /usr/sbin/policy-rc.d
 apt_safe=(apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::AllowInsecureRepositories=false)
 "${apt_safe[@]}" update
 DEBIAN_FRONTEND=noninteractive "${apt_safe[@]}" -y --no-remove --no-install-recommends install python3 python3-venv ca-certificates curl git openssh-client jq
-bash ci/package-bundles.sh
 mapfile -t packages < <(/usr/bin/python3 -IB - <<'PY'
 import json
 from pathlib import Path
@@ -64,6 +63,8 @@ test -s "$libvirt_work/build/meson-logs/testlog.txt"
 prefix="$libvirt_work/staging/opt/homelab/libvirt/12.9.0"
 LD_LIBRARY_PATH="$prefix/lib" "$prefix/bin/virsh" --version > /output/staged-virsh-version
 getconf GNU_LIBC_VERSION > /output/glibc-version
+export CI_LIBVIRT_PREFIX="$prefix"
+bash ci/package-bundles.sh
 export CI_BACKUP_EVIDENCE="$RUNNER_TEMP/backup-evidence"
 mkdir -m 700 "$CI_BACKUP_EVIDENCE"
 /build/controller/bin/ansible-playbook -i localhost, tests/ci/backup-verify.yaml

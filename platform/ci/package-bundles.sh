@@ -38,15 +38,29 @@ print(json.dumps({'schema': 1, 'kind': os.environ['BUNDLE_KIND'], 'architecture'
 PY
     cp "$work/files/package-lock.json" "/output/$kind-packages.json"
     (cd "$work/files"; sha256sum -- *.deb package-lock.json > SHA256SUMS)
-    tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf "/output/$kind-packages.tar.gz" -C "$work/files" .
+    (cd "$work/files"; tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf "/output/$kind-packages.tar.gz" -- ./*.deb package-lock.json SHA256SUMS)
 }
 bundle python python3 python3-apt python3-venv python3-pip ca-certificates openssh-client
-# The source-built libvirt prefix supplies libvirt itself. This set contains
-# external ELF dependencies and native provider tools, never a distro daemon.
+# Resolve external ELF dependencies from the actual compiled payload; compiler
+# libraries and services are not inferred from the CI installed-state database.
+[[ ${CI_LIBVIRT_PREFIX:-} == /var/cache/homelab-libvirt-build/*/staging/opt/homelab/libvirt/12.9.0 ]]
+external="$RUNNER_TEMP/libvirt-runtime-roots"
+: > "$external"
+while IFS= read -r -d '' object; do
+    while IFS= read -r library; do
+        [[ "$library" == "$CI_LIBVIRT_PREFIX"/* ]] && continue
+        owner=$(dpkg-query -S "$(readlink -f "$library")")
+        name=${owner%%: /*}
+        printf '%s\n' "${name%:amd64}" >> "$external"
+    done < <(LD_LIBRARY_PATH="$CI_LIBVIRT_PREFIX/lib" ldd "$object" 2>/dev/null |
+        awk '$2 == "=>" && $3 ~ /^\// {print $3} $1 ~ /^\// {print $1}' || true)
+done < <(find "$CI_LIBVIRT_PREFIX" -type f \( -perm /111 -o -name '*.so*' \) -print0)
+mapfile -t external_roots < <(sort -u "$external")
+[[ ${#external_roots[@]} -gt 8 ]]
+cp "$external" /output/libvirt-runtime-roots
+# The prefix supplies libvirt itself, never install a distro libvirt daemon.
 bundle host qemu-system-x86 qemu-utils ovmf genisoimage apparmor network-manager \
-    bridge-utils iproute2 dnsmasq-base nftables nfs-common libnl-3-200 libnl-route-3-200 \
-    libxml2 libglib2.0-0t64 libgnutls30t64 libyajl2 libnuma1 libpciaccess0 \
-    libapparmor1 libaudit1 libcap-ng0 libdevmapper1.02.1 libreadline8t64 libtirpc3t64
+    bridge-utils iproute2 dnsmasq-base nftables nfs-common "${external_roots[@]}"
 bundle guest python3 python3-apt gpgv conntrack ethtool iptables nfs-common socat
 # ifupdown2 is recovery material only; consumers must never activate it alongside NM.
 bundle rollback ifupdown2
