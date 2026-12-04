@@ -4954,7 +4954,7 @@
     },
     {
       "path": "ci/build-native.sh",
-      "sha256": "e1feb81853db5dfdc2340636390e0851a0afb0d76061c2aadd52028d40748e41",
+      "sha256": "0a03f276ae922e9ec214b928316b1e848f05b75caafbafec4a78b156a27779e8",
       "classification": "public-ci-manufacturing"
     },
     {

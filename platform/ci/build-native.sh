@@ -64,3 +64,4 @@ printf '%s\n' 'Debian 13 amd64 source compilation, upstream Meson tests and stag
 finish
 trap - EXIT
 bash /src/.github/scripts/hash-evidence.sh /output
+chmod 0644 /output/CHECKSUMS
