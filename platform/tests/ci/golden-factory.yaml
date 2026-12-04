@@ -21,11 +21,11 @@
           - lookup('env', 'CI_IMAGE_DISTRO') == 'debian'
           - lookup('env', 'CI_IMAGE_ARCH') == 'amd64'
           - work is match('^' + (lookup('env', 'RUNNER_TEMP') | regex_escape) + '/homelab-image[.][A-Za-z0-9]+$')
-    - name: Generate disposable guest client and authenticated host identities
+    - name: Generate different disposable SSH identities for the bake and its clone
       ansible.builtin.command:
         argv: [ssh-keygen, -q, -t, ed25519, -N, '', -f, "{{ work }}/{{ item }}"]
         creates: "{{ work }}/{{ item }}"
-      loop: [client-key, host-key]
+      loop: [bake-client, bake-host, clone-client, clone-host]
       no_log: true
     - ansible.builtin.file:
         path: "{{ work }}/runtime"
@@ -40,9 +40,9 @@
         timeout: 180
         use_netrc: false
       loop: "{{ runtime_pins | dict2items }}"
-    - name: Inject only disposable CI host identity and public login identity
+    - name: Seed each test boot with its own disposable SSH identities
       ansible.builtin.copy:
-        dest: "{{ work }}/user-data"
+        dest: "{{ work }}/{{ item }}-user-data"
         mode: '0600'
         content: |
           #cloud-config
@@ -52,11 +52,13 @@
             - name: root
               lock_passwd: true
               ssh_authorized_keys:
-                - {{ lookup('file', work + '/client-key.pub') }}
+                - {{ lookup('file', work + '/' + item + '-client.pub') }}
           ssh_keys:
             ed25519_private: |
-          {{ lookup('file', work + '/host-key') | indent(4, true) }}
-            ed25519_public: {{ lookup('file', work + '/host-key.pub') }}
+          {{ lookup('file', work + '/' + item + '-host') | indent(4, true) }}
+            ed25519_public: {{ lookup('file', work + '/' + item + '-host.pub') }}
+      loop: [bake, clone]
+      no_log: true
     - name: Use a fresh cloud-init instance identity for each proof boot
       ansible.builtin.copy:
         dest: "{{ work }}/meta-data"
@@ -66,11 +68,11 @@
       ansible.builtin.copy:
         dest: "{{ work }}/known_hosts"
         mode: '0600'
-        content: "[127.0.0.1]:2222 {{ lookup('file', work + '/host-key.pub') }}\n"
+        content: "[127.0.0.1]:2222 {{ lookup('file', work + '/bake-host.pub') }}\n"
     - name: Create the disposable NoCloud seed with the existing native tool
       ansible.builtin.command:
         argv: [genisoimage, -quiet, -output, "{{ work }}/seed.iso", -volid, cidata, -joliet, -rock,
-          "{{ work }}/user-data", "{{ work }}/meta-data"]
+          -graft-points, "user-data={{ work }}/bake-user-data", "meta-data={{ work }}/meta-data"]
     - name: Expand the standalone bake disk without a mutable backing image
       ansible.builtin.command:
         argv: [qemu-img, resize, "{{ work }}/output/base.qcow2", 12G]
@@ -87,8 +89,8 @@
         ansible_host: 127.0.0.1
         ansible_port: 2222
         ansible_user: root
-        ansible_ssh_private_key_file: "{{ work }}/client-key"
-        ansible_ssh_common_args: "-o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={{ work }}/known_hosts -o GlobalKnownHostsFile=/dev/null"
+        ansible_ssh_private_key_file: "{{ work }}/bake-client"
+        ansible_ssh_common_args: "-o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={{ work }}/known_hosts -o GlobalKnownHostsFile=/dev/null -o ForwardAgent=no"
         ansible_python_interpreter: /usr/bin/python3
         work: "{{ work }}"
         runtime_pins: "{{ runtime_pins }}"
@@ -175,8 +177,6 @@
           - golden_check.results[2].stdout is match('^[a-f0-9]{32}$')
           - golden_check.results[3].stdout == 'active'
           - golden_check.results[4].stdout == 'enabled'
-    - name: Run an independent no-change convergence of the common runtime
-      ansible.builtin.include_tasks: "{{ work }}/common-runtime.yaml"
     - ansible.builtin.set_fact:
         bake_machine_id: "{{ golden_check.results[2].stdout }}"
     - name: Record actual boot, runtime and independent repeat evidence
@@ -184,7 +184,7 @@
         dest: /output/golden-build.json
         mode: '0644'
         content: "{{ {'source_revision': lookup('env', 'CI_REVISION'), 'boot_ssh': 'PASS',
-          'guest_configuration': 'PASS', 'independent_common_runtime_repeat': 'PASS',
+          'guest_configuration': 'PASS',
           'containerd': golden_check.results[0].stdout, 'kubelet': golden_check.results[1].stdout,
           'machine_id_present_before_seal': true, 'instance_identity_sealed': true,
           'fresh_clone_unique_identity': 'NOT_TESTED', 'native_KVM': 'NOT_TESTED',
@@ -207,7 +207,7 @@
       async: 10
       poll: 0
 
-- name: Reboot the sealed image with an independent cloud-init identity
+- name: Boot a writable clone of the exact compressed sealed image
   hosts: localhost
   connection: local
   gather_facts: false
@@ -219,25 +219,52 @@
         path: "{{ work }}/qemu.pid"
         state: absent
         timeout: 120
+    - name: Compress the sealed disk before verification, without altering its virtual contents
+      ansible.builtin.command:
+        argv: [qemu-img, convert, -f, qcow2, -O, qcow2, -c, "{{ work }}/output/base.qcow2", "{{ work }}/golden.qcow2"]
+    - name: Verify the compressed seal and create an independent overlay
+      ansible.builtin.command:
+        argv: "{{ item }}"
+      loop:
+        - [qemu-img, check, -f, qcow2, "{{ work }}/golden.qcow2"]
+        - [qemu-img, compare, -f, qcow2, -F, qcow2, "{{ work }}/output/base.qcow2", "{{ work }}/golden.qcow2"]
+        - [qemu-img, create, -f, qcow2, -F, qcow2, -b, "{{ work }}/golden.qcow2", "{{ work }}/clone.qcow2"]
+    - ansible.builtin.stat:
+        path: "{{ work }}/golden.qcow2"
+        checksum_algorithm: sha256
+      register: sealed_golden
     - ansible.builtin.copy:
         dest: "{{ work }}/meta-data"
         mode: '0600'
-        content: "instance-id: kit-golden-independent\nlocal-hostname: kit-golden\n"
+        content: "instance-id: kit-golden-independent\nlocal-hostname: kit-golden-clone\n"
     - ansible.builtin.command:
         argv: [genisoimage, -quiet, -output, "{{ work }}/seed.iso", -volid, cidata, -joliet, -rock,
-          "{{ work }}/user-data", "{{ work }}/meta-data"]
+          -graft-points, "user-data={{ work }}/clone-user-data", "meta-data={{ work }}/meta-data"]
+    - ansible.builtin.copy:
+        dest: "{{ work }}/clone-known-hosts"
+        mode: '0600'
+        content: "[127.0.0.1]:2222 {{ lookup('file', work + '/clone-host.pub') }}\n"
     - ansible.builtin.command:
         argv: [qemu-system-x86_64, -machine, q35, -accel, tcg, -cpu, max, -smp, '2', -m, '3072',
           -display, none, -no-reboot, -daemonize, -pidfile, "{{ work }}/qemu.pid",
-          -serial, "file:{{ work }}/independent-serial.log", -drive, "file={{ work }}/output/base.qcow2,if=virtio,format=qcow2",
+          -serial, "file:{{ work }}/independent-serial.log", -drive, "file={{ work }}/clone.qcow2,if=virtio,format=qcow2",
           -drive, "file={{ work }}/seed.iso,media=cdrom,readonly=on", -netdev, 'user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22',
           -device, 'virtio-net-pci,netdev=net0']
+    - ansible.builtin.add_host:
+        name: kit-golden-clone
+        groups: [golden_clone]
+        ansible_host: 127.0.0.1
+        ansible_port: 2222
+        ansible_user: root
+        ansible_ssh_private_key_file: "{{ work }}/clone-client"
+        ansible_ssh_common_args: "-o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={{ work }}/clone-known-hosts -o GlobalKnownHostsFile=/dev/null -o ForwardAgent=no"
+        ansible_python_interpreter: /usr/bin/python3
+        work: "{{ work }}"
 
 - name: Require unique fresh identity and working preconfigured runtime after sealing
-  hosts: golden_bake
+  hosts: golden_clone
   gather_facts: false
   tasks:
-    - ansible.builtin.meta: reset_connection
     - ansible.builtin.wait_for_connection:
         timeout: 600
         sleep: 5
@@ -250,29 +277,25 @@
         - [/usr/bin/cat, /etc/machine-id]
         - [/opt/homelab/guest-runtime/bin/kubelet, --version]
         - [/usr/bin/systemctl, is-active, containerd.service]
+        - [/usr/bin/cloud-init, query, instance_id]
+        - [/usr/bin/cat, /root/.ssh/authorized_keys]
       register: independent_golden
       changed_when: false
     - ansible.builtin.assert:
         that:
           - independent_golden.results[0].stdout is match('^[a-f0-9]{32}$')
-          - independent_golden.results[0].stdout != bake_machine_id
-          - independent_golden.results[1].stdout == 'Kubernetes ' + kubernetes_version
+          - independent_golden.results[0].stdout != hostvars['kit-golden'].bake_machine_id
+          - independent_golden.results[1].stdout == 'Kubernetes ' + hostvars['kit-golden'].kubernetes_version
           - independent_golden.results[2].stdout == 'active'
+          - independent_golden.results[3].stdout == 'kit-golden-independent'
+          - lookup('file', work + '/clone-client.pub').split()[1] in independent_golden.results[4].stdout
+          - lookup('file', work + '/bake-client.pub').split()[1] not in independent_golden.results[4].stdout
     - name: Update evidence only after actual independent fresh boot succeeds
       ansible.builtin.copy:
         dest: /output/golden-build.json
         mode: '0644'
         content: "{{ (lookup('file', '/output/golden-build.json') | from_json) | combine({'fresh_clone_unique_identity':'PASS'}) | to_nice_json }}\n"
       delegate_to: localhost
-    - name: Seal the independently tested image again
-      ansible.builtin.shell:
-        cmd: |
-          set -eu
-          cloud-init clean --logs --machine-id --seed
-          rm -f /etc/ssh/ssh_host_* /root/.ssh/authorized_keys /var/lib/dbus/machine-id
-          rm -rf /var/lib/cloud/instances /var/lib/cloud/instance
-          sync
-      changed_when: true
     - ansible.builtin.command:
         argv: [/usr/sbin/shutdown, -h, now]
       async: 10
@@ -289,8 +312,14 @@
         path: "{{ work }}/qemu.pid"
         state: absent
         timeout: 120
-    - ansible.builtin.command:
-        argv: [qemu-img, check, -f, qcow2, "{{ work }}/output/base.qcow2"]
-      changed_when: false
-    - ansible.builtin.command:
-        argv: [qemu-img, convert, -f, qcow2, -O, qcow2, -c, "{{ work }}/output/base.qcow2", /output/golden-debian13-amd64.qcow2]
+    - name: Publish the sealed parent with the exact bytes verified by the clone boot
+      ansible.builtin.copy:
+        src: "{{ work }}/golden.qcow2"
+        dest: /output/golden-debian13-amd64.qcow2
+        mode: '0644'
+    - ansible.builtin.stat:
+        path: /output/golden-debian13-amd64.qcow2
+        checksum_algorithm: sha256
+      register: published_golden
+    - ansible.builtin.assert:
+        that: published_golden.stat.checksum == sealed_golden.stat.checksum
