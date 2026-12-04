@@ -2,6 +2,11 @@ name: Public Ansible infrastructure checks
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      manufacture:
+        description: Build and attest locked libvirt in a disposable Debian container
+        type: boolean
+        default: false
   pull_request:
     paths: ['platform/**', 'kvm/**', 'k8s-yaml-manifest-init/manifests/upstream/**', '.github/workflows/ansible-iac.yml']
   push:
@@ -28,7 +33,7 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1; Node 24
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
@@ -79,10 +84,49 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/ansible-evidence"
           printf '%s\n' 'Synthetic local fixtures; hardware, physical routing, live ACME and production restore NOT_TESTED.' > "$RUNNER_TEMP/ansible-evidence/scope"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2; Node 24
         if: always()
         with:
           name: ansible-${{ matrix.os }}-${{ github.sha }}
           path: ${{ runner.temp }}/ansible-evidence
+          if-no-files-found: error
+          retention-days: 14
+  native-libvirt:
+    if: github.event_name == 'workflow_dispatch' && inputs.manufacture
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1; Node 24
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build and test the public locked source without host devices
+        env:
+          BUILDER_IMAGE: debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/native-libvirt"
+          mkdir -m 700 "$out"
+          snapshot=$(jq -er '.debian_kvm.snapshot' kvm/toolchain.lock.json)
+          docker pull --platform linux/amd64 "$BUILDER_IMAGE"
+          docker run --rm --platform linux/amd64 \
+            --env CI_ARCH=amd64 --env CI_DEBIAN_SNAPSHOT="$snapshot" --env GITHUB_ACTIONS=true \
+            --env CI_REVISION="$GITHUB_SHA" --env CI_BUILDER_IMAGE="$BUILDER_IMAGE" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/src,readonly" \
+            --mount "type=bind,src=$out,dst=/output" "$BUILDER_IMAGE" bash /src/platform/ci/build-native.sh
+          (cd "$out"; sha256sum --strict -c CHECKSUMS)
+      - name: Authenticate the public build outputs using the workflow identity
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/native-libvirt/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2; Node 24
+        if: always()
+        with:
+          name: libvirt-debian13-amd64-${{ github.sha }}
+          path: ${{ runner.temp }}/native-libvirt
           if-no-files-found: error
           retention-days: 14
