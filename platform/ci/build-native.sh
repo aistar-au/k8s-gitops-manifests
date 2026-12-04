@@ -13,6 +13,7 @@ snapshot=${CI_DEBIAN_SNAPSHOT##*/}
 export RUNNER_TEMP=/build/temporary
 mkdir -p /build/kit /output "$RUNNER_TEMP"
 cp -a /src/. /build/kit/
+chown -R 0:0 /build/kit
 cd /build/kit/platform
 libvirt_work=
 finish() {
