@@ -38,6 +38,8 @@ roots = dict(lock['build_packages'])
 roots.update({name: version for name, version in lock['debian_kvm']['host'].items()
               if not name.startswith('libvirt') and name != 'ifupdown2'})
 roots['apparmor'] = lock['build_packages']['libapparmor-dev']
+for name in ('age', 'openssl'):
+    roots[name] = lock['packages'][name]
 for name, version in sorted(roots.items()):
     print(name + '=' + version)
 PY
@@ -60,6 +62,10 @@ test -s "$libvirt_work/build/meson-logs/testlog.txt"
 prefix="$libvirt_work/staging/opt/homelab/libvirt/12.9.0"
 LD_LIBRARY_PATH="$prefix/lib" "$prefix/bin/virsh" --version > /output/staged-virsh-version
 getconf GNU_LIBC_VERSION > /output/glibc-version
+export CI_BACKUP_EVIDENCE="$RUNNER_TEMP/backup-evidence"
+mkdir -m 700 "$CI_BACKUP_EVIDENCE"
+/build/controller/bin/ansible-playbook -i localhost, tests/ci/backup-verify.yaml
+cp "$CI_BACKUP_EVIDENCE/result.json" /output/backup-restore.json
 printf '%s\n' 'Debian 13 amd64 source compilation, upstream Meson tests and staged payload only. No host devices, KVM, AppArmor enforcement, service promotion, private inputs or live deployment qualification.' > /output/scope
 finish
 trap - EXIT
