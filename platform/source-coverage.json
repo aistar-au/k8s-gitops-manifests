@@ -3958,8 +3958,11 @@
       "source_blob_sha1": "fa2ad31565f8c4a01572aece12bc93824d5a31e6",
       "path": "tests/ci/image-factory.yaml",
       "classification": "test-source",
-      "transforms": [],
-      "sha256": "d39b7bcf6e135ae52736dbd26b27d4a0689d92512b214f14ad3aaa2ea0d3b72d",
+      "transforms": [
+        "allow exact pinned disposable Debian CI container root",
+        "isolate fixture inputs from the reused image task variables"
+      ],
+      "sha256": "7403035f3e4368b9a0adf09c423b2cc1be4802dbe6b801b5906bac1d26f0f3f7",
       "validation": [
         "yaml-parse",
         "ansible-syntax-if-playbook-or-task"
@@ -4953,6 +4956,11 @@
       "classification": "public-export-gate-or-documentation"
     },
     {
+      "path": "ci/build-native.sh",
+      "sha256": "5f41ffc219918c876372447640fe8b738655ba0c422c0acbc0b9100e63090bbb",
+      "classification": "public-ci-manufacturing"
+    },
+    {
       "path": "ci/check-export.py",
       "sha256": "87b3eabf6b78c47c7b8ba37105feb9bd78f2525e90349991339f303388c90ae7",
       "classification": "public-export-gate-or-documentation"
@@ -4991,6 +4999,16 @@
       "path": "tests/public-syntax.yaml",
       "sha256": "c0937460ccf2907edd93a39b347854029189fa1ee18f348d6d2c85d19f5c261a",
       "classification": "public-export-gate-or-documentation"
+    },
+    {
+      "path": "ci/package-bundles.sh",
+      "sha256": "28abd65d2ae069fca849c25933144a927648ef757985f9976142daa0db980d87",
+      "classification": "public-ci-manufacturing"
+    },
+    {
+      "path": "tests/ci/golden-factory.yaml",
+      "sha256": "2b58cfcda3d8b7a8ad87ab8b0789fbd6adea9d22f2777f3889d7d071b3b1e1c1",
+      "classification": "public-ci-manufacturing"
     }
   ],
   "symlinks": {
