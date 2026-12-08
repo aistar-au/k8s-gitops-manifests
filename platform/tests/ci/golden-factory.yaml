@@ -160,9 +160,42 @@
         {%- set _ = out.update({name:{'path':work + '/runtime/' + name,'sha256':pin.sha256}}) -%}
         {%- endfor -%}{{ out }}
   tasks:
-    - ansible.builtin.wait_for_connection:
-        timeout: 600
-        sleep: 5
+    - name: Require authenticated SSH readiness on the disposable bake VM
+      block:
+        - ansible.builtin.wait_for_connection:
+            timeout: 600
+            sleep: 5
+      rescue:
+        - name: Read a bounded guest boot console window on the build controller
+          ansible.builtin.command:
+            argv: [/usr/bin/tail, -c, '65536', "{{ work }}/serial.log"]
+            expand_argument_vars: false
+          delegate_to: localhost
+          vars:
+            ansible_connection: local
+            ansible_python_interpreter: "{{ ansible_playbook_python }}"
+          register: bake_console
+          changed_when: false
+          failed_when: false
+          no_log: true
+        - name: Report recognized boot progress markers without releasing console bytes
+          ansible.builtin.debug:
+            msg:
+              serial_read_exit: "{{ bake_console.rc | default(1) }}"
+              serial_characters: "{{ bake_console.stdout | default('') | length }}"
+              boot_markers: >-
+                {%- set console = bake_console.stdout | default('') | lower -%}
+                {%- set markers = ['bdsdxe', 'no bootable', 'access denied', 'gnu grub',
+                    'loading linux', 'linux version', 'kernel panic', 'x86-64-v3',
+                    'systemd[1]', 'cloud-init', 'openssh'] -%}
+                {%- set detected = [] -%}
+                {%- for marker in markers if marker in console -%}
+                {%- set _ = detected.append(marker) -%}
+                {%- endfor -%}
+                {{ detected }}
+        - name: Fail manufacturing when the bake VM cannot complete authenticated SSH readiness
+          ansible.builtin.fail:
+            msg: "The disposable bake VM did not complete authenticated SSH readiness after {{ ansible_failed_result.elapsed | default('the configured timeout') }} seconds."
     - name: Require successful completion of image initialization
       ansible.builtin.command:
         argv: [cloud-init, status, --wait]

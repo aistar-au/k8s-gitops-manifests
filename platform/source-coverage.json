@@ -5007,7 +5007,7 @@
     },
     {
       "path": "tests/ci/golden-factory.yaml",
-      "sha256": "4f7d16cccc29f04ff49e267f43e7de53bb4734c9028395acbf7220bf33aec4ae",
+      "sha256": "4094f5d08162c07be46349069b9ed9870dbbf5f14a609ccb185f81650fca3e98",
       "classification": "public-ci-manufacturing"
     }
   ],
