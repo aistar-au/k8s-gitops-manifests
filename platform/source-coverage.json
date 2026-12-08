@@ -1933,7 +1933,7 @@
       "path": "ansible/roles/kvm_guest/tasks/define.yml",
       "classification": "reusable-source",
       "transforms": [],
-      "sha256": "ca2559197750993ad4b54d31eec3b2469d6a11ac702d817d905950c7d7b2a5ec",
+      "sha256": "32f5317c4126c7353b4e007e0738f9b35f9fc459c0428b8a92b33d44d2f0ed3a",
       "validation": [
         "yaml-parse",
         "ansible-syntax-if-playbook-or-task"
@@ -4957,7 +4957,7 @@
     },
     {
       "path": "ci/build-native.sh",
-      "sha256": "8c03135fdf64b7ead4945842437c810f4e80ec16a56615e9ef816b7d6a370d17",
+      "sha256": "f4887acfd47b8b9e0d6a0f61db1a06998418c55f1cb59376d8290412b2b2c7a5",
       "classification": "public-ci-manufacturing"
     },
     {

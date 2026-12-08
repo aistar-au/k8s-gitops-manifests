@@ -61,12 +61,18 @@ else:
                   if not name.startswith('libvirt') and name != 'ifupdown2'})
     roots['apparmor'] = lock['build_packages']['libapparmor-dev']
 roots['age'] = lock['packages']['age']
+# Debian APT can authenticate its archives with sqv; the cloud-image role explicitly needs gpgv.
+roots['gpgv'] = lock['debian_kvm']['guest']['gpgv']
 for name, version in sorted(roots.items()):
     print(name + '=' + version)
 PY
 )
 [[ ${#packages[@]} -ge 4 ]]
 DEBIAN_FRONTEND=noninteractive "${apt_safe[@]}" -y --no-remove --no-install-recommends install "${packages[@]}"
+# Fail before image acquisition if the explicitly locked verifier is unavailable.
+test -x /usr/bin/gpgv
+test "$(dpkg-query -W -f='${Version}' gpgv)" = "$(jq -er '.debian_kvm.guest.gpgv' kvm/toolchain.lock.json)"
+/usr/bin/gpgv --version
 export KIT_CONTROLLER_DIR=/build/controller KIT_CONTROLLER_PYTHON=/usr/bin/python3
 bash ci/install-controller.sh
 build_libvirt() {
