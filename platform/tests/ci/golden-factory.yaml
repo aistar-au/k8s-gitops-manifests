@@ -70,6 +70,21 @@
             ed25519_public: {{ lookup('file', work + '/' + item + '-host.pub') }}
       loop: [bake, clone]
       no_log: true
+    - name: Render independent Ubuntu NoCloud DHCP network configurations for the two proof boots
+      ansible.builtin.copy:
+        dest: "{{ work }}/{{ item.boot }}-network-config"
+        mode: '0600'
+        content: |
+          version: 2
+          ethernets:
+            ci:
+              match:
+                macaddress: '{{ item.mac }}'
+              dhcp4: true
+      loop:
+        - {boot: bake, mac: '52:54:00:12:34:01'}
+        - {boot: clone, mac: '52:54:00:12:34:02'}
+      when: image_distro == 'ubuntu'
     - name: Use a fresh cloud-init instance identity for each proof boot
       ansible.builtin.copy:
         dest: "{{ work }}/meta-data"
@@ -82,8 +97,26 @@
         content: "[127.0.0.1]:2222 {{ lookup('file', work + '/bake-host.pub') }}\n"
     - name: Create the disposable NoCloud seed with the existing native tool
       ansible.builtin.command:
-        argv: [genisoimage, -quiet, -output, "{{ work }}/seed.iso", -volid, cidata, -joliet, -rock,
-          -graft-points, "user-data={{ work }}/bake-user-data", "meta-data={{ work }}/meta-data"]
+        argv: >-
+          {{ ['genisoimage', '-quiet', '-output', work + '/seed.iso', '-volid', 'cidata', '-joliet', '-rock',
+              '-graft-points', 'user-data=' + work + '/bake-user-data', 'meta-data=' + work + '/meta-data']
+             + (['network-config=' + work + '/bake-network-config'] if image_distro == 'ubuntu' else []) }}
+    - &verify_ubuntu_seed
+      name: Verify the Ubuntu NoCloud seed contains all three root-level configuration files
+      when: lookup('env', 'CI_IMAGE_DISTRO') == 'ubuntu'
+      block:
+        - ansible.builtin.command:
+            argv: [isoinfo, -R, -f, -i, "{{ work }}/seed.iso"]
+          register: ubuntu_seed_files
+          changed_when: false
+        - ansible.builtin.command:
+            argv: [isoinfo, -d, -i, "{{ work }}/seed.iso"]
+          register: ubuntu_seed_volume
+          changed_when: false
+        - ansible.builtin.assert:
+            that:
+              - "'volume id: cidata' in (ubuntu_seed_volume.stdout | lower)"
+              - "['/user-data', '/meta-data', '/network-config'] | difference(ubuntu_seed_files.stdout_lines) | length == 0"
     - name: Expand the standalone bake disk without a mutable backing image
       ansible.builtin.command:
         argv: [qemu-img, resize, "{{ work }}/output/base.qcow2", 12G]
@@ -101,12 +134,17 @@
               '-smp', '2', '-m', '3072', '-display', 'none', '-no-reboot', '-daemonize',
               '-pidfile', work + '/qemu.pid', '-serial', 'file:' + work + '/serial.log',
               '-drive', 'file=' + work + '/output/base.qcow2' + ',if=virtio,format=qcow2',
-              '-drive', 'file=' + work + '/seed.iso,media=cdrom,readonly=on',
-              '-netdev', 'user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22',
-              '-device', 'virtio-net-pci,netdev=net0']
-             + (['-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd',
+              '-netdev', 'user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22']
+             + (['-drive', 'file=' + work + '/seed.iso,if=virtio,format=raw,readonly=on',
+                 '-device', 'virtio-net-pci,netdev=net0,mac=52:54:00:12:34:01',
+                 '-object', 'rng-random,id=ci-rng,filename=/dev/urandom',
+                 '-device', 'virtio-rng-pci,rng=ci-rng',
+                 '-smbios', 'type=1,serial=ds=nocloud',
+                 '-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd',
                  '-drive', 'if=pflash,format=raw,file=' + work + '/bake-vars.fd']
-                if lookup('env', 'CI_IMAGE_DISTRO') == 'ubuntu' else []) }}
+                if lookup('env', 'CI_IMAGE_DISTRO') == 'ubuntu'
+                else ['-drive', 'file=' + work + '/seed.iso,media=cdrom,readonly=on',
+                      '-device', 'virtio-net-pci,netdev=net0']) }}
     - ansible.builtin.add_host:
         name: kit-golden
         groups: [golden_bake]
@@ -117,6 +155,7 @@
         ansible_ssh_common_args: "-o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={{ work }}/known_hosts -o GlobalKnownHostsFile=/dev/null -o ForwardAgent=no"
         ansible_python_interpreter: /usr/bin/python3
         work: "{{ work }}"
+        boot_console_path: "{{ work }}/serial.log"
         runtime_pins: "{{ runtime_pins }}"
         runtime_image_name: "{{ runtime_image_name }}"
         image_distro: "{{ image_distro }}"
@@ -160,7 +199,8 @@
         {%- set _ = out.update({name:{'path':work + '/runtime/' + name,'sha256':pin.sha256}}) -%}
         {%- endfor -%}{{ out }}
   tasks:
-    - name: Require authenticated SSH readiness on the disposable bake VM
+    - &runtime_ssh_readiness
+      name: Require authenticated SSH readiness on the disposable proof VM
       block:
         - ansible.builtin.wait_for_connection:
             timeout: 600
@@ -168,7 +208,7 @@
       rescue:
         - name: Read a bounded guest boot console window on the build controller
           ansible.builtin.command:
-            argv: [/usr/bin/tail, -c, '65536', "{{ work }}/serial.log"]
+            argv: [/usr/bin/tail, -c, '131072', "{{ boot_console_path }}"]
             expand_argument_vars: false
           delegate_to: localhost
           vars:
@@ -186,20 +226,30 @@
               boot_markers: >-
                 {%- set console = bake_console.stdout | default('') | lower -%}
                 {%- set markers = ['bdsdxe', 'no bootable', 'access denied', 'gnu grub',
-                    'loading linux', 'linux version', 'kernel panic', 'x86-64-v3',
-                    'systemd[1]', 'cloud-init', 'openssh'] -%}
+                    'loading linux', 'linux version', 'kernel panic', 'x86-64-v3', 'invalid opcode',
+                    'illegal instruction', 'segfault', 'out of memory', 'systemd[1]', 'crng init done',
+                    'virtio_blk', 'virtio_net', 'virtio_rng', 'cloud-init', 'nocloud', 'datasource',
+                    'systemd-networkd', 'network-online.target', 'dhcp', 'openssh', 'ssh.service',
+                    'ssh.socket', 'failed to start', 'dependency failed', 'timed out'] -%}
                 {%- set detected = [] -%}
                 {%- for marker in markers if marker in console -%}
                 {%- set _ = detected.append(marker) -%}
                 {%- endfor -%}
                 {{ detected }}
-        - name: Fail manufacturing when the bake VM cannot complete authenticated SSH readiness
+        - name: Fail manufacturing when the proof VM cannot complete authenticated SSH readiness
           ansible.builtin.fail:
-            msg: "The disposable bake VM did not complete authenticated SSH readiness after {{ ansible_failed_result.elapsed | default('the configured timeout') }} seconds."
+            msg: "The disposable {{ inventory_hostname }} VM did not complete authenticated SSH readiness after {{ ansible_failed_result.elapsed | default('the configured timeout') }} seconds."
     - name: Require successful completion of image initialization
       ansible.builtin.command:
         argv: [cloud-init, status, --wait]
       changed_when: false
+    - name: Confirm the Ubuntu bake received its intended NoCloud instance identity
+      ansible.builtin.command:
+        argv: [cloud-init, query, instance_id]
+      register: bake_instance
+      changed_when: false
+      failed_when: bake_instance.rc != 0 or bake_instance.stdout != 'kit-golden-bake'
+      when: image_distro == 'ubuntu'
     - ansible.builtin.file:
         path: "{{ stage.package_dir }}"
         state: directory
@@ -331,7 +381,7 @@
       ansible.builtin.shell:
         cmd: |
           set -eu
-          cloud-init clean --logs --machine-id --seed
+          cloud-init clean --logs --machine-id --seed{{ ' --configs network' if image_distro == 'ubuntu' else '' }}
           rm -f /etc/ssh/ssh_host_* /root/.ssh/authorized_keys /var/lib/dbus/machine-id
           rm -rf /var/cache/kit-golden /var/lib/cloud/instances /var/lib/cloud/instance
           test ! -e /etc/kubernetes/admin.conf
@@ -371,8 +421,11 @@
         mode: '0600'
         content: "instance-id: kit-golden-independent\nlocal-hostname: kit-golden-clone\n"
     - ansible.builtin.command:
-        argv: [genisoimage, -quiet, -output, "{{ work }}/seed.iso", -volid, cidata, -joliet, -rock,
-          -graft-points, "user-data={{ work }}/clone-user-data", "meta-data={{ work }}/meta-data"]
+        argv: >-
+          {{ ['genisoimage', '-quiet', '-output', work + '/seed.iso', '-volid', 'cidata', '-joliet', '-rock',
+              '-graft-points', 'user-data=' + work + '/clone-user-data', 'meta-data=' + work + '/meta-data']
+             + (['network-config=' + work + '/clone-network-config'] if lookup('env', 'CI_IMAGE_DISTRO') == 'ubuntu' else []) }}
+    - *verify_ubuntu_seed
     - ansible.builtin.copy:
         dest: "{{ work }}/clone-known-hosts"
         mode: '0600'
@@ -383,12 +436,17 @@
               '-smp', '2', '-m', '3072', '-display', 'none', '-no-reboot', '-daemonize',
               '-pidfile', work + '/qemu.pid', '-serial', 'file:' + work + '/independent-serial.log',
               '-drive', 'file=' + work + '/clone.qcow2' + ',if=virtio,format=qcow2',
-              '-drive', 'file=' + work + '/seed.iso,media=cdrom,readonly=on',
-              '-netdev', 'user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22',
-              '-device', 'virtio-net-pci,netdev=net0']
-             + (['-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd',
+              '-netdev', 'user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22']
+             + (['-drive', 'file=' + work + '/seed.iso,if=virtio,format=raw,readonly=on',
+                 '-device', 'virtio-net-pci,netdev=net0,mac=52:54:00:12:34:02',
+                 '-object', 'rng-random,id=ci-rng,filename=/dev/urandom',
+                 '-device', 'virtio-rng-pci,rng=ci-rng',
+                 '-smbios', 'type=1,serial=ds=nocloud',
+                 '-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd',
                  '-drive', 'if=pflash,format=raw,file=' + work + '/clone-vars.fd']
-                if lookup('env', 'CI_IMAGE_DISTRO') == 'ubuntu' else []) }}
+                if lookup('env', 'CI_IMAGE_DISTRO') == 'ubuntu'
+                else ['-drive', 'file=' + work + '/seed.iso,media=cdrom,readonly=on',
+                      '-device', 'virtio-net-pci,netdev=net0']) }}
     - ansible.builtin.add_host:
         name: kit-golden-clone
         groups: [golden_clone]
@@ -399,14 +457,13 @@
         ansible_ssh_common_args: "-o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={{ work }}/clone-known-hosts -o GlobalKnownHostsFile=/dev/null -o ForwardAgent=no"
         ansible_python_interpreter: /usr/bin/python3
         work: "{{ work }}"
+        boot_console_path: "{{ work }}/independent-serial.log"
 
 - name: Require unique fresh identity and working preconfigured runtime after sealing
   hosts: golden_clone
   gather_facts: false
   tasks:
-    - ansible.builtin.wait_for_connection:
-        timeout: 600
-        sleep: 5
+    - *runtime_ssh_readiness
     - ansible.builtin.command:
         argv: [cloud-init, status, --wait]
       changed_when: false
@@ -429,6 +486,17 @@
           - independent_golden.results[3].stdout == 'kit-golden-independent'
           - lookup('file', work + '/clone-client.pub').split()[1] in independent_golden.results[4].stdout
           - lookup('file', work + '/bake-client.pub').split()[1] not in independent_golden.results[4].stdout
+    - name: Verify the independently booted Ubuntu clone uses its fresh DHCP identity
+      when: hostvars['kit-golden'].image_distro == 'ubuntu'
+      block:
+        - ansible.builtin.command:
+            argv: [/usr/sbin/ip, -j, address, show]
+          register: clone_addresses
+          changed_when: false
+        - ansible.builtin.assert:
+            that:
+              - "(clone_addresses.stdout | from_json | selectattr('address', 'defined') | selectattr('address', 'equalto', '52:54:00:12:34:02') | list | length) == 1"
+              - "(clone_addresses.stdout | from_json | selectattr('address', 'defined') | selectattr('address', 'equalto', '52:54:00:12:34:01') | list | length) == 0"
     - name: Read complete installed package versions and installed sizes
       ansible.builtin.command:
         argv: [/usr/bin/dpkg-query, -W, '-f=${db:Status-Abbrev}\t${binary:Package}\t${Version}\t${Architecture}\t${Installed-Size}\n']
