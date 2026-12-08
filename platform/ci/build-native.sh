@@ -5,7 +5,7 @@ umask 077
 [[ ${GITHUB_ACTIONS:-} == true && ${CI_ARCH:-} == amd64 && $(id -u) == 0 ]]
 [[ -f /.dockerenv && ${CI_REVISION:-} =~ ^[a-f0-9]{40}$ ]]
 export CI_LIBVIRT_REVISION=${CI_LIBVIRT_REVISION:-}
-export CI_IMAGE_DISTRO=${CI_IMAGE_DISTRO:-debian}
+export CI_IMAGE_DISTRO=${CI_IMAGE_DISTRO:-ubuntu}
 [[ "$CI_IMAGE_DISTRO" == debian || "$CI_IMAGE_DISTRO" == ubuntu ]]
 if [[ -n "$CI_LIBVIRT_REVISION" ]]; then
     [[ "$CI_LIBVIRT_REVISION" =~ ^[a-f0-9]{40}$ && -s /qualified-libvirt/guest-packages.tar.gz ]]

@@ -10,6 +10,7 @@
     checkout: "{{ playbook_dir }}/../.."
     releases: "{{ lookup('file', checkout + '/kvm/releases.lock.json') | from_json }}"
     image_distro: "{{ lookup('env', 'CI_IMAGE_DISTRO') }}"
+    base_evidence: "{{ lookup('file', work + '/output/build.json') | from_json }}"
     toolchain: "{{ lookup('file', checkout + '/kvm/toolchain.lock.json') | from_json }}"
     kubernetes: "{{ releases.kubernetes.keys() | first }}"
     containerd: "{{ releases.containerd.keys() | first }}"
@@ -26,6 +27,9 @@
           - lookup('env', 'GITHUB_ACTIONS') == 'true'
           - image_distro in ['debian', 'ubuntu']
           - image_distro != 'ubuntu' or 'ubuntu-26.04-minimal-cloudimg-amd64v3.img' == releases.greenfield_images.ubuntu.amd64.filename
+          - image_distro != 'ubuntu' or base_evidence.source_signature == 'VERIFIED'
+          - image_distro != 'ubuntu' or base_evidence.upstream_digest == releases.greenfield_images.ubuntu.amd64.sha256
+          - image_distro != 'ubuntu' or base_evidence.signer_fingerprint == releases.greenfield_images.ubuntu.signer_fingerprint
           - lookup('env', 'CI_IMAGE_ARCH') == 'amd64'
           - work is match('^' + (lookup('env', 'RUNNER_TEMP') | regex_escape) + '/homelab-image[.][A-Za-z0-9]+$')
     - name: Generate different disposable SSH identities for the bake and its clone
@@ -189,10 +193,10 @@
       block:
         - ansible.builtin.copy:
             src: "{{ ubuntu_archive_keyring }}"
-            dest: "{{ stage.package_dir }}/ubuntu-archive-keyring.gpg"
+            dest: "/usr/share/keyrings/kit-ubuntu-archive.gpg"
             mode: '0644'
         - ansible.builtin.stat:
-            path: "{{ stage.package_dir }}/ubuntu-archive-keyring.gpg"
+            path: "/usr/share/keyrings/kit-ubuntu-archive.gpg"
             checksum_algorithm: sha256
           register: ubuntu_archive_key
         - ansible.builtin.assert:
@@ -202,7 +206,7 @@
             mode: '0644'
             content: |
               {% for pocket in ubuntu_pin.pockets %}
-              deb [signed-by={{ stage.package_dir }}/ubuntu-archive-keyring.gpg check-valid-until=no] {{ ubuntu_pin.snapshot }} {{ pocket }} main
+              deb [signed-by=/usr/share/keyrings/kit-ubuntu-archive.gpg,{{ ubuntu_pin.signer_fingerprint }} check-valid-until=no] {{ ubuntu_pin.snapshot }} {{ pocket }} main
               {% endfor %}
         - name: Authenticate the dated Ubuntu archive and install exact required versions
           vars:
@@ -392,6 +396,62 @@
           - independent_golden.results[3].stdout == 'kit-golden-independent'
           - lookup('file', work + '/clone-client.pub').split()[1] in independent_golden.results[4].stdout
           - lookup('file', work + '/bake-client.pub').split()[1] not in independent_golden.results[4].stdout
+    - name: Read complete installed package versions and installed sizes
+      ansible.builtin.command:
+        argv: [/usr/bin/dpkg-query, -W, '-f=${db:Status-Abbrev}\t${binary:Package}\t${Version}\t${Architecture}\t${Installed-Size}\n']
+        expand_argument_vars: false
+      register: runtime_packages
+      changed_when: false
+    - name: Read the exact booted kernel version
+      ansible.builtin.command:
+        argv: [/usr/bin/uname, -r]
+      register: runtime_kernel
+      changed_when: false
+    - name: Read the actual booted kernel configuration
+      ansible.builtin.slurp:
+        src: "/boot/config-{{ runtime_kernel.stdout }}"
+      register: runtime_kernel_config
+    - name: Require kernel features used by the current Kubernetes networking and storage stack
+      ansible.builtin.assert:
+        that: "item + '=y' in config_lines or item + '=m' in config_lines"
+        fail_msg: "Required kernel feature missing: {{ item }}"
+      vars:
+        config_lines: "{{ (runtime_kernel_config.content | b64decode).splitlines() }}"
+      loop:
+        - CONFIG_CGROUPS
+        - CONFIG_MEMCG
+        - CONFIG_PSI
+        - CONFIG_NAMESPACES
+        - CONFIG_OVERLAY_FS
+        - CONFIG_VETH
+        - CONFIG_BRIDGE_NETFILTER
+        - CONFIG_NF_CONNTRACK
+        - CONFIG_NF_TABLES
+        - CONFIG_NETFILTER_XTABLES
+        - CONFIG_IP_SET
+        - CONFIG_IP_ROUTE_MULTIPATH
+        - CONFIG_NFS_FS
+        - CONFIG_NFS_V4
+        - CONFIG_SECCOMP_FILTER
+        - CONFIG_VIRTIO_NET
+        - CONFIG_VIRTIO_BLK
+    - name: Read active services
+      ansible.builtin.command:
+        argv: [/usr/bin/systemctl, list-units, '--type=service', '--state=running', --plain, --no-legend, --no-pager]
+      register: runtime_services
+      changed_when: false
+    - name: Observe memory and pressure on the independently booted runtime
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop: [/proc/meminfo, /proc/pressure/memory, /proc/modules]
+      register: runtime_observations
+    - name: Confirm no snapd installation in the independently booted Ubuntu runtime
+      ansible.builtin.assert:
+        that: >-
+          (runtime_packages.stdout_lines | map('split', '\t') |
+           selectattr('0', 'equalto', 'ii ') |
+           selectattr('1', 'in', ['snapd', 'snapd:amd64']) | list | length) == 0
+      when: hostvars['kit-golden'].image_distro == 'ubuntu'
     - ansible.builtin.set_fact:
         clone_verified: true
     - ansible.builtin.command:
@@ -429,6 +489,38 @@
       register: published_golden
     - ansible.builtin.assert:
         that: published_golden.stat.checksum == sealed_golden.stat.checksum
+    - name: Publish complete installed package and booted kernel evidence
+      ansible.builtin.copy:
+        dest: /output/golden/runtime-evidence.json
+        mode: '0644'
+        content: "{{ evidence | to_nice_json }}\n"
+      vars:
+        clone: "{{ hostvars['kit-golden-clone'] }}"
+        package_rows: >-
+          {%- set out = [] -%}
+          {%- for line in clone.runtime_packages.stdout_lines -%}
+          {%- set fields = line.split('\t') -%}
+          {%- if fields[0] == 'ii ' and fields | length == 5 -%}
+          {%- set _ = out.append({'name': fields[1], 'version': fields[2], 'architecture': fields[3],
+                                  'installed_size_kib': fields[4] | int}) -%}
+          {%- endif -%}
+          {%- endfor -%}{{ out | sort(attribute='name') }}
+        evidence:
+          source_revision: "{{ lookup('env', 'CI_REVISION') }}"
+          distro: "{{ hostvars['kit-golden'].image_distro }}"
+          kernel: "{{ clone.runtime_kernel.stdout }}"
+          packages: "{{ package_rows }}"
+          package_count: "{{ package_rows | length }}"
+          running_services: "{{ clone.runtime_services.stdout_lines }}"
+          meminfo: "{{ clone.runtime_observations.results[0].content | b64decode }}"
+          memory_psi: "{{ clone.runtime_observations.results[1].content | b64decode }}"
+          loaded_modules: "{{ clone.runtime_observations.results[2].content | b64decode }}"
+          scope: TCG clone, before cluster bootstrap; workload and native KVM performance NOT_TESTED.
+    - name: Publish the exact running kernel configuration for comparison
+      ansible.builtin.copy:
+        dest: /output/golden/kernel.config
+        mode: '0644'
+        content: "{{ hostvars['kit-golden-clone'].runtime_kernel_config.content | b64decode }}"
     - name: Record the verified runtime and exact sealed image digest on the publisher
       ansible.builtin.copy:
         dest: "/output/golden/{{ 'runtime-image.json' if hostvars['kit-golden'].image_distro == 'ubuntu' else 'golden-build.json' }}"
