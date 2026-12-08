@@ -16,8 +16,8 @@ on:
         type: choice
         options: [ubuntu, debian]
         default: ubuntu
-      golden_from_libvirt_revision:
-        description: Full SHA of a published libvirt bundle to reuse for a golden-only build
+      runtime_from_libvirt_revision:
+        description: Full SHA of a published libvirt bundle to reuse for a runtime-image-only build
         type: string
         default: ''
   pull_request:
@@ -110,9 +110,14 @@ jobs:
       github.repository == 'aistar-au/k8s-gitops-manifests' &&
       ((github.event_name == 'workflow_dispatch' && inputs.manufacture) ||
        (github.event_name == 'push' && github.ref == 'refs/heads/ci/native-artifact-manufacturing'))
+    name: Manufacture locked runtime image (${{ matrix.distro }})
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: ${{ fromJSON(github.event_name == 'push' && '["debian","ubuntu"]' || format('["{0}"]', inputs.runtime_image_distribution || 'ubuntu')) }}
     env:
-      IMAGE_DISTRO: ${{ inputs.runtime_image_distribution || 'ubuntu' }}
-      LIBVIRT_REVISION: ${{ inputs.golden_from_libvirt_revision || (github.event_name == 'push' && '46871151b4a30be4aecd146932a5190506a8eed5') || '' }}
+      IMAGE_DISTRO: ${{ matrix.distro }}
+      LIBVIRT_REVISION: ${{ inputs.runtime_from_libvirt_revision || (github.event_name == 'push' && '46871151b4a30be4aecd146932a5190506a8eed5') || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -193,7 +198,7 @@ jobs:
         env:
           BUILD_OUTCOME: ${{ steps.manufacture.outcome }}
         run: |
-          for bundle in libvirt golden; do
+          for bundle in libvirt runtime; do
             if [[ "$bundle" == libvirt && -n "$LIBVIRT_REVISION" ]]; then continue; fi
             scope="$RUNNER_TEMP/native-libvirt/$bundle"
             if [[ ! -x "$RUNNER_TEMP/native-libvirt" ]]; then
@@ -227,17 +232,17 @@ jobs:
           path: ${{ runner.temp }}/native-libvirt/libvirt
           if-no-files-found: error
           retention-days: 14
-      - name: Authenticate the independently booted golden image using the workflow identity
-        id: attest_golden
-        if: ${{ !cancelled() && steps.bundles.outputs.golden == 'true' }}
+      - name: Authenticate the independently booted runtime image using the workflow identity
+        id: attest_runtime
+        if: ${{ !cancelled() && steps.bundles.outputs.runtime == 'true' }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ runner.temp }}/native-libvirt/golden/*
+          subject-path: ${{ runner.temp }}/native-libvirt/runtime/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2; Node 24
-        if: ${{ !cancelled() && steps.attest_golden.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.attest_runtime.outcome == 'success' }}
         with:
-          name: ${{ env.IMAGE_DISTRO == 'ubuntu' && 'runtime-ubuntu2604-minimal-amd64' || 'golden-debian13-amd64' }}-${{ github.sha }}
-          path: ${{ runner.temp }}/native-libvirt/golden
+          name: ${{ env.IMAGE_DISTRO == 'ubuntu' && 'runtime-ubuntu2604-minimal-amd64v3' || 'runtime-debian13-genericcloud-amd64' }}-${{ github.sha }}
+          path: ${{ runner.temp }}/native-libvirt/runtime
           if-no-files-found: error
           retention-days: 14
       - name: Publish only successfully attested revision-addressed bundles
@@ -246,13 +251,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           LIBVIRT_ATTESTED: ${{ steps.attest_libvirt.outcome == 'success' }}
-          GOLDEN_ATTESTED: ${{ steps.attest_golden.outcome == 'success' }}
+          RUNTIME_ATTESTED: ${{ steps.attest_runtime.outcome == 'success' }}
         run: |
           publish() {
             local bundle=$1 tag="kit-$1-debian13-amd64-$GITHUB_SHA" title="$1 for Debian 13 amd64"
-            if [[ "$bundle" == golden && "$IMAGE_DISTRO" == ubuntu ]]; then
-              tag="kit-runtime-ubuntu2604-minimal-amd64-$GITHUB_SHA"
-              title="runtime for Ubuntu 26.04 Minimal amd64v3"
+            if [[ "$bundle" == runtime ]]; then
+              if [[ "$IMAGE_DISTRO" == ubuntu ]]; then
+                tag="kit-runtime-ubuntu2604-minimal-amd64v3-$GITHUB_SHA"
+                title="runtime image for Ubuntu 26.04 Minimal amd64v3"
+              else
+                tag="kit-runtime-debian13-genericcloud-amd64-$GITHUB_SHA"
+                title="runtime image for Debian 13 GenericCloud amd64"
+              fi
             fi
             if gh release view "$tag" --json url --jq .url >/dev/null 2>&1; then
               printf 'Existing published bundle retained. %s\n' "$tag"
@@ -264,11 +274,88 @@ jobs:
               --notes "Attested by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. See the signed scope asset for qualification details."
           }
           if [[ "$LIBVIRT_ATTESTED" == true ]]; then publish libvirt; fi
-          if [[ "$GOLDEN_ATTESTED" == true ]]; then publish golden; fi
+          if [[ "$RUNTIME_ATTESTED" == true ]]; then publish runtime; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2; Node 24
         if: ${{ failure() }}
         with:
-          name: native-build-diagnostics-${{ github.sha }}
+          name: native-build-diagnostics-${{ matrix.distro }}-${{ github.sha }}
           path: ${{ runner.temp }}/native-build.log
           if-no-files-found: ignore
+          retention-days: 14
+
+  compare-runtime-packages:
+    name: Compare independently booted Debian and Ubuntu runtime inventories
+    needs: native-libvirt
+    if: github.event_name == 'push' && github.ref == 'refs/heads/ci/native-artifact-manufacturing'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      attestations: read
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Retrieve and authenticate same-revision runtime evidence
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/runtime-comparison"
+          mkdir -p "$work/debian" "$work/ubuntu"
+          for distro in debian ubuntu; do
+            if [[ "$distro" == debian ]]; then
+              tag="kit-runtime-debian13-genericcloud-amd64-$GITHUB_SHA"
+            else
+              tag="kit-runtime-ubuntu2604-minimal-amd64v3-$GITHUB_SHA"
+            fi
+            dir="$work/$distro"
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$dir" \
+              --pattern runtime-evidence.json --pattern kernel.config --pattern runtime-image.json
+            for asset in runtime-evidence.json kernel.config runtime-image.json; do
+              gh attestation verify "$dir/$asset" --repo "$GITHUB_REPOSITORY" \
+                --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ansible-iac.yml" \
+                --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+            done
+            jq -e --arg rev "$GITHUB_SHA" --arg distro "$distro" \
+              '.source_revision == $rev and .distro == $distro and
+               (.packages | length > 0) and .package_count == (.packages | length) and
+               (.packages | group_by([(.name|split(":")[0]),.architecture]) | all(length == 1))' \
+              "$dir/runtime-evidence.json" >/dev/null
+            jq -e --arg rev "$GITHUB_SHA" --arg distro "$distro" \
+              '.source_revision == $rev and .distro == $distro and .fresh_clone_unique_identity == "PASS"' \
+              "$dir/runtime-image.json" >/dev/null
+          done
+      - name: Produce actual package version comparison and kernel and memory evidence
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/runtime-comparison"
+          jq -nr --slurpfile d "$work/debian/runtime-evidence.json" --slurpfile u "$work/ubuntu/runtime-evidence.json" '
+            (["package","architecture","debian_version","ubuntu_version","debian_kib","ubuntu_kib","status"] | @tsv),
+            (([$d[0].packages[] | {name:(.name|split(":")[0]), arch:.architecture, distro:"debian", version, size:.installed_size_kib}]
+             + [$u[0].packages[] | {name:(.name|split(":")[0]), arch:.architecture, distro:"ubuntu", version, size:.installed_size_kib}])
+             | group_by([.name,.arch])[] | . as $g
+             | ($g|map(select(.distro=="debian"))|first) as $a
+             | ($g|map(select(.distro=="ubuntu"))|first) as $b
+             | [$g[0].name,$g[0].arch,($a.version // "-"),($b.version // "-"),($a.size // "-"),($b.size // "-"),
+                (if $a==null then "ubuntu-only" elif $b==null then "debian-only"
+                 elif $a.version==$b.version then "same" else "different" end)] | @tsv)' \
+            > "$work/package-comparison.tsv"
+          diff -u --label Debian --label Ubuntu "$work/debian/kernel.config" "$work/ubuntu/kernel.config" \
+            > "$work/kernel-config.diff" || test "$?" -eq 1
+          jq -s 'map({source_revision,distro,image_profile,upstream_base_build,apt_snapshot,kernel,package_count,
+                    running_services,meminfo,memory_psi,scope})' \
+            "$work/debian/runtime-evidence.json" "$work/ubuntu/runtime-evidence.json" > "$work/runtime-comparison.json"
+          cat "$work/package-comparison.tsv"
+          cat "$work/runtime-comparison.json"
+          {
+            echo '### Same-revision runtime image comparison'
+            echo 'TCG, before cluster bootstrap; native KVM and workload performance not tested.'
+            echo ''
+            echo '| Package status | Count |'
+            echo '| --- | ---: |'
+            awk -F '\t' 'NR>1 {c[$7]++} END {for (s in c) print "| " s " | " c[s] " |"}' "$work/package-comparison.tsv" | sort
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2; Node 24
+        with:
+          name: runtime-package-comparison-${{ github.sha }}
+          path: ${{ runner.temp }}/runtime-comparison
+          if-no-files-found: error
           retention-days: 14

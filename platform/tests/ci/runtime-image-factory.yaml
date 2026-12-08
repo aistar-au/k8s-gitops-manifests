@@ -14,10 +14,13 @@
     toolchain: "{{ lookup('file', checkout + '/kvm/toolchain.lock.json') | from_json }}"
     kubernetes: "{{ releases.kubernetes.keys() | first }}"
     containerd: "{{ releases.containerd.keys() | first }}"
+    runtime_profile: "{{ 'ubuntu-26.04-minimal-amd64v3' if image_distro == 'ubuntu' else 'debian-13-genericcloud-amd64' }}"
+    runtime_base_build: "{{ releases.greenfield_images[image_distro].amd64.url.split('/')[-2] | regex_replace('^release-', '') }}"
+    runtime_apt_snapshot: "{{ (toolchain.ubuntu_guest.snapshot if image_distro == 'ubuntu' else toolchain.debian_kvm.snapshot).split('/')[-1] }}"
     runtime_image_name: >-
-      {{ 'ubuntu-26.04-minimal-amd64v3-kubeadm-' + kubernetes + '-containerd-' + containerd
-         + '-runc-' + (releases.runc.keys() | first) + '.qcow2' if image_distro == 'ubuntu'
-         else 'golden-debian13-amd64.qcow2' }}
+      {{ runtime_profile + '-base-' + runtime_base_build + '-apt-' + runtime_apt_snapshot
+         + '-kubeadm-' + kubernetes + '-containerd-' + containerd
+         + '-runc-' + (releases.runc.keys() | first) + '.qcow2' }}
     runtime_pins: "{{ releases.kubernetes[kubernetes].amd64 | combine(releases.containerd[containerd].amd64,
       releases.runc[releases.runc.keys() | first].amd64, releases.cni[releases.cni.keys() | first].amd64,
       releases.crictl[releases.crictl.keys() | first].amd64) }}"
@@ -26,6 +29,8 @@
         that:
           - lookup('env', 'GITHUB_ACTIONS') == 'true'
           - image_distro in ['debian', 'ubuntu']
+          - runtime_base_build is match('^[0-9]{8}(-[0-9]+)?$')
+          - runtime_apt_snapshot is match('^[0-9]{8}T[0-9]{6}Z$')
           - image_distro != 'ubuntu' or 'ubuntu-26.04-minimal-cloudimg-amd64v3.img' == releases.greenfield_images.ubuntu.amd64.filename
           - image_distro != 'ubuntu' or base_evidence.source_signature == 'VERIFIED'
           - image_distro != 'ubuntu' or base_evidence.upstream_digest == releases.greenfield_images.ubuntu.amd64.sha256
@@ -89,7 +94,7 @@
       ansible.builtin.copy:
         dest: "{{ work }}/meta-data"
         mode: '0600'
-        content: "instance-id: kit-golden-bake\nlocal-hostname: kit-golden\n"
+        content: "instance-id: kit-runtime-bake\nlocal-hostname: kit-runtime\n"
     - name: Pin SSH to the injected host key without agent or TOFU
       ansible.builtin.copy:
         dest: "{{ work }}/known_hosts"
@@ -146,8 +151,8 @@
                 else ['-drive', 'file=' + work + '/seed.iso,media=cdrom,readonly=on',
                       '-device', 'virtio-net-pci,netdev=net0']) }}
     - ansible.builtin.add_host:
-        name: kit-golden
-        groups: [golden_bake]
+        name: kit-runtime
+        groups: [runtime_bake]
         ansible_host: 127.0.0.1
         ansible_port: 2222
         ansible_user: root
@@ -158,6 +163,10 @@
         boot_console_path: "{{ work }}/serial.log"
         runtime_pins: "{{ runtime_pins }}"
         runtime_image_name: "{{ runtime_image_name }}"
+        runtime_profile: "{{ runtime_profile }}"
+        runtime_base_build: "{{ runtime_base_build }}"
+        runtime_apt_snapshot: "{{ runtime_apt_snapshot }}"
+        runtime_package_roots: "{{ toolchain.ubuntu_guest.guest if image_distro == 'ubuntu' else toolchain.debian_kvm.guest }}"
         image_distro: "{{ image_distro }}"
         ubuntu_pin: "{{ toolchain.ubuntu_guest }}"
         ubuntu_archive_keyring: "{{ checkout + '/' + toolchain.ubuntu_guest.keyring }}"
@@ -184,14 +193,14 @@
           {%- endif -%}{%- endfor -%}{{ out }}
 
 - name: Configure and verify a reusable Kubernetes runtime with no cluster credentials
-  hosts: golden_bake
+  hosts: runtime_bake
   gather_facts: false
   vars:
     guest_runtime_root: /opt/homelab/guest-runtime
     guest_bin: /opt/homelab/guest-runtime/bin
     kubeadm_directory: /etc/kubernetes
     stage:
-      package_dir: /var/cache/kit-golden
+      package_dir: /var/cache/kit-runtime
       binaries: [kubeadm, kubelet, kubectl, runc]
       pause: "{{ pause_image }}"
       artifact_files: >-
@@ -248,7 +257,7 @@
         argv: [cloud-init, query, instance_id]
       register: bake_instance
       changed_when: false
-      failed_when: bake_instance.rc != 0 or bake_instance.stdout != 'kit-golden-bake'
+      failed_when: bake_instance.rc != 0 or bake_instance.stdout != 'kit-runtime-bake'
       when: image_distro == 'ubuntu'
     - ansible.builtin.file:
         path: "{{ stage.package_dir }}"
@@ -366,24 +375,24 @@
         - [/usr/bin/cat, /etc/machine-id]
         - [/usr/bin/systemctl, is-active, containerd.service]
         - [/usr/bin/systemctl, is-enabled, kubelet.service]
-      register: golden_check
+      register: runtime_check
       changed_when: false
     - ansible.builtin.assert:
         that:
-          - "('v' + containerd_version) in golden_check.results[0].stdout.split()"
-          - golden_check.results[1].stdout == 'Kubernetes ' + kubernetes_version
-          - golden_check.results[2].stdout is match('^[a-f0-9]{32}$')
-          - golden_check.results[3].stdout == 'active'
-          - golden_check.results[4].stdout == 'enabled'
+          - "('v' + containerd_version) in runtime_check.results[0].stdout.split()"
+          - runtime_check.results[1].stdout == 'Kubernetes ' + kubernetes_version
+          - runtime_check.results[2].stdout is match('^[a-f0-9]{32}$')
+          - runtime_check.results[3].stdout == 'active'
+          - runtime_check.results[4].stdout == 'enabled'
     - ansible.builtin.set_fact:
-        bake_machine_id: "{{ golden_check.results[2].stdout }}"
+        bake_machine_id: "{{ runtime_check.results[2].stdout }}"
     - name: Seal disposable CI identity and schedule shutdown in the same authenticated session
       ansible.builtin.shell:
         cmd: |
           set -eu
           cloud-init clean --logs --machine-id --seed{{ ' --configs network' if image_distro == 'ubuntu' else '' }}
           rm -f /etc/ssh/ssh_host_* /root/.ssh/authorized_keys /var/lib/dbus/machine-id
-          rm -rf /var/cache/kit-golden /var/lib/cloud/instances /var/lib/cloud/instance
+          rm -rf /var/cache/kit-runtime /var/lib/cloud/instances /var/lib/cloud/instance
           test ! -e /etc/kubernetes/admin.conf
           test ! -e /etc/kubernetes/pki/ca.key
           sync
@@ -404,22 +413,22 @@
         timeout: 120
     - name: Compress the sealed disk before verification, without altering its virtual contents
       ansible.builtin.command:
-        argv: [qemu-img, convert, -f, qcow2, -O, qcow2, -c, "{{ work }}/output/base.qcow2", "{{ work }}/golden.qcow2"]
+        argv: [qemu-img, convert, -f, qcow2, -O, qcow2, -c, "{{ work }}/output/base.qcow2", "{{ work }}/runtime.qcow2"]
     - name: Verify the compressed seal and create an independent overlay
       ansible.builtin.command:
         argv: "{{ item }}"
       loop:
-        - [qemu-img, check, -f, qcow2, "{{ work }}/golden.qcow2"]
-        - [qemu-img, compare, -f, qcow2, -F, qcow2, "{{ work }}/output/base.qcow2", "{{ work }}/golden.qcow2"]
-        - [qemu-img, create, -f, qcow2, -F, qcow2, -b, "{{ work }}/golden.qcow2", "{{ work }}/clone.qcow2"]
+        - [qemu-img, check, -f, qcow2, "{{ work }}/runtime.qcow2"]
+        - [qemu-img, compare, -f, qcow2, -F, qcow2, "{{ work }}/output/base.qcow2", "{{ work }}/runtime.qcow2"]
+        - [qemu-img, create, -f, qcow2, -F, qcow2, -b, "{{ work }}/runtime.qcow2", "{{ work }}/clone.qcow2"]
     - ansible.builtin.stat:
-        path: "{{ work }}/golden.qcow2"
+        path: "{{ work }}/runtime.qcow2"
         checksum_algorithm: sha256
-      register: sealed_golden
+      register: sealed_runtime
     - ansible.builtin.copy:
         dest: "{{ work }}/meta-data"
         mode: '0600'
-        content: "instance-id: kit-golden-independent\nlocal-hostname: kit-golden-clone\n"
+        content: "instance-id: kit-runtime-independent\nlocal-hostname: kit-runtime-clone\n"
     - ansible.builtin.command:
         argv: >-
           {{ ['genisoimage', '-quiet', '-output', work + '/seed.iso', '-volid', 'cidata', '-joliet', '-rock',
@@ -448,8 +457,8 @@
                 else ['-drive', 'file=' + work + '/seed.iso,media=cdrom,readonly=on',
                       '-device', 'virtio-net-pci,netdev=net0']) }}
     - ansible.builtin.add_host:
-        name: kit-golden-clone
-        groups: [golden_clone]
+        name: kit-runtime-clone
+        groups: [runtime_clone]
         ansible_host: 127.0.0.1
         ansible_port: 2222
         ansible_user: root
@@ -460,7 +469,7 @@
         boot_console_path: "{{ work }}/independent-serial.log"
 
 - name: Require unique fresh identity and working preconfigured runtime after sealing
-  hosts: golden_clone
+  hosts: runtime_clone
   gather_facts: false
   tasks:
     - *runtime_ssh_readiness
@@ -475,19 +484,19 @@
         - [/usr/bin/systemctl, is-active, containerd.service]
         - [/usr/bin/cloud-init, query, instance_id]
         - [/usr/bin/cat, /root/.ssh/authorized_keys]
-      register: independent_golden
+      register: independent_runtime
       changed_when: false
     - ansible.builtin.assert:
         that:
-          - independent_golden.results[0].stdout is match('^[a-f0-9]{32}$')
-          - independent_golden.results[0].stdout != hostvars['kit-golden'].bake_machine_id
-          - independent_golden.results[1].stdout == 'Kubernetes ' + hostvars['kit-golden'].kubernetes_version
-          - independent_golden.results[2].stdout == 'active'
-          - independent_golden.results[3].stdout == 'kit-golden-independent'
-          - lookup('file', work + '/clone-client.pub').split()[1] in independent_golden.results[4].stdout
-          - lookup('file', work + '/bake-client.pub').split()[1] not in independent_golden.results[4].stdout
+          - independent_runtime.results[0].stdout is match('^[a-f0-9]{32}$')
+          - independent_runtime.results[0].stdout != hostvars['kit-runtime'].bake_machine_id
+          - independent_runtime.results[1].stdout == 'Kubernetes ' + hostvars['kit-runtime'].kubernetes_version
+          - independent_runtime.results[2].stdout == 'active'
+          - independent_runtime.results[3].stdout == 'kit-runtime-independent'
+          - lookup('file', work + '/clone-client.pub').split()[1] in independent_runtime.results[4].stdout
+          - lookup('file', work + '/bake-client.pub').split()[1] not in independent_runtime.results[4].stdout
     - name: Verify the independently booted Ubuntu clone uses its fresh DHCP identity
-      when: hostvars['kit-golden'].image_distro == 'ubuntu'
+      when: hostvars['kit-runtime'].image_distro == 'ubuntu'
       block:
         - ansible.builtin.command:
             argv: [/usr/sbin/ip, -j, address, show]
@@ -497,6 +506,14 @@
             that:
               - "(clone_addresses.stdout | from_json | selectattr('address', 'defined') | selectattr('address', 'equalto', '52:54:00:12:34:02') | list | length) == 1"
               - "(clone_addresses.stdout | from_json | selectattr('address', 'defined') | selectattr('address', 'equalto', '52:54:00:12:34:01') | list | length) == 0"
+    - name: Require exact versions of all explicitly locked guest package roots on the independent clone
+      ansible.builtin.command:
+        argv: [/usr/bin/dpkg-query, -W, '-f=${Version}', "{{ item.key }}"]
+        expand_argument_vars: false
+      loop: "{{ hostvars['kit-runtime'].runtime_package_roots | dict2items }}"
+      register: runtime_root_readback
+      changed_when: false
+      failed_when: runtime_root_readback.rc != 0 or runtime_root_readback.stdout != item.value
     - name: Read complete installed package versions and installed sizes
       ansible.builtin.command:
         argv: [/usr/bin/dpkg-query, -W, '-f=${db:Status-Abbrev}\t${binary:Package}\t${Version}\t${Architecture}\t${Installed-Size}\n']
@@ -552,7 +569,7 @@
           (runtime_packages.stdout_lines | map('split', '\t') |
            selectattr('0', 'equalto', 'ii ') |
            selectattr('1', 'in', ['snapd', 'snapd:amd64']) | list | length) == 0
-      when: hostvars['kit-golden'].image_distro == 'ubuntu'
+      when: hostvars['kit-runtime'].image_distro == 'ubuntu'
     - ansible.builtin.set_fact:
         clone_verified: true
     - ansible.builtin.command:
@@ -560,7 +577,7 @@
       async: 10
       poll: 0
 
-- name: Publish only the independently booted and sealed standalone golden image
+- name: Publish only the independently booted and sealed standalone runtime image
   hosts: localhost
   connection: local
   gather_facts: false
@@ -569,34 +586,34 @@
   tasks:
     - name: Require the isolated clone's recorded acceptance before publication
       ansible.builtin.assert:
-        that: hostvars['kit-golden-clone'].clone_verified | default(false)
+        that: hostvars['kit-runtime-clone'].clone_verified | default(false)
     - ansible.builtin.wait_for:
         path: "{{ work }}/qemu.pid"
         state: absent
         timeout: 120
     - name: Publish the sealed parent with the exact bytes verified by the clone boot
       ansible.builtin.copy:
-        src: "{{ work }}/golden.qcow2"
-        dest: "/output/golden/{{ hostvars['kit-golden'].runtime_image_name }}"
+        src: "{{ work }}/runtime.qcow2"
+        dest: "/output/runtime/{{ hostvars['kit-runtime'].runtime_image_name }}"
         mode: '0644'
     - name: Preserve evidence of the verified upstream cloud image
       ansible.builtin.copy:
         src: "{{ work }}/output/build.json"
-        dest: /output/golden/upstream-base.json
+        dest: /output/runtime/upstream-base.json
         mode: '0644'
     - ansible.builtin.stat:
-        path: "/output/golden/{{ hostvars['kit-golden'].runtime_image_name }}"
+        path: "/output/runtime/{{ hostvars['kit-runtime'].runtime_image_name }}"
         checksum_algorithm: sha256
-      register: published_golden
+      register: published_runtime
     - ansible.builtin.assert:
-        that: published_golden.stat.checksum == sealed_golden.stat.checksum
+        that: published_runtime.stat.checksum == sealed_runtime.stat.checksum
     - name: Publish complete installed package and booted kernel evidence
       ansible.builtin.copy:
-        dest: /output/golden/runtime-evidence.json
+        dest: /output/runtime/runtime-evidence.json
         mode: '0644'
         content: "{{ evidence | to_nice_json }}\n"
       vars:
-        clone: "{{ hostvars['kit-golden-clone'] }}"
+        clone: "{{ hostvars['kit-runtime-clone'] }}"
         package_rows: >-
           {%- set out = [] -%}
           {%- for line in clone.runtime_packages.stdout_lines -%}
@@ -608,7 +625,11 @@
           {%- endfor -%}{{ out | sort(attribute='name') }}
         evidence:
           source_revision: "{{ lookup('env', 'CI_REVISION') }}"
-          distro: "{{ hostvars['kit-golden'].image_distro }}"
+          distro: "{{ hostvars['kit-runtime'].image_distro }}"
+          image_profile: "{{ hostvars['kit-runtime'].runtime_profile }}"
+          upstream_base_build: "{{ hostvars['kit-runtime'].runtime_base_build }}"
+          apt_snapshot: "{{ hostvars['kit-runtime'].runtime_apt_snapshot }}"
+          locked_guest_package_roots: "{{ hostvars['kit-runtime'].runtime_package_roots }}"
           kernel: "{{ clone.runtime_kernel.stdout }}"
           packages: "{{ package_rows }}"
           package_count: "{{ package_rows | length }}"
@@ -619,22 +640,25 @@
           scope: TCG clone, before cluster bootstrap; workload and native KVM performance NOT_TESTED.
     - name: Publish the exact running kernel configuration for comparison
       ansible.builtin.copy:
-        dest: /output/golden/kernel.config
+        dest: /output/runtime/kernel.config
         mode: '0644'
-        content: "{{ hostvars['kit-golden-clone'].runtime_kernel_config.content | b64decode }}"
+        content: "{{ hostvars['kit-runtime-clone'].runtime_kernel_config.content | b64decode }}"
     - name: Record the verified runtime and exact sealed image digest on the publisher
       ansible.builtin.copy:
-        dest: "/output/golden/{{ 'runtime-image.json' if hostvars['kit-golden'].image_distro == 'ubuntu' else 'golden-build.json' }}"
+        dest: /output/runtime/runtime-image.json
         mode: '0644'
         content: "{{ {'source_revision': lookup('env', 'CI_REVISION'),
-          'guest_packages_revision': lookup('env', 'CI_LIBVIRT_REVISION') if hostvars['kit-golden'].image_distro == 'debian' else none,
-          'distro': hostvars['kit-golden'].image_distro, 'filename': hostvars['kit-golden'].runtime_image_name,
-          'idle_memory_bytes_readback': hostvars['kit-golden'].runtime_idle_memory.stdout,
+          'guest_packages_revision': lookup('env', 'CI_LIBVIRT_REVISION') if hostvars['kit-runtime'].image_distro == 'debian' else none,
+          'distro': hostvars['kit-runtime'].image_distro, 'filename': hostvars['kit-runtime'].runtime_image_name,
+          'image_profile': hostvars['kit-runtime'].runtime_profile,
+          'upstream_base_build': hostvars['kit-runtime'].runtime_base_build,
+          'apt_snapshot': hostvars['kit-runtime'].runtime_apt_snapshot,
+          'idle_memory_bytes_readback': hostvars['kit-runtime'].runtime_idle_memory.stdout,
           'boot_ssh': 'PASS',
           'guest_configuration': 'PASS', 'containerd': baked.results[0].stdout,
-          'kubelet': baked.results[1].stdout, 'image_sha256': published_golden.stat.checksum,
+          'kubelet': baked.results[1].stdout, 'image_sha256': published_runtime.stat.checksum,
           'machine_id_present_before_seal': true, 'instance_identity_sealed': true,
           'fresh_clone_unique_identity': 'PASS', 'native_KVM': 'NOT_TESTED',
           'cluster_qualification': 'NOT_TESTED'} | to_nice_json }}\n"
       vars:
-        baked: "{{ hostvars['kit-golden'].golden_check }}"
+        baked: "{{ hostvars['kit-runtime'].runtime_check }}"
