@@ -4957,7 +4957,7 @@
     },
     {
       "path": "ci/build-native.sh",
-      "sha256": "5f41ffc219918c876372447640fe8b738655ba0c422c0acbc0b9100e63090bbb",
+      "sha256": "b873b5317128dfbab339066de68f479e5a82954bb11c6a71a035f6eec018e026",
       "classification": "public-ci-manufacturing"
     },
     {
@@ -5007,7 +5007,7 @@
     },
     {
       "path": "tests/ci/golden-factory.yaml",
-      "sha256": "2b58cfcda3d8b7a8ad87ab8b0789fbd6adea9d22f2777f3889d7d071b3b1e1c1",
+      "sha256": "4e88d74ee7f772da3349b7b5aa22efd0560604ced5527b04ecb468293b084c76",
       "classification": "public-ci-manufacturing"
     }
   ],
