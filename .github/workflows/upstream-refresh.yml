@@ -81,12 +81,12 @@ jobs:
               '{component:$component,status:"lookup_failed",detail:$detail}' >> "$out/errors.jsonl"
           }
           release() {
-            local name="$1" repo="$2" current="$3" tag
+            local name="$1" repo="$2" current="$3"
             if ! gh api --method GET "repos/$repo/releases/latest" > "$out/metadata/$name.json"; then
               error "$name" "GitHub stable release lookup failed"
               return 1
             fi
-            if ! tag=$(jq -er 'select(.draft == false and .prerelease == false) | .tag_name | select(type == "string" and test("^v?[0-9][0-9A-Za-z.+-]*$"))' "$out/metadata/$name.json"); then
+            if ! jq -er 'select(.draft == false and .prerelease == false) | .tag_name | select(type == "string" and test("^v?[0-9][0-9A-Za-z.+-]*$"))' "$out/metadata/$name.json" >/dev/null; then
               error "$name" "Invalid or non-stable release metadata"
               return 1
             fi
@@ -239,9 +239,11 @@ jobs:
             fi
           done
           # Explicit slimmer media candidate, not an automatic registry-channel selection.
-          printf '%s\n' ghcr.io/nginx/nginx-unprivileged:1.30.8-alpine-slim >> "$out/image-refs"
-          jq -r '.deployment_images|keys[]' "$locks" >> "$out/image-refs"
-          jq -r '.verification_image' "$locks" >> "$out/image-refs"
+          {
+            printf '%s\n' ghcr.io/nginx/nginx-unprivileged:1.30.8-alpine-slim
+            jq -r '.deployment_images|keys[]' "$locks"
+            jq -r '.verification_image' "$locks"
+          } >> "$out/image-refs"
           sort -u "$out/image-refs" -o "$out/image-refs"
           while IFS= read -r image; do
             [[ -n "$image" ]] || continue
