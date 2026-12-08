@@ -11,6 +11,11 @@ on:
         description: Publish completed attested bundles as revision-addressed prereleases
         type: boolean
         default: false
+      runtime_image_distribution:
+        description: Guest runtime base distribution (Ubuntu uses the signed Minimal Cloud image)
+        type: choice
+        options: [debian, ubuntu]
+        default: debian
       golden_from_libvirt_revision:
         description: Full SHA of a published libvirt bundle to reuse for a golden-only build
         type: string
@@ -143,8 +148,10 @@ jobs:
         env:
           BUILDER_IMAGE: debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
           LIBVIRT_REVISION: ${{ inputs.golden_from_libvirt_revision }}
+          IMAGE_DISTRO: ${{ inputs.runtime_image_distribution }}
         run: |
           set -euo pipefail
+          [[ "$IMAGE_DISTRO" == debian || "$IMAGE_DISTRO" == ubuntu ]]
           out="$RUNNER_TEMP/native-libvirt"
           mkdir -m 700 "$out"
           snapshot=$(jq -er '.debian_kvm.snapshot' kvm/toolchain.lock.json)
@@ -157,6 +164,7 @@ jobs:
           if ! docker run --rm --platform linux/amd64 \
             --env CI_ARCH=amd64 --env CI_DEBIAN_SNAPSHOT="$snapshot" --env GITHUB_ACTIONS=true --env ANSIBLE_NOCOLOR=1 \
             --env CI_REVISION="$GITHUB_SHA" --env CI_BUILDER_IMAGE="$BUILDER_IMAGE" \
+            --env "CI_IMAGE_DISTRO=$IMAGE_DISTRO" \
             "${reuse[@]}" \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/src,readonly" \
             --mount "type=bind,src=$out,dst=/output" "$BUILDER_IMAGE" bash /src/platform/ci/build-native.sh \
@@ -225,7 +233,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2; Node 24
         if: ${{ !cancelled() && steps.attest_golden.outcome == 'success' }}
         with:
-          name: golden-debian13-amd64-${{ github.sha }}
+          name: ${{ inputs.runtime_image_distribution == 'ubuntu' && 'runtime-ubuntu2604-minimal-amd64' || 'golden-debian13-amd64' }}-${{ github.sha }}
           path: ${{ runner.temp }}/native-libvirt/golden
           if-no-files-found: error
           retention-days: 14
@@ -236,16 +244,21 @@ jobs:
           GH_REPO: ${{ github.repository }}
           LIBVIRT_ATTESTED: ${{ steps.attest_libvirt.outcome == 'success' }}
           GOLDEN_ATTESTED: ${{ steps.attest_golden.outcome == 'success' }}
+          IMAGE_DISTRO: ${{ inputs.runtime_image_distribution }}
         run: |
           publish() {
-            local bundle=$1 tag="kit-$1-debian13-amd64-$GITHUB_SHA"
+            local bundle=$1 tag="kit-$1-debian13-amd64-$GITHUB_SHA" title="$1 for Debian 13 amd64"
+            if [[ "$bundle" == golden && "$IMAGE_DISTRO" == ubuntu ]]; then
+              tag="kit-runtime-ubuntu2604-minimal-amd64-$GITHUB_SHA"
+              title="runtime for Ubuntu 26.04 Minimal amd64v3"
+            fi
             if gh release view "$tag" --json url --jq .url >/dev/null 2>&1; then
               printf 'Existing published bundle retained. %s\n' "$tag"
               return
             fi
             gh release create "$tag" "$RUNNER_TEMP/native-libvirt/$bundle/"* \
               --target "$GITHUB_SHA" --prerelease --latest=false \
-              --title "KIT $bundle for Debian 13 amd64 ($GITHUB_SHA)" \
+              --title "KIT $title ($GITHUB_SHA)" \
               --notes "Attested by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. See the signed scope asset for qualification details."
           }
           if [[ "$LIBVIRT_ATTESTED" == true ]]; then publish libvirt; fi
