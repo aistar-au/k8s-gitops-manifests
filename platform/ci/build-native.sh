@@ -5,6 +5,8 @@ umask 077
 [[ ${GITHUB_ACTIONS:-} == true && ${CI_ARCH:-} == amd64 && $(id -u) == 0 ]]
 [[ -f /.dockerenv && ${CI_REVISION:-} =~ ^[a-f0-9]{40}$ ]]
 export CI_LIBVIRT_REVISION=${CI_LIBVIRT_REVISION:-}
+export CI_IMAGE_DISTRO=${CI_IMAGE_DISTRO:-debian}
+[[ "$CI_IMAGE_DISTRO" == debian || "$CI_IMAGE_DISTRO" == ubuntu ]]
 if [[ -n "$CI_LIBVIRT_REVISION" ]]; then
     [[ "$CI_LIBVIRT_REVISION" =~ ^[a-f0-9]{40}$ && -s /qualified-libvirt/guest-packages.tar.gz ]]
     export CI_GUEST_PACKAGES=/qualified-libvirt/guest-packages.tar.gz
@@ -52,7 +54,7 @@ from pathlib import Path
 lock = json.loads(Path('kvm/toolchain.lock.json').read_text())
 host = lock['debian_kvm']['host']
 if os.environ['CI_LIBVIRT_REVISION']:
-    roots = {name: host[name] for name in ('qemu-system-x86', 'qemu-utils', 'genisoimage')}
+    roots = {name: host[name] for name in ('qemu-system-x86', 'qemu-utils', 'genisoimage', 'ovmf')}
 else:
     roots = dict(lock['build_packages'])
     roots.update({name: version for name, version in host.items()
@@ -109,10 +111,10 @@ mkdir -m 700 "$CI_BACKUP_EVIDENCE"
 /build/controller/bin/ansible-playbook -i localhost, tests/ci/backup-verify.yaml
 mkdir -m 0700 /output/golden
 cp "$CI_BACKUP_EVIDENCE/result.json" /output/golden/backup-restore.json
-export CI_IMAGE_WORK CI_IMAGE_DISTRO=debian CI_IMAGE_ARCH=amd64
+export CI_IMAGE_WORK CI_IMAGE_DISTRO CI_IMAGE_ARCH=amd64
 CI_IMAGE_WORK=$(mktemp -d "$RUNNER_TEMP/homelab-image.XXXXXXXX")
-printf '%s\n' 'KIT_PHASE Bake and independently boot the golden image'
+printf '%s\n' 'KIT_PHASE Bake and independently boot the version-locked runtime image'
 /build/controller/bin/ansible-playbook -i localhost, tests/ci/golden-factory.yaml
-printf '%s\n' 'The sealed Debian image and its independent clone booted under TCG with a preconfigured common runtime. Native KVM and physical-site workload qualification were not tested.' > /output/golden/scope
-printf '%s\n' 'KIT_PHASE Sign the independently booted golden image'
+printf '%s\n' "The sealed $CI_IMAGE_DISTRO image and its independent clone booted under TCG with a preconfigured common runtime. Native KVM and physical-site workload qualification were not tested." > /output/golden/scope
+printf '%s\n' 'KIT_PHASE Sign the independently booted version-locked runtime image'
 seal /output/golden
