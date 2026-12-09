@@ -39,8 +39,9 @@
     offline_witness:
       apiVersion: v1
       kind: Pod
-      metadata: {name: kit-offline-workload}
+      metadata: {name: kit-offline-workload, namespace: default}
       spec:
+        serviceAccountName: default
         nodeName: "{{ inventory_hostname }}.offline.internal"
         hostNetwork: true
         restartPolicy: Never
@@ -57,6 +58,11 @@
       register: offline_api
       changed_when: false
       failed_when: offline_api.rc != 0 or offline_api.stdout != 'ok'
+    - name: Wait for the controller-created default ServiceAccount
+      ansible.builtin.command:
+        argv: "{{ offline_kubectl + ['wait', '--for=create', '--timeout=180s',
+                 '--namespace=default', 'serviceaccount/default'] }}"
+      changed_when: false
     - name: Submit a host-network witness using the digest-pinned local image
       ansible.builtin.command:
         argv: "{{ offline_kubectl + ['apply', '-f', '-'] }}"
@@ -81,3 +87,29 @@
       vars:
         offline_event_items: "{{ (offline_events.stdout | from_json)['items'] }}"
     - ansible.builtin.set_fact: {runtime_offline_kubeadm_verified: true}
+  rescue:
+    - name: Collect bounded offline control-plane and workload diagnostics
+      ansible.builtin.command:
+        argv: "{{ offline_kubectl + item }}"
+      loop:
+        - [get, pods, --namespace=kube-system, --selector=component=kube-controller-manager, --output=wide]
+        - [logs, --namespace=kube-system, --selector=component=kube-controller-manager, --all-containers=true, --tail=100, --timestamps=true]
+        - [get, serviceaccounts, --namespace=default, --output=wide]
+        - [describe, pod/kit-offline-workload, --namespace=default]
+        - [get, events, --all-namespaces, --sort-by=.lastTimestamp]
+      register: offline_diagnostics
+      changed_when: false
+      failed_when: false
+    - name: Report the isolated clone diagnostics
+      ansible.builtin.debug:
+        msg:
+          command: "{{ item.cmd }}"
+          rc: "{{ item.rc }}"
+          stdout: "{{ item.stdout_lines }}"
+          stderr: "{{ item.stderr_lines }}"
+      loop: "{{ offline_diagnostics.results }}"
+      loop_control:
+        label: "{{ item.cmd | join(' ') }}"
+    - name: Keep offline qualification failed after collecting diagnostics
+      ansible.builtin.fail:
+        msg: "Offline Kubernetes qualification failed at '{{ ansible_failed_task.name }}'; see the isolated clone diagnostics above."
