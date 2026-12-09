@@ -4952,12 +4952,12 @@
     },
     {
       "path": "README.md",
-      "sha256": "81fb684945680f84f464bf4707e1156c48e6e87ed33ee49c3eeb02b9cfb6eb25",
+      "sha256": "c5aaf44565e3bc3ff65afe037dff657820f0e6ddba7e6dacd1761ae3042a72ed",
       "classification": "public-export-gate-or-documentation"
     },
     {
       "path": "ci/build-native.sh",
-      "sha256": "7b26599d5571f3e17ceb26c3e540c6ec2b72c5d6924c4ff9233aa01a4da58615",
+      "sha256": "4cf419133f56422f8f1a9d02c4fcb326cd725d4136c3d56c5d7e39d2acff13e9",
       "classification": "public-ci-manufacturing"
     },
     {
@@ -5007,7 +5007,7 @@
     },
     {
       "path": "tests/ci/runtime-image-factory.yaml",
-      "sha256": "cc55f43f303a0363a8541b2f7cce778ea5fffe69bb1c54df18f926d859092aea",
+      "sha256": "d65c037fa143ae62869e76fb4723546fb35c420b78452a014d0ec5919451d832",
       "classification": "public-ci-manufacturing"
     }
   ],

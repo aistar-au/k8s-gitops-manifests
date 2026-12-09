@@ -121,6 +121,6 @@ export CI_IMAGE_WORK CI_IMAGE_DISTRO CI_IMAGE_ARCH=amd64
 CI_IMAGE_WORK=$(mktemp -d "$RUNNER_TEMP/homelab-image.XXXXXXXX")
 printf '%s\n' 'KIT_PHASE Bake and independently boot the version-locked runtime image'
 /build/controller/bin/ansible-playbook -i localhost, tests/ci/runtime-image-factory.yaml
-printf '%s\n' "The sealed $CI_IMAGE_DISTRO image and its independent clone booted under TCG with a preconfigured common runtime. Native KVM and physical-site workload qualification were not tested." > /output/runtime/scope
+printf '%s\n' "The sealed $CI_IMAGE_DISTRO image and independent network-restricted TCG clone passed selected locked OCI content, unpack and CRI identity checks. See runtime-image.json for unresolved controller images. Full offline deployment, native KVM and physical-site workload qualification were not tested." > /output/runtime/scope
 printf '%s\n' 'KIT_PHASE Sign the independently booted version-locked runtime image'
 seal /output/runtime

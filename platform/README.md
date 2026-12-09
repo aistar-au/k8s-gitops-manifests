@@ -124,3 +124,28 @@ After both push manufacturing lanes succeed, the comparison job verifies
 same-revision build attestations and exports a package-by-package TSV, kernel
 config diff and runtime observations. TCG memory observations are not native
 KVM or workload performance qualification.
+
+## Registry-independent OCI cache candidate
+
+The isolated `ci/oci-preloaded-runtime-images` branch uses the existing
+Ansible guest-runtime image tasks to pull the exact digest references from
+`kvm/releases.lock.json` and `kubernetes/images.lock.json`. It adds the
+reviewed public controller digest pins, preserves the kubeadm and manifest tag
+aliases, and checks containerd content, unpacked overlayfs snapshots and CRI
+image identities on both the bake and independent clone. The clone's QEMU
+user network uses `restrict=on`; its loopback SSH forward remains available.
+A cached witness runs without an image pull. No cluster identity or registry
+credentials enter the sealed image.
+
+The candidate includes the locked public applications (including optional
+examples), the generated Envoy data-plane and configured shutdown manager
+image. The HTTP-01 cert-manager solver tag still requires a reviewed registry
+digest; it is explicitly listed as unresolved. The upstream review reports
+that candidate without editing any lock. This branch uploads CI artifacts,
+not releases. Publication refuses unresolved image pins and individual assets
+at or above 2 GiB. If the full cache exceeds that limit, introduce signed
+chunk transport with whole-image verification before consumer admission.
+The installed package snapshot and Kubernetes component versions are unchanged.
+This is a selected offline image-cache proof, not full offline Kubernetes
+bootstrap or native KVM qualification. The private consumer and its current
+recovery artifacts are not changed.
