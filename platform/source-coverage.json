@@ -4957,7 +4957,7 @@
     },
     {
       "path": "ci/build-native.sh",
-      "sha256": "4cf419133f56422f8f1a9d02c4fcb326cd725d4136c3d56c5d7e39d2acff13e9",
+      "sha256": "2e340ec733b255369ec17e506167fcbdef0730c55dd31ba3176ab76a612bec8d",
       "classification": "public-ci-manufacturing"
     },
     {
@@ -5002,12 +5002,22 @@
     },
     {
       "path": "ci/package-bundles.sh",
-      "sha256": "28abd65d2ae069fca849c25933144a927648ef757985f9976142daa0db980d87",
+      "sha256": "0a068e040b77830f692508c96c052c3697029cd5ddd2c83511cccad045f17a58",
       "classification": "public-ci-manufacturing"
     },
     {
       "path": "tests/ci/runtime-image-factory.yaml",
-      "sha256": "d65c037fa143ae62869e76fb4723546fb35c420b78452a014d0ec5919451d832",
+      "sha256": "1acdb98193aebc034e1729bd0b20c31e7225213a422a8a277faf7b1e842eb25c",
+      "classification": "public-ci-manufacturing"
+    },
+    {
+      "path": "tests/ci/runtime-oci-verify.yaml",
+      "sha256": "6efed05dc9e15523fd1d80085c63f3419942bc479745d7dc363cdae1b6552ce0",
+      "classification": "public-ci-manufacturing"
+    },
+    {
+      "path": "tests/ci/runtime-oci-unpack.yaml",
+      "sha256": "a14b3268fb87888dbea011589d2e8e40650b90f6689283cdc40c9d560f6494c3",
       "classification": "public-ci-manufacturing"
     }
   ],

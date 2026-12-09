@@ -153,6 +153,7 @@
     "docker.io/envoyproxy/envoy:distroless-v1.40.2": "docker.io/envoyproxy/envoy@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded",
     "ghcr.io/fluxcd/kustomize-controller:v1.10.2": "ghcr.io/fluxcd/kustomize-controller@sha256:e122808057ef0f6a3cb7fbd8e256b5a528d8a59f41d237f2d6664f54481c26d9",
     "ghcr.io/fluxcd/source-controller:v1.10.2": "ghcr.io/fluxcd/source-controller@sha256:1405a9e460833df9aff920664243c0df271f42be05e0bf38db31d2b7e9ebbaab",
+    "quay.io/jetstack/cert-manager-acmesolver:v1.21.3": "quay.io/jetstack/cert-manager-acmesolver@sha256:c8c1225bb2fe8ab37a330b77f0d8c2ee6a41210fcb54fc07ca606ab9a022b8b7",
     "quay.io/jetstack/cert-manager-cainjector:v1.21.3": "quay.io/jetstack/cert-manager-cainjector@sha256:083d0e906f8eb44e255fe4ff817ae54e49f9ed82e22f1011bb4e9e4f4b8a641f",
     "quay.io/jetstack/cert-manager-controller:v1.21.3": "quay.io/jetstack/cert-manager-controller@sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc",
     "quay.io/jetstack/cert-manager-webhook:v1.21.3": "quay.io/jetstack/cert-manager-webhook@sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458",
@@ -164,9 +165,8 @@
     "review_artifact_sha256": "725f5f6f989270b80910d576ebe6c1adee2ad0e2027cb77607fb200366299782",
     "review_revision": "ee096268eff5b56973b239b4686c59ee55dad7c0",
     "envoy_source": "https://github.com/envoyproxy/gateway/blob/02e9f89d1c1dc16b723de48fa3289dfa413a6e01/api/v1alpha1/shared_types.go",
+    "acmesolver_index_evidence": {"registry": "https://quay.io/v2/jetstack/cert-manager-acmesolver/manifests/v1.21.3", "linux_amd64": "sha256:5d9c98380d108c34fba252ce675857a9b63e00271ecb64ecfa7f58626723dac0", "linux_arm64": "sha256:40e58d6cce5a382461f82b1049aa0ea325b4971cdbf426d1a984edf5491cd0e0"},
     "envoy_requested_ref": "docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded"
   },
-  "unresolved_controller_images": [
-    "quay.io/jetstack/cert-manager-acmesolver:v1.21.3"
-  ]
+  "unresolved_controller_images": []
 }
