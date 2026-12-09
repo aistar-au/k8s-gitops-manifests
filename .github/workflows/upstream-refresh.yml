@@ -9,6 +9,7 @@ on:
       - 'kubernetes/images.lock.json'
       - 'kubernetes/apps/**'
       - 'k8s-yaml-manifest-init/manifests/upstream/**'
+      - 'versions.lock.json'
   pull_request:
     paths:
       - '.github/workflows/upstream-refresh.yml'
@@ -16,6 +17,7 @@ on:
       - 'kubernetes/images.lock.json'
       - 'kubernetes/apps/**'
       - 'k8s-yaml-manifest-init/manifests/upstream/**'
+      - 'versions.lock.json'
   schedule:
     - cron: '37 3 * * 1'
   workflow_dispatch:
@@ -32,6 +34,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
       - name: Verify checked-in vendor payloads
         working-directory: k8s-yaml-manifest-init/manifests/upstream
         run: sha256sum --strict -c CHECKSUMS
@@ -67,6 +72,7 @@ jobs:
           apps=kubernetes/images.lock.json
           upstream=k8s-yaml-manifest-init/manifests/upstream
           pins="$upstream/PINNED_VERSIONS"
+          authority=versions.lock.json
           revision=$(git rev-parse HEAD)
           : > "$out/releases.jsonl"
           : > "$out/artifacts.jsonl"
@@ -119,7 +125,11 @@ jobs:
             artifact "$component" "$platform" "$name" "$url" "$hash" github_release_asset
           }
           locked_version() {
-            jq -er --arg key "$1" '.[$key] | keys | if length == 1 then .[0] else error("ambiguous version") end' "$locks"
+            if jq -e --arg key "$1" '.components | has($key)' "$authority" >/dev/null; then
+              jq -er --arg key "$1" '.components[$key].version' "$authority"
+            else
+              jq -er --arg key "$1" '.[$key] | keys | if length == 1 then .[0] else error("ambiguous version") end' "$locks"
+            fi
           }
           candidate() {
             jq -er '.tag_name' "$out/metadata/$1.json"
@@ -135,7 +145,13 @@ jobs:
             release "$name" "$repo" "$(locked_version "$name")" || true
           done
           while read -r key repo; do
-            current=$(awk -F= -v key="$key" '$1 == key {print $2}' "$pins")
+            case "$key" in
+              CERT_MANAGER_VERSION) component=cert-manager ;;
+              METRICS_SERVER_VERSION) component=metrics-server ;;
+              FLUX_VERSION) component=flux ;;
+              ENVOY_GATEWAY_VERSION) component=envoy-gateway ;;
+            esac
+            current=$(jq -er --arg name "$component" '.components[$name].version' "$authority")
             test -n "$current"
             release "$key" "$repo" "$current" || true
           done <<'REPOS'
@@ -144,12 +160,12 @@ jobs:
           FLUX_VERSION fluxcd/flux2
           ENVOY_GATEWAY_VERSION envoyproxy/gateway
           REPOS
-          release ansible-core ansible/ansible "$(jq -er '.ansible_core.version' "$toolchain")" || true
+          release ansible-core ansible/ansible "$(jq -er '.components["ansible-core"].version' "$authority")" || true
           release yq mikefarah/yq "$(jq -er '.yq.version' "$toolchain")" || true
-          release etcd etcd-io/etcd "$(jq -er '.deployment_images|keys[]|select(startswith("registry.k8s.io/etcd:"))|split(":")[-1]' "$locks")" || true
-          release coredns coredns/coredns "$(jq -er '.deployment_images|keys[]|select(startswith("registry.k8s.io/coredns/coredns:"))|split(":")[-1]' "$locks")" || true
+          release etcd etcd-io/etcd "$(jq -er '.components.etcd.version' "$authority")" || true
+          release coredns coredns/coredns "$(jq -er '.components.coredns.version' "$authority")" || true
           while read -r name repo; do
-            current=$(jq -er --arg name "$name" '.applications[] | select(.name == $name) | .tag' "$apps")
+            current=$(jq -er --arg name "$name" '.components[$name].version' "$authority")
             release "$name" "$repo" "$current" || true
           done <<'REPOS'
           jellyfin jellyfin/jellyfin
@@ -285,8 +301,9 @@ jobs:
             '{schema_version:1,revision:$revision,scope:"Read-only candidates; not lock changes or runtime qualification. Publisher asset hashes are metadata unless explicitly marked downloaded_payload. OCI index bytes are checked.",
               releases:$releases,artifacts:$artifacts,images:$images,errors:$errors,
               locked:{runtime:$runtime[0],toolchain:$tools[0],applications:$apps[0]}}' > "$out/candidates.json"
-          sha256sum "$locks" "$toolchain" "$apps" "$pins" > "$out/source-locks.sha256"
-          (cd "$out"; sha256sum candidates.json source-locks.sha256 > CHECKSUMS)
+          sha256sum "$authority" "$locks" "$toolchain" "$apps" "$pins" > "$out/source-locks.sha256"
+          python -IB tests/version_authority.py --propose "$out/candidates.json" > "$out/next-candidate.json"
+          (cd "$out"; sha256sum candidates.json next-candidate.json source-locks.sha256 > CHECKSUMS)
           jq '{revision,releases:[.releases[]|{component,current,candidate,status}],artifact_count:(.artifacts|length),image_count:(.images|length),errors}' "$out/candidates.json"
           test ! -s "$out/errors.jsonl"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

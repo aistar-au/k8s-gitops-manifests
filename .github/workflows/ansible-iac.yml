@@ -21,10 +21,10 @@ on:
         type: string
         default: ''
   pull_request:
-    paths: ['platform/**', 'kvm/**', 'k8s-yaml-manifest-init/manifests/upstream/**', '.github/workflows/ansible-iac.yml']
+    paths: ['platform/**', 'kvm/**', 'k8s-yaml-manifest-init/manifests/upstream/**', 'versions.lock.json', '.github/workflows/ansible-iac.yml']
   push:
     branches: [main, 'ci/native-artifact-manufacturing']
-    paths: ['platform/**', 'kvm/**', 'k8s-yaml-manifest-init/manifests/upstream/**', '.github/workflows/ansible-iac.yml']
+    paths: ['platform/**', 'kvm/**', 'k8s-yaml-manifest-init/manifests/upstream/**', 'versions.lock.json', '.github/workflows/ansible-iac.yml']
 permissions:
   contents: read
 concurrency:
@@ -117,7 +117,7 @@ jobs:
         distro: ${{ fromJSON(github.event_name == 'push' && '["debian","ubuntu"]' || format('["{0}"]', inputs.runtime_image_distribution || 'ubuntu')) }}
     env:
       IMAGE_DISTRO: ${{ matrix.distro }}
-      LIBVIRT_REVISION: ${{ inputs.runtime_from_libvirt_revision || (github.event_name == 'push' && '46871151b4a30be4aecd146932a5190506a8eed5') || '' }}
+      REQUESTED_LIBVIRT_REVISION: ${{ inputs.runtime_from_libvirt_revision || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -130,6 +130,15 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Resolve the approved immutable libvirt reuse revision
+        run: |
+          set -euo pipefail
+          revision="$REQUESTED_LIBVIRT_REVISION"
+          if [[ -z "$revision" && "$GITHUB_EVENT_NAME" == push ]]; then
+            revision=$(jq -er '.workflow_defaults.libvirt_reuse_revision' versions.lock.json)
+          fi
+          [[ -z "$revision" || "$revision" =~ ^[0-9a-f]{40}$ ]]
+          printf 'LIBVIRT_REVISION=%s\n' "$revision" >> "$GITHUB_ENV"
       - name: Verify and stage the previously published guest package closure
         if: ${{ env.LIBVIRT_REVISION != '' }}
         env:
