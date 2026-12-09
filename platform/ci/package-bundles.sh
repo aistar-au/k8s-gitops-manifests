@@ -20,26 +20,26 @@ bundle() {
         name=$(dpkg-deb -f "$file" Package)
         [[ "$name" =~ ^[a-z0-9][a-z0-9+.-]+$ && ! -e "$work/files/$name.deb" ]]
         cp "$file" "$work/files/$name.deb"
-        dpkg-deb -f "$file" Package Version Architecture
-        sha256sum "$work/files/$name.deb"
+        version=$(dpkg-deb -f "$file" Version)
+        architecture=$(dpkg-deb -f "$file" Architecture)
+        sha=$(sha256sum "$file")
+        printf '%s\t%s\t%s\t%s\n' "$name" "$version" "$architecture" "${sha%% *}"
     done > "$work/archive-fields"
-    BUNDLE_KIND="$kind" BUNDLE_WORK="$work" BUNDLE_SNAPSHOT="$snapshot" python3 -IB - <<'PY' > "$work/files/package-lock.json"
-import hashlib, json, os, pathlib, subprocess
-work = pathlib.Path(os.environ['BUNDLE_WORK']) / 'files'
-packages = {}
-for archive in sorted(work.glob('*.deb')):
-    fields = subprocess.check_output(['dpkg-deb', '-f', str(archive), 'Package', 'Version', 'Architecture'], text=True)
-    data = dict(line.split(': ', 1) for line in fields.splitlines())
-    packages[data['Package']] = {'version': data['Version'], 'architecture': data['Architecture'],
-        'sha256': hashlib.sha256(archive.read_bytes()).hexdigest()}
-assert packages and all(row['architecture'] in ('all', 'amd64') for row in packages.values())
-print(json.dumps({'schema': 1, 'kind': os.environ['BUNDLE_KIND'], 'architecture': 'amd64',
-    'suite': 'trixie', 'snapshot': os.environ['BUNDLE_SNAPSHOT'], 'packages': packages}, sort_keys=True, indent=2))
-PY
+    jq -RSn --arg kind "$kind" --arg snapshot "$snapshot" '
+      [inputs | split("\t") | {key: .[0], value: {version: .[1], architecture: .[2], sha256: .[3]}}]
+      | if length > 0 and all(.[]; .value.architecture == "all" or .value.architecture == "amd64") then
+          {schema: 1, kind: $kind, architecture: "amd64", suite: "trixie", snapshot: $snapshot,
+           packages: from_entries}
+        else error("invalid signed package archive inventory") end
+    ' < "$work/archive-fields" > "$work/files/package-lock.json"
     cp "$work/files/package-lock.json" "/output/$kind-packages.json"
     (cd "$work/files"; sha256sum -- *.deb package-lock.json > SHA256SUMS)
     (cd "$work/files"; tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf "/output/$kind-packages.tar.gz" -- ./*.deb package-lock.json SHA256SUMS)
 }
+if [[ ${CI_DIAGNOSTICS_BUNDLE_ONLY:-0} == 1 ]]; then
+    bundle diagnostics bind9-dnsutils iproute2 iputils-arping iputils-ping mtr-tiny netcat-openbsd tcpdump traceroute
+    exit
+fi
 bundle python python3 python3-apt python3-venv python3-pip ca-certificates openssh-client
 # Resolve external ELF dependencies from the actual compiled payload; compiler
 # libraries and services are not inferred from the CI installed-state database.

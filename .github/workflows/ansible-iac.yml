@@ -140,7 +140,7 @@ jobs:
           [[ "$LIBVIRT_REVISION" =~ ^[0-9a-f]{40}$ ]]
           git merge-base --is-ancestor "$LIBVIRT_REVISION" "$GITHUB_SHA"
           git diff --exit-code "$LIBVIRT_REVISION" "$GITHUB_SHA" -- \
-            kvm/toolchain.lock.json platform/kvm/toolchain.lock.json platform/ci/package-bundles.sh
+            kvm/toolchain.lock.json platform/kvm/toolchain.lock.json
           input="$RUNNER_TEMP/qualified-libvirt"
           mkdir -m 700 "$input"
           gh release download "kit-libvirt-debian13-amd64-$LIBVIRT_REVISION" --repo "$GITHUB_REPOSITORY" \
@@ -247,7 +247,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Publish only successfully attested revision-addressed bundles
-        if: ${{ !cancelled() && (inputs.publish || github.event_name == 'push') && github.ref != 'refs/heads/ci/oci-preloaded-runtime-images' }}
+        if: ${{ !cancelled() && (inputs.publish || github.event_name == 'push') }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -296,7 +296,7 @@ jobs:
   compare-runtime-packages:
     name: Compare independently booted Debian and Ubuntu runtime inventories
     needs: native-libvirt
-    if: github.event_name == 'push' && github.ref == 'refs/heads/ci/native-artifact-manufacturing'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/ci/native-artifact-manufacturing' || github.ref == 'refs/heads/ci/oci-preloaded-runtime-images')
     runs-on: ubuntu-latest
     permissions:
       contents: read

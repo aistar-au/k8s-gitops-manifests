@@ -117,10 +117,30 @@ mkdir -m 700 "$CI_BACKUP_EVIDENCE"
 /build/controller/bin/ansible-playbook -i localhost, tests/ci/backup-verify.yaml
 mkdir -m 0700 /output/runtime
 cp "$CI_BACKUP_EVIDENCE/result.json" /output/runtime/backup-restore.json
+if [[ "$CI_IMAGE_DISTRO" == debian ]]; then
+    printf '%s\n' 'KIT_PHASE Manufacture an authenticated local control-plane diagnostics package bundle'
+    CI_DIAGNOSTICS_BUNDLE_ONLY=1 bash ci/package-bundles.sh
+    mv -- /output/diagnostics-packages.tar.gz /output/diagnostics-packages.json /output/runtime/
+fi
 export CI_IMAGE_WORK CI_IMAGE_DISTRO CI_IMAGE_ARCH=amd64
 CI_IMAGE_WORK=$(mktemp -d "$RUNNER_TEMP/homelab-image.XXXXXXXX")
 printf '%s\n' 'KIT_PHASE Bake and independently boot the version-locked runtime image'
 /build/controller/bin/ansible-playbook -i localhost, tests/ci/runtime-image-factory.yaml
 printf '%s\n' "The sealed $CI_IMAGE_DISTRO image and independent network-restricted TCG clone passed selected locked OCI content, unpack and CRI identity checks. See runtime-image.json for unresolved controller images. Full offline deployment, native KVM and physical-site workload qualification were not tested." > /output/runtime/scope
+printf '%s\n' 'KIT_PHASE Prepare bounded transport for the independently booted runtime image'
+(
+    cd /output/runtime
+    image=$(jq -er '.filename' runtime-image.json)
+    if (( $(stat -c %s "$image") >= 2147483648 )); then
+        split -b 1073741824 -d -a 3 -- "$image" "$image.part-"
+        [[ "$(cat -- "$image".part-* | sha256sum | cut -d ' ' -f1)" == "$(jq -er '.image_sha256' runtime-image.json)" ]]
+        sha256sum -- "$image".part-* > image-parts.sha256
+        jq -Rsc '[split("\n")[] | select(length > 0) | split("  ") | {sha256: .[0], name: .[1]}]' \
+            image-parts.sha256 > image-parts.json
+        jq --slurpfile parts image-parts.json '. + {image_parts: $parts[0]}' runtime-image.json > runtime-image.json.new
+        mv -- runtime-image.json.new runtime-image.json
+        rm -- "$image" image-parts.json
+    fi
+)
 printf '%s\n' 'KIT_PHASE Sign the independently booted version-locked runtime image'
 seal /output/runtime
