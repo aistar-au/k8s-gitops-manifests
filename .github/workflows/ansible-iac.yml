@@ -258,7 +258,7 @@ jobs:
             local bundle=$1 tag="kit-$1-debian13-amd64-$GITHUB_SHA" title="$1 for Debian 13 amd64"
             if [[ "$bundle" == runtime ]]; then
               # Never present an incomplete cache as an admitted release.
-              jq -e '.oci_cache_offline_clone == "PASS" and (.oci_cache_unresolved | length == 0)' \
+              jq -e '.oci_cache_offline_clone == "PASS" and .kubeadm_offline_clone == "PASS" and (.oci_cache_unresolved | length == 0)' \
                 "$RUNNER_TEMP/native-libvirt/runtime/runtime-image.json" >/dev/null
               for asset in "$RUNNER_TEMP/native-libvirt/runtime/"*; do
                 if (( $(stat -c %s "$asset") >= 2147483648 )); then

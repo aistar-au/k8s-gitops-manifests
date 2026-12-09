@@ -640,6 +640,7 @@
            selectattr('0', 'equalto', 'ii ') |
            selectattr('1', 'in', ['snapd', 'snapd:amd64']) | list | length) == 0
       when: hostvars['kit-runtime'].image_distro == 'ubuntu'
+    - ansible.builtin.include_tasks: runtime-offline-bootstrap.yaml
     - ansible.builtin.set_fact:
         clone_verified: true
     - ansible.builtin.command:
@@ -659,6 +660,7 @@
         that:
           - hostvars['kit-runtime-clone'].clone_verified | default(false)
           - hostvars['kit-runtime-clone'].runtime_oci_verified | default(false)
+          - hostvars['kit-runtime-clone'].runtime_offline_kubeadm_verified | default(false)
           - hostvars['kit-runtime'].runtime_oci_verified | default(false)
     - ansible.builtin.wait_for:
         path: "{{ work }}/qemu.pid"
@@ -715,7 +717,8 @@
           oci_cache_unresolved: "{{ hostvars['kit-runtime'].runtime_oci_unresolved }}"
           oci_cache_disk_bytes: "{{ clone.runtime_oci_disk.stdout.split()[0] | int }}"
           oci_cache_offline_clone: PASS
-          scope: TCG clone with QEMU user networking restricted, before cluster bootstrap; selected OCI cache verified, full offline deployment and native KVM performance NOT_TESTED.
+          kubeadm_offline_clone: PASS
+          scope: Registry-isolated TCG clone kubeadm and host-network workload PASS; full site deployment and native KVM workload qualification NOT_TESTED.
     - name: Publish the exact running kernel configuration for comparison
       ansible.builtin.copy:
         dest: /output/runtime/kernel.config
@@ -736,7 +739,7 @@
           'guest_configuration': 'PASS', 'containerd': baked.results[0].stdout,
           'kubelet': baked.results[1].stdout, 'image_sha256': published_runtime.stat.checksum,
           'machine_id_present_before_seal': true, 'instance_identity_sealed': true,
-          'fresh_clone_unique_identity': 'PASS', 'oci_cache_offline_clone': 'PASS',
+          'fresh_clone_unique_identity': 'PASS', 'oci_cache_offline_clone': 'PASS', 'kubeadm_offline_clone': 'PASS',
           'oci_cache_image_count': hostvars['kit-runtime'].runtime_oci_refs | length,
           'oci_cache_unresolved': hostvars['kit-runtime'].runtime_oci_unresolved,
           'native_KVM': 'NOT_TESTED',
