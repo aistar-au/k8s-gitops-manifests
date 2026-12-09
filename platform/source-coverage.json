@@ -4957,7 +4957,7 @@
     },
     {
       "path": "ci/build-native.sh",
-      "sha256": "2e340ec733b255369ec17e506167fcbdef0730c55dd31ba3176ab76a612bec8d",
+      "sha256": "1e69fb63992c48ac767f01a327d9b8707384ec02e5d0464a83edc72f98551f47",
       "classification": "public-ci-manufacturing"
     },
     {
@@ -5007,7 +5007,7 @@
     },
     {
       "path": "tests/ci/runtime-image-factory.yaml",
-      "sha256": "1acdb98193aebc034e1729bd0b20c31e7225213a422a8a277faf7b1e842eb25c",
+      "sha256": "d20c2a69c9b9d208de2e2e5c4f0bae1f7f8374392e3b2d7423f5e1714505ef79",
       "classification": "public-ci-manufacturing"
     },
     {
@@ -5018,6 +5018,11 @@
     {
       "path": "tests/ci/runtime-oci-unpack.yaml",
       "sha256": "a14b3268fb87888dbea011589d2e8e40650b90f6689283cdc40c9d560f6494c3",
+      "classification": "public-ci-manufacturing"
+    },
+    {
+      "path": "tests/ci/runtime-offline-bootstrap.yaml",
+      "sha256": "07f26c2ad2a6547313aa9284434a3cc724e8e4cbca12a3b35ad17fc2868bf94b",
       "classification": "public-ci-manufacturing"
     }
   ],
