@@ -1933,7 +1933,7 @@
       "path": "ansible/roles/kvm_guest/tasks/define.yml",
       "classification": "reusable-source",
       "transforms": [],
-      "sha256": "ca2559197750993ad4b54d31eec3b2469d6a11ac702d817d905950c7d7b2a5ec",
+      "sha256": "32f5317c4126c7353b4e007e0738f9b35f9fc459c0428b8a92b33d44d2f0ed3a",
       "validation": [
         "yaml-parse",
         "ansible-syntax-if-playbook-or-task"
@@ -3958,8 +3958,11 @@
       "source_blob_sha1": "fa2ad31565f8c4a01572aece12bc93824d5a31e6",
       "path": "tests/ci/image-factory.yaml",
       "classification": "test-source",
-      "transforms": [],
-      "sha256": "d39b7bcf6e135ae52736dbd26b27d4a0689d92512b214f14ad3aaa2ea0d3b72d",
+      "transforms": [
+        "allow exact pinned disposable Debian CI container root",
+        "isolate fixture inputs from the reused image task variables"
+      ],
+      "sha256": "98a46e919e81e95361a8f4b2f6afbae7a5cc7cfb38e6926dc147dd9c9e21f8a1",
       "validation": [
         "yaml-parse",
         "ansible-syntax-if-playbook-or-task"
@@ -4949,8 +4952,13 @@
     },
     {
       "path": "README.md",
-      "sha256": "4c87de8b31f05b0796b30ba5ec68c015c5b43e5d8688cf8e854b4fa1c01b25b8",
+      "sha256": "81fb684945680f84f464bf4707e1156c48e6e87ed33ee49c3eeb02b9cfb6eb25",
       "classification": "public-export-gate-or-documentation"
+    },
+    {
+      "path": "ci/build-native.sh",
+      "sha256": "7b26599d5571f3e17ceb26c3e540c6ec2b72c5d6924c4ff9233aa01a4da58615",
+      "classification": "public-ci-manufacturing"
     },
     {
       "path": "ci/check-export.py",
@@ -4991,6 +4999,16 @@
       "path": "tests/public-syntax.yaml",
       "sha256": "c0937460ccf2907edd93a39b347854029189fa1ee18f348d6d2c85d19f5c261a",
       "classification": "public-export-gate-or-documentation"
+    },
+    {
+      "path": "ci/package-bundles.sh",
+      "sha256": "28abd65d2ae069fca849c25933144a927648ef757985f9976142daa0db980d87",
+      "classification": "public-ci-manufacturing"
+    },
+    {
+      "path": "tests/ci/runtime-image-factory.yaml",
+      "sha256": "cc55f43f303a0363a8541b2f7cce778ea5fffe69bb1c54df18f926d859092aea",
+      "classification": "public-ci-manufacturing"
     }
   ],
   "symlinks": {

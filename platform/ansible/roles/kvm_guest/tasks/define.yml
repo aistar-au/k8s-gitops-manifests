@@ -123,9 +123,12 @@
         - {name: SHA256SUMS.gpg, url: "{{ stage.image.sha256sums_gpg.url }}", sha256: "{{ stage.image.sha256sums_gpg.sha256 }}"}
       changed_when: false
 
-    - ansible.builtin.command:
+    - name: Authenticate public cloud-image checksums with the pinned GPG keyring
+      ansible.builtin.command:
         argv:
           - /usr/bin/gpgv
+          - --homedir
+          - "{{ img_gpg_dir.path }}"
           - --status-fd
           - '1'
           - --keyring
@@ -134,7 +137,7 @@
           - "{{ img_gpg_dir.path }}/SHA256SUMS"
       register: gpgv_verify
       changed_when: false
-      failed_when: false
+      failed_when: gpgv_verify.rc != 0
 
     - ansible.builtin.slurp:
         src: "{{ img_gpg_dir.path }}/SHA256SUMS"

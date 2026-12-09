@@ -7,25 +7,25 @@
     ansible_python_interpreter: "{{ ansible_playbook_python }}"
     checkout: "{{ playbook_dir }}/../.."
     image_work: "{{ lookup('env', 'CI_IMAGE_WORK') }}"
-    image_distro: "{{ lookup('env', 'CI_IMAGE_DISTRO') }}"
-    image_arch: "{{ lookup('env', 'CI_IMAGE_ARCH') }}"
+    fixture_distro: "{{ lookup('env', 'CI_IMAGE_DISTRO') }}"
+    fixture_arch: "{{ lookup('env', 'CI_IMAGE_ARCH') }}"
     image_locks: "{{ (lookup('file', checkout + '/kvm/releases.lock.json') | from_json).greenfield_images }}"
     source_tasks: "{{ lookup('file', checkout + '/ansible/roles/kvm_guest/tasks/define.yml') | from_yaml | selectattr('name', 'defined') | list }}"
     check_image: "{{ source_tasks | selectattr('name', 'equalto', 'Check for the verified guest base image in the libvirt pool') | first }}"
     verify_gpg: "{{ source_tasks | selectattr('name', 'equalto', 'Verify detached GPG signature and published SHA256SUMS before Ubuntu pool download') | first }}"
     download_image: "{{ source_tasks | selectattr('name', 'equalto', 'Download the pinned guest base image directly on the KVM host') | first }}"
     uid: "{{ lookup('pipe', '/usr/bin/id -u') }}"
-    selected: "{{ image_locks[image_distro][image_arch] }}"
+    selected: "{{ image_locks[fixture_distro][fixture_arch] }}"
     image_pin: "{{ selected | combine({'keyring_src': checkout + '/' + image_locks.ubuntu.keyring,
       'keyring_sha256': image_locks.ubuntu.keyring_sha256, 'signer_fingerprint': image_locks.ubuntu.signer_fingerprint,
       'sha256sums': image_locks.ubuntu.sha256sums, 'sha256sums_gpg': image_locks.ubuntu.sha256sums_gpg})
-      if image_distro == 'ubuntu' else selected }}"
+      if fixture_distro == 'ubuntu' else selected }}"
     stage:
       image: "{{ image_pin }}"
       pool_path: "{{ image_work }}/pool"
     algo: "{{ 'sha256' if image_pin.sha256 is defined else 'sha512' }}"
     digest: "{{ image_pin.sha256 | default(image_pin.sha512) }}"
-    base: "{{ stage.pool_path }}/{{ image_distro }}-{{ digest[:16] }}.qcow2"
+    base: "{{ stage.pool_path }}/{{ fixture_distro }}-{{ digest[:16] }}.qcow2"
   tasks:
     - name: Refuse any non-hosted or non-private target and unsupported native architecture
       ansible.builtin.assert:
@@ -34,9 +34,10 @@
           - lookup('env', 'RUNNER_TEMP') | length > 0
           - image_work is match('^' + (lookup('env', 'RUNNER_TEMP') | regex_escape) + '/homelab-image[.][A-Za-z0-9]+$')
           - ansible_system == 'Linux'
-          - image_distro in ['debian', 'ubuntu']
-          - (image_arch == 'amd64' and ansible_architecture == 'x86_64') or (image_arch == 'arm64' and ansible_architecture == 'aarch64')
-          - uid | int != 0
+          - fixture_distro in ['debian', 'ubuntu']
+          - (fixture_arch == 'amd64' and ansible_architecture == 'x86_64') or
+            (fixture_arch == 'arm64' and ansible_architecture == 'aarch64')
+          - uid | int != 0 or lookup('env', 'CI_BUILDER_IMAGE') is match('^debian@sha256:[a-f0-9]{64}$')
     - name: Check the scratch directory without following links
       ansible.builtin.stat:
         path: "{{ image_work }}"
@@ -60,14 +61,22 @@
         dest: "{{ image_work }}/download.yaml"
         mode: '0600'
         content: >-
-          {{ ([check_image | combine({'failed_when': check_image.failed_when | replace('uid != 0', 'uid != ' + uid)}),
+          {{ ([check_image | combine({'failed_when': check_image.failed_when | replace('uid != 0', 'uid != ' + uid),
+              'timeout': 120}),
                verify_gpg,
-               download_image | combine({'ansible.builtin.get_url': download_options})]) | to_nice_yaml }}
+               download_image | combine({'ansible.builtin.get_url': download_options, 'timeout': 600})]) | to_nice_yaml }}
       vars:
         download_options: "{{ download_image['ansible.builtin.get_url'] | dict2items
           | rejectattr('key', 'in', ['owner', 'group']) | items2dict }}"
     - name: Acquire upstream image and verify the locked Ubuntu signature where applicable
       ansible.builtin.include_tasks: "{{ image_work }}/download.yaml"
+    - name: Require an actual successful GPG verification for the Ubuntu evidence
+      ansible.builtin.assert:
+        that:
+          - gpgv_verify is defined
+          - gpgv_verify.rc == 0
+          - gpgv_verify.stdout_lines | select('search', 'VALIDSIG ' + image_pin.signer_fingerprint + ' ') | list | length == 1
+      when: fixture_distro == 'ubuntu'
     - name: Re-read the pinned digest
       ansible.builtin.stat:
         path: "{{ base }}"
@@ -121,10 +130,12 @@
       ansible.builtin.copy:
         dest: "{{ image_work }}/output/build.json"
         mode: '0600'
-        content: "{{ {'revision': revision.stdout, 'distro': image_distro, 'arch': image_arch,
+        content: "{{ {'revision': revision.stdout, 'distro': fixture_distro, 'arch': fixture_arch,
           'upstream': image_pin.url, 'digest_algorithm': algo, 'upstream_digest': digest,
           'qemu_img': qemu_version.stdout, 'ansible': ansible_version.full,
-          'source_signature': 'VERIFIED' if image_distro == 'ubuntu' else 'NOT_TESTED',
+          'source_signature': 'VERIFIED' if fixture_distro == 'ubuntu' else 'NOT_TESTED',
+          'signer_fingerprint': image_pin.signer_fingerprint if fixture_distro == 'ubuntu' else none,
+          'gpg_status': gpgv_verify.stdout_lines if fixture_distro == 'ubuntu' else [],
           'qcow2_check': 'PASS', 'virtual_content_compare': 'PASS',
           'kvm_device_present': kvm_device.stat.exists, 'boot_ssh': 'NOT_TESTED',
           'guest_configuration': 'NOT_TESTED', 'release_promotion': 'NOT_TESTED'} | to_nice_json }}\n"

@@ -96,3 +96,31 @@ visible. Optional CI plans, source builds and synthetic backups also have declar
 input/tool dependencies. Their presence is not a claim that they executed in the
 portable gate. A release report must name the exact revision, suites and runner
 platforms that actually passed.
+
+## Versioned runtime image factory
+
+The trusted manufacturing branch builds Debian 13 GenericCloud amd64 and
+Ubuntu 26.04 Minimal amd64v3 from the same immutable KIT revision. The portable
+pull-request jobs do not manufacture or publish images. Manual manufacturing
+can select one distribution and reuse an admitted libvirt bundle using
+`runtime_from_libvirt_revision`.
+
+New QCOW2 filenames are derived from the locked image profile, upstream base
+build ID, authenticated APT snapshot timestamp, kubeadm, containerd and runc
+versions:
+
+`<profile>-base-<build>-apt-<snapshot>-kubeadm-<version>-containerd-<version>-runc-<version>.qcow2`
+
+The snapshot timestamp identifies the package source; it does not imply that
+every base-image package was upgraded. The source revision is in the
+revision-addressed release tag. Previously published releases and consumer
+pins remain immutable.
+
+Each newly manufactured image must pass authenticated SSH, independent clone
+boot, exact locked guest package roots, kernel feature checks and artifact
+signature/provenance verification. Both distributions export the same
+`runtime-image.json`, `runtime-evidence.json` and `kernel.config` schema.
+After both push manufacturing lanes succeed, the comparison job verifies
+same-revision build attestations and exports a package-by-package TSV, kernel
+config diff and runtime observations. TCG memory observations are not native
+KVM or workload performance qualification.

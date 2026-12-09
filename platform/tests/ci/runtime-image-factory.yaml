@@ -1,0 +1,664 @@
+---
+- import_playbook: image-factory.yaml
+
+- name: Bake only common runtime state into a disposable public cloud image
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    work: "{{ lookup('env', 'CI_IMAGE_WORK') }}"
+    checkout: "{{ playbook_dir }}/../.."
+    releases: "{{ lookup('file', checkout + '/kvm/releases.lock.json') | from_json }}"
+    image_distro: "{{ lookup('env', 'CI_IMAGE_DISTRO') }}"
+    base_evidence: "{{ lookup('file', work + '/output/build.json') | from_json }}"
+    toolchain: "{{ lookup('file', checkout + '/kvm/toolchain.lock.json') | from_json }}"
+    kubernetes: "{{ releases.kubernetes.keys() | first }}"
+    containerd: "{{ releases.containerd.keys() | first }}"
+    runtime_profile: "{{ 'ubuntu-26.04-minimal-amd64v3' if image_distro == 'ubuntu' else 'debian-13-genericcloud-amd64' }}"
+    runtime_base_build: "{{ releases.greenfield_images[image_distro].amd64.url.split('/')[-2] | regex_replace('^release-', '') }}"
+    runtime_apt_snapshot: "{{ (toolchain.ubuntu_guest.snapshot if image_distro == 'ubuntu' else toolchain.debian_kvm.snapshot).split('/')[-1] }}"
+    runtime_image_name: >-
+      {{ runtime_profile + '-base-' + runtime_base_build + '-apt-' + runtime_apt_snapshot
+         + '-kubeadm-' + kubernetes + '-containerd-' + containerd
+         + '-runc-' + (releases.runc.keys() | first) + '.qcow2' }}
+    runtime_pins: "{{ releases.kubernetes[kubernetes].amd64 | combine(releases.containerd[containerd].amd64,
+      releases.runc[releases.runc.keys() | first].amd64, releases.cni[releases.cni.keys() | first].amd64,
+      releases.crictl[releases.crictl.keys() | first].amd64) }}"
+  tasks:
+    - ansible.builtin.assert:
+        that:
+          - lookup('env', 'GITHUB_ACTIONS') == 'true'
+          - image_distro in ['debian', 'ubuntu']
+          - runtime_base_build is match('^[0-9]{8}(-[0-9]+)?$')
+          - runtime_apt_snapshot is match('^[0-9]{8}T[0-9]{6}Z$')
+          - image_distro != 'ubuntu' or 'ubuntu-26.04-minimal-cloudimg-amd64v3.img' == releases.greenfield_images.ubuntu.amd64.filename
+          - image_distro != 'ubuntu' or base_evidence.source_signature == 'VERIFIED'
+          - image_distro != 'ubuntu' or base_evidence.upstream_digest == releases.greenfield_images.ubuntu.amd64.sha256
+          - image_distro != 'ubuntu' or base_evidence.signer_fingerprint == releases.greenfield_images.ubuntu.signer_fingerprint
+          - lookup('env', 'CI_IMAGE_ARCH') == 'amd64'
+          - work is match('^' + (lookup('env', 'RUNNER_TEMP') | regex_escape) + '/homelab-image[.][A-Za-z0-9]+$')
+    - name: Generate different disposable SSH identities for the bake and its clone
+      ansible.builtin.command:
+        argv: [ssh-keygen, -q, -t, ed25519, -N, '', -f, "{{ work }}/{{ item }}"]
+        creates: "{{ work }}/{{ item }}"
+      loop: [bake-client, bake-host, clone-client, clone-host]
+      no_log: true
+    - ansible.builtin.file:
+        path: "{{ work }}/runtime"
+        state: directory
+        mode: '0700'
+    - name: Acquire common guest runtime from the existing locked binary pins
+      ansible.builtin.get_url:
+        url: "{{ item.value.url }}"
+        dest: "{{ work }}/runtime/{{ item.key }}"
+        checksum: "sha256:{{ item.value.sha256 }}"
+        mode: '0600'
+        timeout: 180
+        use_netrc: false
+      loop: "{{ runtime_pins | dict2items }}"
+    - name: Seed each test boot with its own disposable SSH identities
+      ansible.builtin.copy:
+        dest: "{{ work }}/{{ item }}-user-data"
+        mode: '0600'
+        content: |
+          #cloud-config
+          disable_root: false
+          ssh_pwauth: false
+          users:
+            - name: root
+              lock_passwd: true
+              ssh_authorized_keys:
+                - {{ lookup('file', work + '/' + item + '-client.pub') }}
+          ssh_keys:
+            ed25519_private: |
+          {{ lookup('file', work + '/' + item + '-host') | indent(4, true) }}
+            ed25519_public: {{ lookup('file', work + '/' + item + '-host.pub') }}
+      loop: [bake, clone]
+      no_log: true
+    - name: Render independent Ubuntu NoCloud DHCP network configurations for the two proof boots
+      ansible.builtin.copy:
+        dest: "{{ work }}/{{ item.boot }}-network-config"
+        mode: '0600'
+        content: |
+          version: 2
+          ethernets:
+            ci:
+              match:
+                macaddress: '{{ item.mac }}'
+              dhcp4: true
+      loop:
+        - {boot: bake, mac: '52:54:00:12:34:01'}
+        - {boot: clone, mac: '52:54:00:12:34:02'}
+      when: image_distro == 'ubuntu'
+    - name: Use a fresh cloud-init instance identity for each proof boot
+      ansible.builtin.copy:
+        dest: "{{ work }}/meta-data"
+        mode: '0600'
+        content: "instance-id: kit-runtime-bake\nlocal-hostname: kit-runtime\n"
+    - name: Pin SSH to the injected host key without agent or TOFU
+      ansible.builtin.copy:
+        dest: "{{ work }}/known_hosts"
+        mode: '0600'
+        content: "[127.0.0.1]:2222 {{ lookup('file', work + '/bake-host.pub') }}\n"
+    - name: Create the disposable NoCloud seed with the existing native tool
+      ansible.builtin.command:
+        argv: >-
+          {{ ['genisoimage', '-quiet', '-output', work + '/seed.iso', '-volid', 'cidata', '-joliet', '-rock',
+              '-graft-points', 'user-data=' + work + '/bake-user-data', 'meta-data=' + work + '/meta-data']
+             + (['network-config=' + work + '/bake-network-config'] if image_distro == 'ubuntu' else []) }}
+    - &verify_ubuntu_seed
+      name: Verify the Ubuntu NoCloud seed contains all three root-level configuration files
+      when: lookup('env', 'CI_IMAGE_DISTRO') == 'ubuntu'
+      block:
+        - ansible.builtin.command:
+            argv: [isoinfo, -R, -f, -i, "{{ work }}/seed.iso"]
+          register: ubuntu_seed_files
+          changed_when: false
+        - ansible.builtin.command:
+            argv: [isoinfo, -d, -i, "{{ work }}/seed.iso"]
+          register: ubuntu_seed_volume
+          changed_when: false
+        - ansible.builtin.assert:
+            that:
+              - "'volume id: cidata' in (ubuntu_seed_volume.stdout | lower)"
+              - "['/user-data', '/meta-data', '/network-config'] | difference(ubuntu_seed_files.stdout_lines) | length == 0"
+    - name: Expand the standalone bake disk without a mutable backing image
+      ansible.builtin.command:
+        argv: [qemu-img, resize, "{{ work }}/output/base.qcow2", 12G]
+    - name: Prepare separate UEFI variable stores for the Ubuntu bake and clone
+      ansible.builtin.copy:
+        src: /usr/share/OVMF/OVMF_VARS_4M.fd
+        dest: "{{ work }}/{{ item }}-vars.fd"
+        mode: '0600'
+      loop: [bake, clone]
+      when: image_distro == 'ubuntu'
+    - name: Start the isolated bake VM with bounded TCG and loopback-only SSH
+      ansible.builtin.command:
+        argv: >-
+          {{ ['qemu-system-x86_64', '-machine', 'q35', '-accel', 'tcg', '-cpu', 'max',
+              '-smp', '2', '-m', '3072', '-display', 'none', '-no-reboot', '-daemonize',
+              '-pidfile', work + '/qemu.pid', '-serial', 'file:' + work + '/serial.log',
+              '-drive', 'file=' + work + '/output/base.qcow2' + ',if=virtio,format=qcow2',
+              '-netdev', 'user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22']
+             + (['-drive', 'file=' + work + '/seed.iso,if=virtio,format=raw,readonly=on',
+                 '-device', 'virtio-net-pci,netdev=net0,mac=52:54:00:12:34:01',
+                 '-object', 'rng-random,id=ci-rng,filename=/dev/urandom',
+                 '-device', 'virtio-rng-pci,rng=ci-rng',
+                 '-smbios', 'type=1,serial=ds=nocloud',
+                 '-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd',
+                 '-drive', 'if=pflash,format=raw,file=' + work + '/bake-vars.fd']
+                if lookup('env', 'CI_IMAGE_DISTRO') == 'ubuntu'
+                else ['-drive', 'file=' + work + '/seed.iso,media=cdrom,readonly=on',
+                      '-device', 'virtio-net-pci,netdev=net0']) }}
+    - ansible.builtin.add_host:
+        name: kit-runtime
+        groups: [runtime_bake]
+        ansible_host: 127.0.0.1
+        ansible_port: 2222
+        ansible_user: root
+        ansible_ssh_private_key_file: "{{ work }}/bake-client"
+        ansible_ssh_common_args: "-o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={{ work }}/known_hosts -o GlobalKnownHostsFile=/dev/null -o ForwardAgent=no"
+        ansible_python_interpreter: /usr/bin/python3
+        work: "{{ work }}"
+        boot_console_path: "{{ work }}/serial.log"
+        runtime_pins: "{{ runtime_pins }}"
+        runtime_image_name: "{{ runtime_image_name }}"
+        runtime_profile: "{{ runtime_profile }}"
+        runtime_base_build: "{{ runtime_base_build }}"
+        runtime_apt_snapshot: "{{ runtime_apt_snapshot }}"
+        runtime_package_roots: "{{ toolchain.ubuntu_guest.guest if image_distro == 'ubuntu' else toolchain.debian_kvm.guest }}"
+        image_distro: "{{ image_distro }}"
+        ubuntu_pin: "{{ toolchain.ubuntu_guest }}"
+        ubuntu_archive_keyring: "{{ checkout + '/' + toolchain.ubuntu_guest.keyring }}"
+        kubernetes_version: "{{ kubernetes }}"
+        containerd_version: "{{ containerd }}"
+        pause_image: "{{ releases.deployment_images['registry.k8s.io/pause:3.10.2'] }}"
+    - name: Reuse the production common runtime tasks without per-instance admission or cluster bootstrap
+      ansible.builtin.copy:
+        dest: "{{ work }}/common-runtime.yaml"
+        mode: '0600'
+        content: "{{ common_tasks | to_nice_yaml }}"
+      vars:
+        original: "{{ lookup('file', checkout + '/ansible/roles/guest_runtime/tasks/main.yml') | from_yaml }}"
+        first_name: Prepare versioned native runtime directories
+        last_name: Enable kubelet for kubeadm and reboot
+        names: "{{ original | selectattr('name', 'defined') | map(attribute='name') | list }}"
+        common_tasks: >-
+          {%- set out = [] -%}
+          {%- for task in original -%}
+          {%- if task.name is defined and names.index(task.name) >= names.index(first_name) and names.index(task.name) <= names.index(last_name) -%}
+          {%- if task.name == 'Configure pinned containerd runtime' -%}
+          {%- set _ = out.append(task | combine({'ansible.builtin.template': task['ansible.builtin.template'] | combine({'src': checkout + '/ansible/roles/guest_runtime/templates/containerd.toml.j2'})})) -%}
+          {%- else -%}{%- set _ = out.append(task) -%}{%- endif -%}
+          {%- endif -%}{%- endfor -%}{{ out }}
+
+- name: Configure and verify a reusable Kubernetes runtime with no cluster credentials
+  hosts: runtime_bake
+  gather_facts: false
+  vars:
+    guest_runtime_root: /opt/homelab/guest-runtime
+    guest_bin: /opt/homelab/guest-runtime/bin
+    kubeadm_directory: /etc/kubernetes
+    stage:
+      package_dir: /var/cache/kit-runtime
+      binaries: [kubeadm, kubelet, kubectl, runc]
+      pause: "{{ pause_image }}"
+      artifact_files: >-
+        {%- set out = {} -%}{%- for name,pin in runtime_pins.items() -%}
+        {%- set _ = out.update({name:{'path':work + '/runtime/' + name,'sha256':pin.sha256}}) -%}
+        {%- endfor -%}{{ out }}
+  tasks:
+    - &runtime_ssh_readiness
+      name: Require authenticated SSH readiness on the disposable proof VM
+      block:
+        - ansible.builtin.wait_for_connection:
+            timeout: 600
+            sleep: 5
+      rescue:
+        - name: Read a bounded guest boot console window on the build controller
+          ansible.builtin.command:
+            argv: [/usr/bin/tail, -c, '131072', "{{ boot_console_path }}"]
+            expand_argument_vars: false
+          delegate_to: localhost
+          vars:
+            ansible_connection: local
+            ansible_python_interpreter: "{{ ansible_playbook_python }}"
+          register: bake_console
+          changed_when: false
+          failed_when: false
+          no_log: true
+        - name: Report recognized boot progress markers without releasing console bytes
+          ansible.builtin.debug:
+            msg:
+              serial_read_exit: "{{ bake_console.rc | default(1) }}"
+              serial_characters: "{{ bake_console.stdout | default('') | length }}"
+              boot_markers: >-
+                {%- set console = bake_console.stdout | default('') | lower -%}
+                {%- set markers = ['bdsdxe', 'no bootable', 'access denied', 'gnu grub',
+                    'loading linux', 'linux version', 'kernel panic', 'x86-64-v3', 'invalid opcode',
+                    'illegal instruction', 'segfault', 'out of memory', 'systemd[1]', 'crng init done',
+                    'virtio_blk', 'virtio_net', 'virtio_rng', 'cloud-init', 'nocloud', 'datasource',
+                    'systemd-networkd', 'network-online.target', 'dhcp', 'openssh', 'ssh.service',
+                    'ssh.socket', 'failed to start', 'dependency failed', 'timed out'] -%}
+                {%- set detected = [] -%}
+                {%- for marker in markers if marker in console -%}
+                {%- set _ = detected.append(marker) -%}
+                {%- endfor -%}
+                {{ detected }}
+        - name: Fail manufacturing when the proof VM cannot complete authenticated SSH readiness
+          ansible.builtin.fail:
+            msg: "The disposable {{ inventory_hostname }} VM did not complete authenticated SSH readiness after {{ ansible_failed_result.elapsed | default('the configured timeout') }} seconds."
+    - name: Require successful completion of image initialization
+      ansible.builtin.command:
+        argv: [cloud-init, status, --wait]
+      changed_when: false
+    - name: Confirm the Ubuntu bake received its intended NoCloud instance identity
+      ansible.builtin.command:
+        argv: [cloud-init, query, instance_id]
+      register: bake_instance
+      changed_when: false
+      failed_when: bake_instance.rc != 0 or bake_instance.stdout != 'kit-runtime-bake'
+      when: image_distro == 'ubuntu'
+    - ansible.builtin.file:
+        path: "{{ stage.package_dir }}"
+        state: directory
+        mode: '0700'
+    - name: Install only the Debian guest closure into a Debian base
+      when: image_distro == 'debian'
+      block:
+        - ansible.builtin.copy:
+            src: "{{ lookup('env', 'CI_GUEST_PACKAGES') }}"
+            dest: "{{ stage.package_dir }}/packages.tar.gz"
+            mode: '0600'
+        - ansible.builtin.unarchive:
+            src: "{{ stage.package_dir }}/packages.tar.gz"
+            dest: "{{ stage.package_dir }}"
+            remote_src: true
+        - name: Install the public signed-snapshot dependency closure without repository access
+          ansible.builtin.shell:
+            cmd: 'apt-get -y --no-remove --no-install-recommends install ./[a-z0-9]*.deb'
+            chdir: "{{ stage.package_dir }}"
+          environment:
+            DEBIAN_FRONTEND: noninteractive
+    - name: Prepare the Ubuntu Minimal runtime using only the locked signed Ubuntu archive
+      when: image_distro == 'ubuntu'
+      block:
+        - ansible.builtin.copy:
+            src: "{{ ubuntu_archive_keyring }}"
+            dest: "/usr/share/keyrings/kit-ubuntu-archive.gpg"
+            mode: '0644'
+        - ansible.builtin.stat:
+            path: "/usr/share/keyrings/kit-ubuntu-archive.gpg"
+            checksum_algorithm: sha256
+          register: ubuntu_archive_key
+        - ansible.builtin.assert:
+            that: ubuntu_archive_key.stat.checksum == ubuntu_pin.keyring_sha256
+        - ansible.builtin.copy:
+            dest: "{{ stage.package_dir }}/ubuntu-snapshot.list"
+            mode: '0644'
+            content: |
+              {% for pocket in ubuntu_pin.pockets %}
+              deb [signed-by=/usr/share/keyrings/kit-ubuntu-archive.gpg,{{ ubuntu_pin.signer_fingerprint }} check-valid-until=no] {{ ubuntu_pin.snapshot }} {{ pocket }} main
+              {% endfor %}
+        - name: Authenticate the dated Ubuntu archive and install exact required versions
+          vars:
+            apt_snapshot: "{{ ['/usr/bin/apt-get', '-o', 'Dir::Etc::sourcelist=' + stage.package_dir + '/ubuntu-snapshot.list',
+              '-o', 'Dir::Etc::sourceparts=-', '-o', 'Acquire::AllowInsecureRepositories=false',
+              '-o', 'Acquire::AllowDowngradeToInsecureRepositories=false', '-o', 'APT::Get::AllowUnauthenticated=false',
+              '-o', 'Acquire::Retries=3'] }}"
+            package_versions: "{{ ubuntu_pin.guest | dict2items | map(attribute='key')
+              | zip(ubuntu_pin.guest | dict2items | map(attribute='value')) | map('join', '=') | list }}"
+          environment:
+            DEBIAN_FRONTEND: noninteractive
+            LC_ALL: C
+          block:
+            - ansible.builtin.command:
+                argv: "{{ apt_snapshot + ['update'] }}"
+            - ansible.builtin.command:
+                argv: "{{ apt_snapshot + ['-y', '--no-remove', '--no-install-recommends', 'install'] + package_versions }}"
+        - name: Prevent optional snap runtime installation
+          ansible.builtin.copy:
+            dest: /etc/apt/preferences.d/99-kit-no-snap
+            mode: '0644'
+            content: |
+              Package: snapd
+              Pin: release *
+              Pin-Priority: -10
+        - name: Simulate snap removal without autoremove
+          ansible.builtin.command:
+            argv: [/usr/bin/apt-get, -s, purge, snapd]
+          environment:
+            LC_ALL: C
+          register: snap_purge_plan
+          changed_when: false
+        - ansible.builtin.assert:
+            that: >-
+              (snap_purge_plan.stdout_lines | select('match', '^(Remv|Purg) ') |
+              map('split') | map(attribute=1) | map('split', ':') | map('first') |
+              difference(['snapd', 'ubuntu-cloud-minimal'])) | length == 0
+            fail_msg: Snap removal would affect a package outside the approved minimal-image set.
+        - name: Purge only snapd and approved dependent metapackage
+          ansible.builtin.command:
+            argv: [/usr/bin/apt-get, -y, purge, snapd]
+          environment:
+            DEBIAN_FRONTEND: noninteractive
+            LC_ALL: C
+          when: snap_purge_plan.stdout_lines | select('match', '^(Remv|Purg) ') | list | length > 0
+        - name: Confirm snapd is not installed and preserve first-boot cloud-init
+          ansible.builtin.command:
+            argv: [/usr/bin/dpkg-query, -W, '-f=${db:Status-Abbrev}', snapd]
+            expand_argument_vars: false
+          register: snap_state
+          changed_when: false
+          failed_when: snap_state.rc not in [0, 1] or (snap_state.rc == 0 and snap_state.stdout.startswith('ii'))
+        - name: Verify Ubuntu release identity before installing common runtime
+          ansible.builtin.slurp:
+            src: /etc/os-release
+          register: runtime_os_release
+        - ansible.builtin.assert:
+            that:
+              - "'ID=ubuntu' in (runtime_os_release.content | b64decode).splitlines()"
+              - "'VERSION_ID=\"26.04\"' in (runtime_os_release.content | b64decode).splitlines()"
+    - name: Execute the reused production persistent runtime tasks
+      ansible.builtin.include_tasks: "{{ work }}/common-runtime.yaml"
+    - name: Read baseline idle memory before sealing the prepared runtime
+      ansible.builtin.command:
+        argv: [/usr/bin/free, -b]
+      register: runtime_idle_memory
+      changed_when: false
+    - name: Read independently installed runtime and fresh machine identity
+      ansible.builtin.command:
+        argv: "{{ item }}"
+      loop:
+        - ["{{ guest_bin }}/containerd", --version]
+        - ["{{ guest_bin }}/kubelet", --version]
+        - [/usr/bin/cat, /etc/machine-id]
+        - [/usr/bin/systemctl, is-active, containerd.service]
+        - [/usr/bin/systemctl, is-enabled, kubelet.service]
+      register: runtime_check
+      changed_when: false
+    - ansible.builtin.assert:
+        that:
+          - "('v' + containerd_version) in runtime_check.results[0].stdout.split()"
+          - runtime_check.results[1].stdout == 'Kubernetes ' + kubernetes_version
+          - runtime_check.results[2].stdout is match('^[a-f0-9]{32}$')
+          - runtime_check.results[3].stdout == 'active'
+          - runtime_check.results[4].stdout == 'enabled'
+    - ansible.builtin.set_fact:
+        bake_machine_id: "{{ runtime_check.results[2].stdout }}"
+    - name: Seal disposable CI identity and schedule shutdown in the same authenticated session
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          cloud-init clean --logs --machine-id --seed{{ ' --configs network' if image_distro == 'ubuntu' else '' }}
+          rm -f /etc/ssh/ssh_host_* /root/.ssh/authorized_keys /var/lib/dbus/machine-id
+          rm -rf /var/cache/kit-runtime /var/lib/cloud/instances /var/lib/cloud/instance
+          test ! -e /etc/kubernetes/admin.conf
+          test ! -e /etc/kubernetes/pki/ca.key
+          sync
+          /usr/bin/systemd-run --on-active=3s /usr/bin/systemctl poweroff
+      changed_when: true
+
+- name: Boot a writable clone of the exact compressed sealed image
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    work: "{{ lookup('env', 'CI_IMAGE_WORK') }}"
+  tasks:
+    - name: Wait until QEMU releases the sealed image
+      ansible.builtin.wait_for:
+        path: "{{ work }}/qemu.pid"
+        state: absent
+        timeout: 120
+    - name: Compress the sealed disk before verification, without altering its virtual contents
+      ansible.builtin.command:
+        argv: [qemu-img, convert, -f, qcow2, -O, qcow2, -c, "{{ work }}/output/base.qcow2", "{{ work }}/runtime.qcow2"]
+    - name: Verify the compressed seal and create an independent overlay
+      ansible.builtin.command:
+        argv: "{{ item }}"
+      loop:
+        - [qemu-img, check, -f, qcow2, "{{ work }}/runtime.qcow2"]
+        - [qemu-img, compare, -f, qcow2, -F, qcow2, "{{ work }}/output/base.qcow2", "{{ work }}/runtime.qcow2"]
+        - [qemu-img, create, -f, qcow2, -F, qcow2, -b, "{{ work }}/runtime.qcow2", "{{ work }}/clone.qcow2"]
+    - ansible.builtin.stat:
+        path: "{{ work }}/runtime.qcow2"
+        checksum_algorithm: sha256
+      register: sealed_runtime
+    - ansible.builtin.copy:
+        dest: "{{ work }}/meta-data"
+        mode: '0600'
+        content: "instance-id: kit-runtime-independent\nlocal-hostname: kit-runtime-clone\n"
+    - ansible.builtin.command:
+        argv: >-
+          {{ ['genisoimage', '-quiet', '-output', work + '/seed.iso', '-volid', 'cidata', '-joliet', '-rock',
+              '-graft-points', 'user-data=' + work + '/clone-user-data', 'meta-data=' + work + '/meta-data']
+             + (['network-config=' + work + '/clone-network-config'] if lookup('env', 'CI_IMAGE_DISTRO') == 'ubuntu' else []) }}
+    - *verify_ubuntu_seed
+    - ansible.builtin.copy:
+        dest: "{{ work }}/clone-known-hosts"
+        mode: '0600'
+        content: "[127.0.0.1]:2222 {{ lookup('file', work + '/clone-host.pub') }}\n"
+    - ansible.builtin.command:
+        argv: >-
+          {{ ['qemu-system-x86_64', '-machine', 'q35', '-accel', 'tcg', '-cpu', 'max',
+              '-smp', '2', '-m', '3072', '-display', 'none', '-no-reboot', '-daemonize',
+              '-pidfile', work + '/qemu.pid', '-serial', 'file:' + work + '/independent-serial.log',
+              '-drive', 'file=' + work + '/clone.qcow2' + ',if=virtio,format=qcow2',
+              '-netdev', 'user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22']
+             + (['-drive', 'file=' + work + '/seed.iso,if=virtio,format=raw,readonly=on',
+                 '-device', 'virtio-net-pci,netdev=net0,mac=52:54:00:12:34:02',
+                 '-object', 'rng-random,id=ci-rng,filename=/dev/urandom',
+                 '-device', 'virtio-rng-pci,rng=ci-rng',
+                 '-smbios', 'type=1,serial=ds=nocloud',
+                 '-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd',
+                 '-drive', 'if=pflash,format=raw,file=' + work + '/clone-vars.fd']
+                if lookup('env', 'CI_IMAGE_DISTRO') == 'ubuntu'
+                else ['-drive', 'file=' + work + '/seed.iso,media=cdrom,readonly=on',
+                      '-device', 'virtio-net-pci,netdev=net0']) }}
+    - ansible.builtin.add_host:
+        name: kit-runtime-clone
+        groups: [runtime_clone]
+        ansible_host: 127.0.0.1
+        ansible_port: 2222
+        ansible_user: root
+        ansible_ssh_private_key_file: "{{ work }}/clone-client"
+        ansible_ssh_common_args: "-o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={{ work }}/clone-known-hosts -o GlobalKnownHostsFile=/dev/null -o ForwardAgent=no"
+        ansible_python_interpreter: /usr/bin/python3
+        work: "{{ work }}"
+        boot_console_path: "{{ work }}/independent-serial.log"
+
+- name: Require unique fresh identity and working preconfigured runtime after sealing
+  hosts: runtime_clone
+  gather_facts: false
+  tasks:
+    - *runtime_ssh_readiness
+    - ansible.builtin.command:
+        argv: [cloud-init, status, --wait]
+      changed_when: false
+    - ansible.builtin.command:
+        argv: "{{ item }}"
+      loop:
+        - [/usr/bin/cat, /etc/machine-id]
+        - [/opt/homelab/guest-runtime/bin/kubelet, --version]
+        - [/usr/bin/systemctl, is-active, containerd.service]
+        - [/usr/bin/cloud-init, query, instance_id]
+        - [/usr/bin/cat, /root/.ssh/authorized_keys]
+      register: independent_runtime
+      changed_when: false
+    - ansible.builtin.assert:
+        that:
+          - independent_runtime.results[0].stdout is match('^[a-f0-9]{32}$')
+          - independent_runtime.results[0].stdout != hostvars['kit-runtime'].bake_machine_id
+          - independent_runtime.results[1].stdout == 'Kubernetes ' + hostvars['kit-runtime'].kubernetes_version
+          - independent_runtime.results[2].stdout == 'active'
+          - independent_runtime.results[3].stdout == 'kit-runtime-independent'
+          - lookup('file', work + '/clone-client.pub').split()[1] in independent_runtime.results[4].stdout
+          - lookup('file', work + '/bake-client.pub').split()[1] not in independent_runtime.results[4].stdout
+    - name: Verify the independently booted Ubuntu clone uses its fresh DHCP identity
+      when: hostvars['kit-runtime'].image_distro == 'ubuntu'
+      block:
+        - ansible.builtin.command:
+            argv: [/usr/sbin/ip, -j, address, show]
+          register: clone_addresses
+          changed_when: false
+        - ansible.builtin.assert:
+            that:
+              - "(clone_addresses.stdout | from_json | selectattr('address', 'defined') | selectattr('address', 'equalto', '52:54:00:12:34:02') | list | length) == 1"
+              - "(clone_addresses.stdout | from_json | selectattr('address', 'defined') | selectattr('address', 'equalto', '52:54:00:12:34:01') | list | length) == 0"
+    - name: Require exact versions of all explicitly locked guest package roots on the independent clone
+      ansible.builtin.command:
+        argv: [/usr/bin/dpkg-query, -W, '-f=${Version}', "{{ item.key }}"]
+        expand_argument_vars: false
+      loop: "{{ hostvars['kit-runtime'].runtime_package_roots | dict2items }}"
+      register: runtime_root_readback
+      changed_when: false
+      failed_when: runtime_root_readback.rc != 0 or runtime_root_readback.stdout != item.value
+    - name: Read complete installed package versions and installed sizes
+      ansible.builtin.command:
+        argv: [/usr/bin/dpkg-query, -W, '-f=${db:Status-Abbrev}\t${binary:Package}\t${Version}\t${Architecture}\t${Installed-Size}\n']
+        expand_argument_vars: false
+      register: runtime_packages
+      changed_when: false
+    - name: Read the exact booted kernel version
+      ansible.builtin.command:
+        argv: [/usr/bin/uname, -r]
+      register: runtime_kernel
+      changed_when: false
+    - name: Read the actual booted kernel configuration
+      ansible.builtin.slurp:
+        src: "/boot/config-{{ runtime_kernel.stdout }}"
+      register: runtime_kernel_config
+    - name: Require kernel features used by the current Kubernetes networking and storage stack
+      ansible.builtin.assert:
+        that: "item + '=y' in config_lines or item + '=m' in config_lines"
+        fail_msg: "Required kernel feature missing: {{ item }}"
+      vars:
+        config_lines: "{{ (runtime_kernel_config.content | b64decode).splitlines() }}"
+      loop:
+        - CONFIG_CGROUPS
+        - CONFIG_MEMCG
+        - CONFIG_PSI
+        - CONFIG_NAMESPACES
+        - CONFIG_OVERLAY_FS
+        - CONFIG_VETH
+        - CONFIG_BRIDGE_NETFILTER
+        - CONFIG_NF_CONNTRACK
+        - CONFIG_NF_TABLES
+        - CONFIG_NETFILTER_XTABLES
+        - CONFIG_IP_SET
+        - CONFIG_IP_ROUTE_MULTIPATH
+        - CONFIG_NFS_FS
+        - CONFIG_NFS_V4
+        - CONFIG_SECCOMP_FILTER
+        - CONFIG_VIRTIO_NET
+        - CONFIG_VIRTIO_BLK
+    - name: Read active services
+      ansible.builtin.command:
+        argv: [/usr/bin/systemctl, list-units, '--type=service', '--state=running', --plain, --no-legend, --no-pager]
+      register: runtime_services
+      changed_when: false
+    - name: Observe memory and pressure on the independently booted runtime
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop: [/proc/meminfo, /proc/pressure/memory, /proc/modules]
+      register: runtime_observations
+    - name: Confirm no snapd installation in the independently booted Ubuntu runtime
+      ansible.builtin.assert:
+        that: >-
+          (runtime_packages.stdout_lines | map('split', '\t') |
+           selectattr('0', 'equalto', 'ii ') |
+           selectattr('1', 'in', ['snapd', 'snapd:amd64']) | list | length) == 0
+      when: hostvars['kit-runtime'].image_distro == 'ubuntu'
+    - ansible.builtin.set_fact:
+        clone_verified: true
+    - ansible.builtin.command:
+        argv: [/usr/sbin/shutdown, -h, now]
+      async: 10
+      poll: 0
+
+- name: Publish only the independently booted and sealed standalone runtime image
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    work: "{{ lookup('env', 'CI_IMAGE_WORK') }}"
+  tasks:
+    - name: Require the isolated clone's recorded acceptance before publication
+      ansible.builtin.assert:
+        that: hostvars['kit-runtime-clone'].clone_verified | default(false)
+    - ansible.builtin.wait_for:
+        path: "{{ work }}/qemu.pid"
+        state: absent
+        timeout: 120
+    - name: Publish the sealed parent with the exact bytes verified by the clone boot
+      ansible.builtin.copy:
+        src: "{{ work }}/runtime.qcow2"
+        dest: "/output/runtime/{{ hostvars['kit-runtime'].runtime_image_name }}"
+        mode: '0644'
+    - name: Preserve evidence of the verified upstream cloud image
+      ansible.builtin.copy:
+        src: "{{ work }}/output/build.json"
+        dest: /output/runtime/upstream-base.json
+        mode: '0644'
+    - ansible.builtin.stat:
+        path: "/output/runtime/{{ hostvars['kit-runtime'].runtime_image_name }}"
+        checksum_algorithm: sha256
+      register: published_runtime
+    - ansible.builtin.assert:
+        that: published_runtime.stat.checksum == sealed_runtime.stat.checksum
+    - name: Publish complete installed package and booted kernel evidence
+      ansible.builtin.copy:
+        dest: /output/runtime/runtime-evidence.json
+        mode: '0644'
+        content: "{{ evidence | to_nice_json }}\n"
+      vars:
+        clone: "{{ hostvars['kit-runtime-clone'] }}"
+        package_rows: >-
+          {%- set out = [] -%}
+          {%- for line in clone.runtime_packages.stdout_lines -%}
+          {%- set fields = line.split('\t') -%}
+          {%- if fields[0] == 'ii ' and fields | length == 5 -%}
+          {%- set _ = out.append({'name': fields[1], 'version': fields[2], 'architecture': fields[3],
+                                  'installed_size_kib': fields[4] | int}) -%}
+          {%- endif -%}
+          {%- endfor -%}{{ out | sort(attribute='name') }}
+        evidence:
+          source_revision: "{{ lookup('env', 'CI_REVISION') }}"
+          distro: "{{ hostvars['kit-runtime'].image_distro }}"
+          image_profile: "{{ hostvars['kit-runtime'].runtime_profile }}"
+          upstream_base_build: "{{ hostvars['kit-runtime'].runtime_base_build }}"
+          apt_snapshot: "{{ hostvars['kit-runtime'].runtime_apt_snapshot }}"
+          locked_guest_package_roots: "{{ hostvars['kit-runtime'].runtime_package_roots }}"
+          kernel: "{{ clone.runtime_kernel.stdout }}"
+          packages: "{{ package_rows }}"
+          package_count: "{{ package_rows | length }}"
+          running_services: "{{ clone.runtime_services.stdout_lines }}"
+          meminfo: "{{ clone.runtime_observations.results[0].content | b64decode }}"
+          memory_psi: "{{ clone.runtime_observations.results[1].content | b64decode }}"
+          loaded_modules: "{{ clone.runtime_observations.results[2].content | b64decode }}"
+          scope: TCG clone, before cluster bootstrap; workload and native KVM performance NOT_TESTED.
+    - name: Publish the exact running kernel configuration for comparison
+      ansible.builtin.copy:
+        dest: /output/runtime/kernel.config
+        mode: '0644'
+        content: "{{ hostvars['kit-runtime-clone'].runtime_kernel_config.content | b64decode }}"
+    - name: Record the verified runtime and exact sealed image digest on the publisher
+      ansible.builtin.copy:
+        dest: /output/runtime/runtime-image.json
+        mode: '0644'
+        content: "{{ {'source_revision': lookup('env', 'CI_REVISION'),
+          'guest_packages_revision': lookup('env', 'CI_LIBVIRT_REVISION') if hostvars['kit-runtime'].image_distro == 'debian' else none,
+          'distro': hostvars['kit-runtime'].image_distro, 'filename': hostvars['kit-runtime'].runtime_image_name,
+          'image_profile': hostvars['kit-runtime'].runtime_profile,
+          'upstream_base_build': hostvars['kit-runtime'].runtime_base_build,
+          'apt_snapshot': hostvars['kit-runtime'].runtime_apt_snapshot,
+          'idle_memory_bytes_readback': hostvars['kit-runtime'].runtime_idle_memory.stdout,
+          'boot_ssh': 'PASS',
+          'guest_configuration': 'PASS', 'containerd': baked.results[0].stdout,
+          'kubelet': baked.results[1].stdout, 'image_sha256': published_runtime.stat.checksum,
+          'machine_id_present_before_seal': true, 'instance_identity_sealed': true,
+          'fresh_clone_unique_identity': 'PASS', 'native_KVM': 'NOT_TESTED',
+          'cluster_qualification': 'NOT_TESTED'} | to_nice_json }}\n"
+      vars:
+        baked: "{{ hostvars['kit-runtime'].runtime_check }}"

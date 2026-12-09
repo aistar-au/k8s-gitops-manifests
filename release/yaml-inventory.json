@@ -2203,6 +2203,15 @@
       ]
     },
     {
+      "path": "platform/tests/ci/runtime-image-factory.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
       "path": "platform/tests/controller-selection.yaml",
       "category": "ansible-source-or-fixture",
       "checks": [

@@ -6,11 +6,15 @@ on:
     paths:
       - '.github/workflows/upstream-refresh.yml'
       - 'kvm/*.lock.json'
+      - 'kubernetes/images.lock.json'
+      - 'kubernetes/apps/**'
       - 'k8s-yaml-manifest-init/manifests/upstream/**'
   pull_request:
     paths:
       - '.github/workflows/upstream-refresh.yml'
       - 'kvm/*.lock.json'
+      - 'kubernetes/images.lock.json'
+      - 'kubernetes/apps/**'
       - 'k8s-yaml-manifest-init/manifests/upstream/**'
   schedule:
     - cron: '37 3 * * 1'
@@ -23,7 +27,7 @@ concurrency:
 jobs:
   review:
     runs-on: ubuntu-slim
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -39,39 +43,252 @@ jobs:
           expected=$(jq -er '.sha256 | select(test("^[0-9a-f]{64}$"))' <<< "$pin")
           actual=$(gzip -dc -- "$path" | sha256sum | cut -d ' ' -f1)
           test "$actual" = "$expected"
+      - name: Acquire the checksum-locked CI-only registry reader
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/upstream-tools"
+          mkdir -p "$tools"
+          curl -fsSL --retry 3 --connect-timeout 15 --max-time 180 \
+            https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_x86_64.tar.gz \
+            -o "$tools/crane.tar.gz"
+          printf '%s  %s\n' 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0 \
+            "$tools/crane.tar.gz" | sha256sum --strict -c -
+          tar -xzf "$tools/crane.tar.gz" -C "$tools" crane
+          printf '%s\n' "$tools" >> "$GITHUB_PATH"
       - name: Report upstream release candidates without changing locks
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/upstream-evidence"
-          mkdir -p "$out"
-          pins=k8s-yaml-manifest-init/manifests/upstream/PINNED_VERSIONS
-          printf '%s\n' "$(git rev-parse HEAD)" > "$out/revision"
-          printf 'component\tpinned\tupstream_latest\tstatus\n' > "$out/candidates.tsv"
-          failed=0
-          while read -r key upstream; do
+          mkdir -p "$out/metadata"
+          locks=kvm/releases.lock.json
+          toolchain=kvm/toolchain.lock.json
+          apps=kubernetes/images.lock.json
+          upstream=k8s-yaml-manifest-init/manifests/upstream
+          pins="$upstream/PINNED_VERSIONS"
+          revision=$(git rev-parse HEAD)
+          : > "$out/releases.jsonl"
+          : > "$out/artifacts.jsonl"
+          : > "$out/images.jsonl"
+          : > "$out/errors.jsonl"
+          : > "$out/image-refs"
+          get() {
+            curl -fsSL --retry 3 --connect-timeout 15 --max-time 120 "$1"
+          }
+          error() {
+            jq -cn --arg component "$1" --arg detail "$2" \
+              '{component:$component,status:"lookup_failed",detail:$detail}' >> "$out/errors.jsonl"
+          }
+          release() {
+            local name="$1" repo="$2" current="$3"
+            if ! gh api --method GET "repos/$repo/releases/latest" > "$out/metadata/$name.json"; then
+              error "$name" "GitHub stable release lookup failed"
+              return 1
+            fi
+            if ! jq -er 'select(.draft == false and .prerelease == false) | .tag_name | select(type == "string" and test("^v?[0-9][0-9A-Za-z.+-]*$"))' "$out/metadata/$name.json" >/dev/null; then
+              error "$name" "Invalid or non-stable release metadata"
+              return 1
+            fi
+            jq -c --arg component "$name" --arg current "$current" --arg repository "$repo" \
+              '{component:$component,repository:$repository,current:$current,candidate:.tag_name,
+                status:(if ($current|ltrimstr("v")) == (.tag_name|ltrimstr("v")) then "current" else "review" end),
+                url:.html_url,published_at:.published_at,
+                assets:[.assets[]? | {filename:.name,url:.browser_download_url,digest:.digest,size:.size}]}' \
+              "$out/metadata/$name.json" >> "$out/releases.jsonl"
+          }
+          artifact() {
+            local component="$1" platform="$2" name="$3" url="$4" hash="$5" source="$6"
+            if ! jq -en --arg h "$hash" '$h|test("^[a-f0-9]{64}$")' >/dev/null; then
+              error "$component" "Missing SHA-256 for $name"
+              return 1
+            fi
+            jq -cn --arg component "$component" --arg platform "$platform" --arg filename "$name" \
+              --arg url "$url" --arg hash "$hash" --arg source "$source" \
+              '{component:$component,platform:$platform,filename:$filename,url:$url,sha256:$hash,checksum_source:$source}' \
+              >> "$out/artifacts.jsonl"
+          }
+          asset() {
+            local component="$1" platform="$2" name="$3" row url hash
+            if ! row=$(jq -ce --arg name "$name" '[.assets[] | select(.name == $name)] | if length == 1 then .[0] else error("asset missing") end' "$out/metadata/$component.json"); then
+              error "$component" "Missing release asset $name"
+              return 1
+            fi
+            url=$(jq -er '.browser_download_url' <<< "$row")
+            hash=$(jq -r '.digest // "" | ltrimstr("sha256:")' <<< "$row")
+            artifact "$component" "$platform" "$name" "$url" "$hash" github_release_asset
+          }
+          locked_version() {
+            jq -er --arg key "$1" '.[$key] | keys | if length == 1 then .[0] else error("ambiguous version") end' "$locks"
+          }
+          candidate() {
+            jq -er '.tag_name' "$out/metadata/$1.json"
+          }
+          for entry in \
+            'kubernetes kubernetes/kubernetes' \
+            'containerd containerd/containerd' \
+            'runc opencontainers/runc' \
+            'cni containernetworking/plugins' \
+            'crictl kubernetes-sigs/cri-tools' \
+            'calico projectcalico/calico'; do
+            read -r name repo <<< "$entry"
+            release "$name" "$repo" "$(locked_version "$name")" || true
+          done
+          while read -r key repo; do
             current=$(awk -F= -v key="$key" '$1 == key {print $2}' "$pins")
             test -n "$current"
-            if release=$(gh api --method GET "repos/$upstream/releases/latest" 2>/dev/null) &&
-               tag=$(jq -er '.tag_name | select(type == "string" and test("^v?[0-9][0-9A-Za-z.+-]*$"))' <<< "$release"); then
-              if [[ "${current#v}" == "${tag#v}" ]]; then status=current; else status=review; fi
-              printf '%s\t%s\t%s\t%s\n' "$key" "$current" "$tag" "$status" >> "$out/candidates.tsv"
-            else
-              printf '%s\t%s\t%s\t%s\n' "$key" "$current" unknown lookup_failed >> "$out/candidates.tsv"
-              failed=1
-            fi
+            release "$key" "$repo" "$current" || true
           done <<'REPOS'
-          CALICO_VERSION projectcalico/calico
           CERT_MANAGER_VERSION cert-manager/cert-manager
           METRICS_SERVER_VERSION kubernetes-sigs/metrics-server
           FLUX_VERSION fluxcd/flux2
           ENVOY_GATEWAY_VERSION envoyproxy/gateway
           REPOS
-          cat "$out/candidates.tsv"
-          sha256sum kvm/releases.lock.json kvm/toolchain.lock.json "$pins" > "$out/source-locks.sha256"
-          (cd "$out"; sha256sum revision candidates.tsv source-locks.sha256 > CHECKSUMS)
-          exit "$failed"
+          release ansible-core ansible/ansible "$(jq -er '.ansible_core.version' "$toolchain")" || true
+          release yq mikefarah/yq "$(jq -er '.yq.version' "$toolchain")" || true
+          release etcd etcd-io/etcd "$(jq -er '.deployment_images|keys[]|select(startswith("registry.k8s.io/etcd:"))|split(":")[-1]' "$locks")" || true
+          release coredns coredns/coredns "$(jq -er '.deployment_images|keys[]|select(startswith("registry.k8s.io/coredns/coredns:"))|split(":")[-1]' "$locks")" || true
+          while read -r name repo; do
+            current=$(jq -er --arg name "$name" '.applications[] | select(.name == $name) | .tag' "$apps")
+            release "$name" "$repo" "$current" || true
+          done <<'REPOS'
+          jellyfin jellyfin/jellyfin
+          prometheus prometheus/prometheus
+          blackbox prometheus/blackbox_exporter
+          transmission linuxserver/docker-transmission
+          REPOS
+          # Kubernetes publishes individual binary checksums, not GitHub release assets.
+          if version=$(candidate kubernetes); then
+            for arch in amd64 arm64; do
+              for binary in kubeadm kubelet kubectl; do
+                url="https://dl.k8s.io/release/$version/bin/linux/$arch/$binary"
+                if hash=$(get "$url.sha256"); then
+                  artifact kubernetes "linux/$arch" "$binary" "$url" "$hash" upstream_sha256 || true
+                else
+                  error kubernetes "Checksum unavailable: $url"
+                fi
+              done
+            done
+            url="https://dl.k8s.io/release/$version/bin/darwin/arm64/kubectl"
+            if hash=$(get "$url.sha256"); then
+              artifact kubernetes darwin/arm64 kubectl "$url" "$hash" upstream_sha256 || true
+            else
+              error kubernetes "Checksum unavailable: $url"
+            fi
+            # Use the checksum-verified candidate kubeadm to determine its exact default image closure.
+            url="https://dl.k8s.io/release/$version/bin/linux/amd64/kubeadm"
+            if hash=$(get "$url.sha256") && get "$url" > "$out/metadata/kubeadm" &&
+               printf '%s  %s\n' "$hash" "$out/metadata/kubeadm" | sha256sum --strict -c - &&
+               chmod 0700 "$out/metadata/kubeadm" &&
+               "$out/metadata/kubeadm" config images list --kubernetes-version="$version" >> "$out/image-refs"; then
+              rm -f "$out/metadata/kubeadm"
+            else
+              rm -f "$out/metadata/kubeadm"
+              error kubernetes "Candidate kubeadm image closure unavailable"
+            fi
+          else
+            error kubernetes "No release candidate for binary checksum lookup"
+          fi
+          for arch in amd64 arm64; do
+            if version=$(candidate containerd); then
+              asset containerd "linux/$arch" "containerd-${version#v}-linux-$arch.tar.gz" || true
+            fi
+            if version=$(candidate runc); then asset runc "linux/$arch" "runc.$arch" || true; fi
+            if version=$(candidate cni); then asset cni "linux/$arch" "cni-plugins-linux-$arch-$version.tgz" || true; fi
+            if version=$(candidate crictl); then asset crictl "linux/$arch" "crictl-$version-linux-$arch.tar.gz" || true; fi
+            if version=$(candidate etcd); then asset etcd "linux/$arch" "etcd-$version-linux-$arch.tar.gz" || true; fi
+          done
+          if version=$(candidate yq); then
+            for platform in linux_amd64 linux_arm64 darwin_arm64; do
+              asset yq "${platform/_/\/}" "yq_$platform" || true
+            done
+          fi
+          if version=$(candidate ansible-core); then
+            if get "https://pypi.org/pypi/ansible-core/${version#v}/json" > "$out/metadata/ansible-pypi.json"; then
+              if ! jq -ce '.urls | map(select(.packagetype=="sdist" or .packagetype=="bdist_wheel")) | if length < 2 or any(.[]; (.digests.sha256|test("^[a-f0-9]{64}$")|not)) then error("incomplete PyPI files") else .[] | {component:"ansible-core",platform:"any",filename:.filename,url:.url,sha256:.digests.sha256,checksum_source:"pypi_release_metadata"} end' \
+                "$out/metadata/ansible-pypi.json" >> "$out/artifacts.jsonl"; then
+                error ansible-core "Incomplete PyPI artifact hashes"
+              fi
+            else
+              error ansible-core "PyPI release lookup failed"
+            fi
+          fi
+          if version=$(candidate calico); then
+            url="https://raw.githubusercontent.com/projectcalico/calico/$version/manifests/calico.yaml"
+            if get "$url" > "$out/metadata/calico.yaml"; then
+              hash=$(sha256sum "$out/metadata/calico.yaml" | cut -d ' ' -f1)
+              artifact calico any calico.yaml "$url" "$hash" downloaded_payload || true
+              gzip -n -9 -c "$out/metadata/calico.yaml" > "$out/metadata/calico.yaml.gz"
+              awk '$1 == "image:" {gsub(/["\047]/,"",$2);print $2}' "$out/metadata/calico.yaml" >> "$out/image-refs"
+            else
+              error calico "Candidate upstream manifest unavailable"
+            fi
+          fi
+          # Checked-in controller images; candidate release asset metadata is recorded separately.
+          for file in flux/install.yaml cert-manager/cert-manager.yaml envoy-gateway/install.yaml metrics-server/components.yaml; do
+            awk '$1 == "image:" {gsub(/["\047]/,"",$2);print $2}' "$upstream/$file" >> "$out/image-refs"
+          done
+          # Preserve kubeadm defaults above; record standalone upstream candidates separately.
+          if version=$(candidate etcd); then printf 'gcr.io/etcd-development/etcd:%s\n' "$version" >> "$out/image-refs"; fi
+          if version=$(candidate coredns); then printf 'docker.io/coredns/coredns:%s\n' "${version#v}" >> "$out/image-refs"; fi
+          for name in jellyfin prometheus blackbox transmission; do
+            if version=$(candidate "$name"); then
+              repo=$(jq -er --arg name "$name" '.applications[] | select(.name==$name) | .image | split("@")[0]' "$apps")
+              if [[ "$name" == jellyfin ]]; then version="${version#v}"; fi
+              printf '%s:%s\n' "$repo" "$version" >> "$out/image-refs"
+            fi
+          done
+          # Explicit slimmer media candidate, not an automatic registry-channel selection.
+          {
+            printf '%s\n' ghcr.io/nginx/nginx-unprivileged:1.30.8-alpine-slim
+            jq -r '.deployment_images|keys[]' "$locks"
+            jq -r '.verification_image' "$locks"
+          } >> "$out/image-refs"
+          sort -u "$out/image-refs" -o "$out/image-refs"
+          while IFS= read -r image; do
+            [[ -n "$image" ]] || continue
+            if ! digest=$(crane digest "$image") ||
+               ! jq -en --arg d "$digest" '$d|test("^sha256:[a-f0-9]{64}$")' >/dev/null; then
+              error "$image" "Registry digest lookup failed"
+              continue
+            fi
+            if [[ "$image" == *@* ]]; then
+              repo="${image%@*}"
+            else
+              repo="${image%:*}"
+            fi
+            immutable="$repo@$digest"
+            raw="$out/metadata/oci-${digest#sha256:}.json"
+            if ! crane manifest "$immutable" > "$raw"; then
+              error "$image" "Registry manifest lookup failed"
+              continue
+            fi
+            # crane versions may append a terminal newline; accept only exact digest bytes.
+            if [[ "sha256:$(sha256sum "$raw" | cut -d ' ' -f1)" != "$digest" ]]; then
+              truncate -s -1 "$raw"
+            fi
+            if [[ "sha256:$(sha256sum "$raw" | cut -d ' ' -f1)" != "$digest" ]]; then
+              error "$image" "Registry index bytes disagree with digest"
+              continue
+            fi
+            if ! jq -ce --arg ref "$image" --arg immutable "$immutable" --arg digest "$digest" \
+              '{reference:$ref,image:$immutable,digest:$digest,platforms:[.manifests[]? | {os:.platform.os,architecture:.platform.architecture,variant:.platform.variant,digest:.digest}],
+                status:(if any(.manifests[]?; .platform.os=="linux" and .platform.architecture=="amd64") and any(.manifests[]?; .platform.os=="linux" and .platform.architecture=="arm64") then "multiarch_verified" else "platform_review" end)}' \
+              "$raw" >> "$out/images.jsonl"; then
+              error "$image" "Invalid registry manifest JSON"
+            fi
+          done < "$out/image-refs"
+          jq -n --arg revision "$revision" \
+            --slurpfile releases "$out/releases.jsonl" --slurpfile artifacts "$out/artifacts.jsonl" \
+            --slurpfile images "$out/images.jsonl" --slurpfile errors "$out/errors.jsonl" \
+            --slurpfile runtime "$locks" --slurpfile tools "$toolchain" --slurpfile apps "$apps" \
+            '{schema_version:1,revision:$revision,scope:"Read-only candidates; not lock changes or runtime qualification. Publisher asset hashes are metadata unless explicitly marked downloaded_payload. OCI index bytes are checked.",
+              releases:$releases,artifacts:$artifacts,images:$images,errors:$errors,
+              locked:{runtime:$runtime[0],toolchain:$tools[0],applications:$apps[0]}}' > "$out/candidates.json"
+          sha256sum "$locks" "$toolchain" "$apps" "$pins" > "$out/source-locks.sha256"
+          (cd "$out"; sha256sum candidates.json source-locks.sha256 > CHECKSUMS)
+          jq '{revision,releases:[.releases[]|{component,current,candidate,status}],artifact_count:(.artifacts|length),image_count:(.images|length),errors}' "$out/candidates.json"
+          test ! -s "$out/errors.jsonl"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
