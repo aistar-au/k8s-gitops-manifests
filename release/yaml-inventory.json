@@ -2212,6 +2212,33 @@
       ]
     },
     {
+      "path": "platform/tests/ci/runtime-oci-unpack.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/ci/runtime-oci-verify.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/ci/runtime-offline-bootstrap.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
       "path": "platform/tests/controller-selection.yaml",
       "category": "ansible-source-or-fixture",
       "checks": [
