@@ -334,7 +334,8 @@
             apt_snapshot: "{{ ['/usr/bin/apt-get', '-o', 'Dir::Etc::sourcelist=' + stage.package_dir + '/ubuntu-snapshot.list',
               '-o', 'Dir::Etc::sourceparts=-', '-o', 'Acquire::AllowInsecureRepositories=false',
               '-o', 'Acquire::AllowDowngradeToInsecureRepositories=false', '-o', 'APT::Get::AllowUnauthenticated=false',
-              '-o', 'Acquire::Retries=3'] }}"
+              '-o', 'Acquire::Languages=none', '-o', 'Acquire::https::Verify-Peer=true',
+              '-o', 'Acquire::https::Verify-Host=true', '-o', 'Acquire::Retries=5'] }}"
             package_versions: "{{ ubuntu_pin.guest | dict2items | map(attribute='key')
               | zip(ubuntu_pin.guest | dict2items | map(attribute='value')) | map('join', '=') | list }}"
           environment:
@@ -346,8 +347,8 @@
                 argv: "{{ apt_snapshot + ['-o', 'APT::Update::Error-Mode=any', 'update'] }}"
               register: ubuntu_snapshot_indexes
               until: ubuntu_snapshot_indexes.rc == 0
-              retries: 3
-              delay: 4
+              retries: 4
+              delay: 30
             - ansible.builtin.command:
                 argv: "{{ apt_snapshot + ['-y', '--no-remove', '--no-install-recommends', 'install'] + package_versions }}"
         - name: Prevent optional snap runtime installation
