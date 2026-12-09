@@ -12,6 +12,23 @@
     image_distro: "{{ lookup('env', 'CI_IMAGE_DISTRO') }}"
     base_evidence: "{{ lookup('file', work + '/output/build.json') | from_json }}"
     toolchain: "{{ lookup('file', checkout + '/kvm/toolchain.lock.json') | from_json }}"
+    oci_locks: "{{ lookup('file', checkout + '/../kubernetes/images.lock.json') | from_json }}"
+    runtime_oci_map: >-
+      {%- set out = dict(releases.deployment_images) -%}
+      {%- for name, ref in oci_locks.controller_images.items() -%}
+      {%- set _ = out.update({name: ref}) -%}
+      {%- endfor -%}
+      {%- for ref in ((oci_locks.applications | map(attribute='image') | list) + [oci_locks.retained_media.image, releases.verification_image]) -%}
+      {%- set first = ref.split('/')[0] -%}
+      {%- set canonical = ref if '.' in first or ':' in first else 'docker.io/' + ref -%}
+      {%- set _ = out.update({canonical: canonical}) -%}
+      {%- endfor -%}
+      {{ out }}
+    runtime_oci_refs: "{{ runtime_oci_map.values() | unique | sort | list }}"
+    runtime_oci_requested_refs: >-
+      {{ (runtime_oci_map.keys() | list + runtime_oci_refs +
+          (oci_locks.applications | map(attribute='image') | list) +
+          [oci_locks.retained_media.image, oci_locks.controller_lock_evidence.envoy_requested_ref]) | unique | sort | list }}
     kubernetes: "{{ releases.kubernetes.keys() | first }}"
     containerd: "{{ releases.containerd.keys() | first }}"
     runtime_profile: "{{ 'ubuntu-26.04-minimal-amd64v3' if image_distro == 'ubuntu' else 'debian-13-genericcloud-amd64' }}"
@@ -20,7 +37,7 @@
     runtime_image_name: >-
       {{ runtime_profile + '-base-' + runtime_base_build + '-apt-' + runtime_apt_snapshot
          + '-kubeadm-' + kubernetes + '-containerd-' + containerd
-         + '-runc-' + (releases.runc.keys() | first) + '.qcow2' }}
+         + '-runc-' + (releases.runc.keys() | first) + '-oci-preloaded.qcow2' }}
     runtime_pins: "{{ releases.kubernetes[kubernetes].amd64 | combine(releases.containerd[containerd].amd64,
       releases.runc[releases.runc.keys() | first].amd64, releases.cni[releases.cni.keys() | first].amd64,
       releases.crictl[releases.crictl.keys() | first].amd64) }}"
@@ -37,6 +54,13 @@
           - image_distro != 'ubuntu' or base_evidence.signer_fingerprint == releases.greenfield_images.ubuntu.signer_fingerprint
           - lookup('env', 'CI_IMAGE_ARCH') == 'amd64'
           - work is match('^' + (lookup('env', 'RUNNER_TEMP') | regex_escape) + '/homelab-image[.][A-Za-z0-9]+$')
+    - name: Refuse mutable OCI pull references or unresolved references masquerading as locked entries
+      ansible.builtin.assert:
+        that:
+          - runtime_oci_refs | length >= releases.deployment_images | length
+          - oci_locks.controller_images | length > 0
+          - oci_locks.unresolved_controller_images | intersect(runtime_oci_map.keys() | list) | length == 0
+          - runtime_oci_refs | select('match', '^[^@\s]+@sha256:[a-f0-9]{64}$') | list | length == runtime_oci_refs | length
     - name: Generate different disposable SSH identities for the bake and its clone
       ansible.builtin.command:
         argv: [ssh-keygen, -q, -t, ed25519, -N, '', -f, "{{ work }}/{{ item }}"]
@@ -167,6 +191,11 @@
         runtime_base_build: "{{ runtime_base_build }}"
         runtime_apt_snapshot: "{{ runtime_apt_snapshot }}"
         runtime_package_roots: "{{ toolchain.ubuntu_guest.guest if image_distro == 'ubuntu' else toolchain.debian_kvm.guest }}"
+        runtime_oci_map: "{{ runtime_oci_map }}"
+        runtime_oci_refs: "{{ runtime_oci_refs }}"
+        runtime_oci_requested_refs: "{{ runtime_oci_requested_refs }}"
+        runtime_oci_unresolved: "{{ oci_locks.unresolved_controller_images }}"
+        runtime_oci_witness: "{{ releases.verification_image }}"
         image_distro: "{{ image_distro }}"
         ubuntu_pin: "{{ toolchain.ubuntu_guest }}"
         ubuntu_archive_keyring: "{{ checkout + '/' + toolchain.ubuntu_guest.keyring }}"
@@ -361,6 +390,61 @@
               - "'VERSION_ID=\"26.04\"' in (runtime_os_release.content | b64decode).splitlines()"
     - name: Execute the reused production persistent runtime tasks
       ansible.builtin.include_tasks: "{{ work }}/common-runtime.yaml"
+    - name: Require the locked cache to include every image name computed by kubeadm
+      ansible.builtin.command:
+        argv: ["{{ guest_bin }}/kubeadm", config, images, list, --kubernetes-version, "{{ kubernetes_version }}"]
+      register: runtime_kubeadm_images
+      changed_when: false
+      failed_when: runtime_kubeadm_images.rc != 0 or
+        runtime_kubeadm_images.stdout_lines | difference(runtime_oci_map.keys() | list) | length > 0
+    - name: Populate containerd using the existing production digest-locked image tasks
+      ansible.builtin.include_tasks: ../../ansible/roles/guest_runtime/tasks/images.yml
+      vars:
+        stage:
+          image_refs: "{{ runtime_oci_refs }}"
+    - name: Map exact versioned image names to their locked local objects
+      ansible.builtin.command:
+        argv: ["{{ guest_bin }}/ctr", --namespace, k8s.io, images, tag, --force, "{{ item.value }}", "{{ item.key }}"]
+      loop: "{{ runtime_oci_map | dict2items }}"
+      when: item.key != item.value
+    - &verify_runtime_oci
+      name: Require local content, unpacked snapshots, target digests and CRI names without downloading
+      vars:
+        cache_host: "{{ hostvars['kit-runtime'] }}"
+        cache_bin: /opt/homelab/guest-runtime/bin
+        expected_names: "{{ (cache_host.runtime_oci_map.keys() | list + cache_host.runtime_oci_refs) | unique | list }}"
+      block:
+        - ansible.builtin.command:
+            argv: ["{{ cache_bin }}/ctr", --namespace, k8s.io, images, list]
+          register: cache_targets
+          changed_when: false
+        - ansible.builtin.command:
+            argv: ["{{ cache_bin }}/ctr", --namespace, k8s.io, images, check, --quiet, --snapshotter, overlayfs]
+          register: cache_ready
+          changed_when: false
+        - ansible.builtin.assert:
+            that:
+              - expected_names | difference(cache_ready.stdout_lines) | length == 0
+        - ansible.builtin.assert:
+            that: cache_targets.stdout_lines | map('split') | selectattr('0', 'equalto', item.key)
+              | selectattr('2', 'equalto', item.value.split('@')[1]) | list | length == 1
+          loop: "{{ cache_host.runtime_oci_map | dict2items }}"
+        - ansible.builtin.assert:
+            that: cache_targets.stdout_lines | map('split') | selectattr('0', 'equalto', item)
+              | selectattr('2', 'equalto', item.split('@')[1]) | list | length == 1
+          loop: "{{ cache_host.runtime_oci_refs }}"
+        - ansible.builtin.command:
+            argv: ["{{ cache_bin }}/crictl", --runtime-endpoint, 'unix:///run/containerd/containerd.sock',
+                   --image-endpoint, 'unix:///run/containerd/containerd.sock', inspecti, "{{ item }}"]
+          loop: "{{ cache_host.runtime_oci_requested_refs }}"
+          changed_when: false
+          no_log: true
+        - ansible.builtin.command:
+            argv: [/usr/bin/du, -sB1, /var/lib/containerd]
+          register: runtime_oci_disk
+          changed_when: false
+        - ansible.builtin.set_fact:
+            runtime_oci_verified: true
     - name: Read baseline idle memory before sealing the prepared runtime
       ansible.builtin.command:
         argv: [/usr/bin/free, -b]
@@ -445,7 +529,7 @@
               '-smp', '2', '-m', '3072', '-display', 'none', '-no-reboot', '-daemonize',
               '-pidfile', work + '/qemu.pid', '-serial', 'file:' + work + '/independent-serial.log',
               '-drive', 'file=' + work + '/clone.qcow2' + ',if=virtio,format=qcow2',
-              '-netdev', 'user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22']
+              '-netdev', 'user,id=net0,restrict=on,hostfwd=tcp:127.0.0.1:2222-:22']
              + (['-drive', 'file=' + work + '/seed.iso,if=virtio,format=raw,readonly=on',
                  '-device', 'virtio-net-pci,netdev=net0,mac=52:54:00:12:34:02',
                  '-object', 'rng-random,id=ci-rng,filename=/dev/urandom',
@@ -506,6 +590,13 @@
             that:
               - "(clone_addresses.stdout | from_json | selectattr('address', 'defined') | selectattr('address', 'equalto', '52:54:00:12:34:02') | list | length) == 1"
               - "(clone_addresses.stdout | from_json | selectattr('address', 'defined') | selectattr('address', 'equalto', '52:54:00:12:34:01') | list | length) == 0"
+    - *verify_runtime_oci
+    - name: Execute the cached witness image on the network-isolated independent clone
+      ansible.builtin.command:
+        argv: [/opt/homelab/guest-runtime/bin/ctr, --namespace, k8s.io, run, --rm,
+               --snapshotter, overlayfs, "{{ hostvars['kit-runtime'].runtime_oci_witness }}",
+               kit-offline-oci-proof, /bin/true]
+      changed_when: false
     - name: Require exact versions of all explicitly locked guest package roots on the independent clone
       ansible.builtin.command:
         argv: [/usr/bin/dpkg-query, -W, '-f=${Version}', "{{ item.key }}"]
@@ -586,7 +677,10 @@
   tasks:
     - name: Require the isolated clone's recorded acceptance before publication
       ansible.builtin.assert:
-        that: hostvars['kit-runtime-clone'].clone_verified | default(false)
+        that:
+          - hostvars['kit-runtime-clone'].clone_verified | default(false)
+          - hostvars['kit-runtime-clone'].runtime_oci_verified | default(false)
+          - hostvars['kit-runtime'].runtime_oci_verified | default(false)
     - ansible.builtin.wait_for:
         path: "{{ work }}/qemu.pid"
         state: absent
@@ -637,7 +731,12 @@
           meminfo: "{{ clone.runtime_observations.results[0].content | b64decode }}"
           memory_psi: "{{ clone.runtime_observations.results[1].content | b64decode }}"
           loaded_modules: "{{ clone.runtime_observations.results[2].content | b64decode }}"
-          scope: TCG clone, before cluster bootstrap; workload and native KVM performance NOT_TESTED.
+          oci_cache_images: "{{ hostvars['kit-runtime'].runtime_oci_map }}"
+          oci_cache_digest_references: "{{ hostvars['kit-runtime'].runtime_oci_refs }}"
+          oci_cache_unresolved: "{{ hostvars['kit-runtime'].runtime_oci_unresolved }}"
+          oci_cache_disk_bytes: "{{ clone.runtime_oci_disk.stdout.split()[0] | int }}"
+          oci_cache_offline_clone: PASS
+          scope: TCG clone with QEMU user networking restricted, before cluster bootstrap; selected OCI cache verified, full offline deployment and native KVM performance NOT_TESTED.
     - name: Publish the exact running kernel configuration for comparison
       ansible.builtin.copy:
         dest: /output/runtime/kernel.config
@@ -658,7 +757,10 @@
           'guest_configuration': 'PASS', 'containerd': baked.results[0].stdout,
           'kubelet': baked.results[1].stdout, 'image_sha256': published_runtime.stat.checksum,
           'machine_id_present_before_seal': true, 'instance_identity_sealed': true,
-          'fresh_clone_unique_identity': 'PASS', 'native_KVM': 'NOT_TESTED',
+          'fresh_clone_unique_identity': 'PASS', 'oci_cache_offline_clone': 'PASS',
+          'oci_cache_image_count': hostvars['kit-runtime'].runtime_oci_refs | length,
+          'oci_cache_unresolved': hostvars['kit-runtime'].runtime_oci_unresolved,
+          'native_KVM': 'NOT_TESTED',
           'cluster_qualification': 'NOT_TESTED'} | to_nice_json }}\n"
       vars:
         baked: "{{ hostvars['kit-runtime'].runtime_check }}"
