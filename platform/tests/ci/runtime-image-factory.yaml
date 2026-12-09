@@ -329,10 +329,16 @@
               {% for pocket in ubuntu_pin.pockets %}
               deb [signed-by=/usr/share/keyrings/kit-ubuntu-archive.gpg,{{ ubuntu_pin.signer_fingerprint }} check-valid-until=no] {{ ubuntu_pin.snapshot }} {{ pocket }} main
               {% endfor %}
+        - name: Stage each locked Ubuntu pocket for independent authenticated retries
+          ansible.builtin.copy:
+            dest: "{{ stage.package_dir }}/ubuntu-{{ item }}.list"
+            mode: '0644'
+            content: |
+              deb [signed-by=/usr/share/keyrings/kit-ubuntu-archive.gpg,{{ ubuntu_pin.signer_fingerprint }} check-valid-until=no] {{ ubuntu_pin.snapshot }} {{ item }} main
+          loop: "{{ ubuntu_pin.pockets }}"
         - name: Authenticate the dated Ubuntu archive and install exact required versions
           vars:
-            apt_snapshot: "{{ ['/usr/bin/apt-get', '-o', 'Dir::Etc::sourcelist=' + stage.package_dir + '/ubuntu-snapshot.list',
-              '-o', 'Dir::Etc::sourceparts=-', '-o', 'Acquire::AllowInsecureRepositories=false',
+            apt_snapshot: "{{ ['/usr/bin/apt-get', '-o', 'Dir::Etc::sourceparts=-', '-o', 'Acquire::AllowInsecureRepositories=false',
               '-o', 'Acquire::AllowDowngradeToInsecureRepositories=false', '-o', 'APT::Get::AllowUnauthenticated=false',
               '-o', 'Acquire::Languages=none', '-o', 'Acquire::https::Verify-Peer=true',
               '-o', 'Acquire::https::Verify-Host=true', '-o', 'Acquire::Retries=5'] }}"
@@ -342,15 +348,26 @@
             DEBIAN_FRONTEND: noninteractive
             LC_ALL: C
           block:
+            # Retain authenticated indexes while other pockets retry the same immutable snapshot.
             - name: Require every authenticated Ubuntu snapshot index before package resolution
               ansible.builtin.command:
-                argv: "{{ apt_snapshot + ['-o', 'APT::Update::Error-Mode=any', 'update'] }}"
+                argv: "{{ apt_snapshot + ['-o', 'Dir::Etc::sourcelist=' + stage.package_dir + '/ubuntu-' + item + '.list',
+                  '-o', 'APT::Get::List-Cleanup=false', '-o', 'APT::Update::Error-Mode=any', 'update'] }}"
+              loop: "{{ ubuntu_pin.pockets }}"
+              loop_control:
+                label: "{{ item }}"
               register: ubuntu_snapshot_indexes
               until: ubuntu_snapshot_indexes.rc == 0
               retries: 4
               delay: 30
-            - ansible.builtin.command:
-                argv: "{{ apt_snapshot + ['-y', '--no-remove', '--no-install-recommends', 'install'] + package_versions }}"
+            - name: Install locked Ubuntu packages with bounded download retries
+              ansible.builtin.command:
+                argv: "{{ apt_snapshot + ['-o', 'Dir::Etc::sourcelist=' + stage.package_dir + '/ubuntu-snapshot.list',
+                  '-y', '--no-remove', '--no-install-recommends', 'install'] + package_versions }}"
+              register: ubuntu_snapshot_install
+              until: ubuntu_snapshot_install.rc == 0
+              retries: 4
+              delay: 30
         - name: Prevent optional snap runtime installation
           ansible.builtin.copy:
             dest: /etc/apt/preferences.d/99-kit-no-snap
