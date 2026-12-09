@@ -341,8 +341,13 @@
             DEBIAN_FRONTEND: noninteractive
             LC_ALL: C
           block:
-            - ansible.builtin.command:
-                argv: "{{ apt_snapshot + ['update'] }}"
+            - name: Require every authenticated Ubuntu snapshot index before package resolution
+              ansible.builtin.command:
+                argv: "{{ apt_snapshot + ['-o', 'APT::Update::Error-Mode=any', 'update'] }}"
+              register: ubuntu_snapshot_indexes
+              until: ubuntu_snapshot_indexes.rc == 0
+              retries: 3
+              delay: 4
             - ansible.builtin.command:
                 argv: "{{ apt_snapshot + ['-y', '--no-remove', '--no-install-recommends', 'install'] + package_versions }}"
         - name: Prevent optional snap runtime installation
@@ -564,10 +569,11 @@
               - "(clone_addresses.stdout | from_json | selectattr('address', 'defined') | selectattr('address', 'equalto', '52:54:00:12:34:01') | list | length) == 0"
     - name: Refuse OCI registry access in the independent clone before local runtime checks
       ansible.builtin.command:
-        argv: [/usr/bin/curl, --fail, --silent, --noproxy, '*', --connect-timeout, '2', --max-time, '3', "{{ item }}"]
-      loop: [https://registry.k8s.io/v2/, https://quay.io/v2/, https://ghcr.io/v2/, https://registry-1.docker.io/v2/]
+        argv: [/usr/bin/timeout, '3', /bin/bash, -c, ': > "/dev/tcp/$1/443"', registry-probe, "{{ item }}"]
+        expand_argument_vars: false
+      loop: [registry.k8s.io, quay.io, ghcr.io, registry-1.docker.io, lscr.io]
       register: clone_registry_probe
-      failed_when: clone_registry_probe.rc not in [6, 7, 28]
+      failed_when: clone_registry_probe.rc not in [1, 124]
       changed_when: false
     - ansible.builtin.include_tasks: runtime-oci-verify.yaml
     - name: Execute the cached witness image on the network-isolated independent clone
