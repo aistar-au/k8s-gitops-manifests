@@ -228,6 +228,11 @@ jobs:
           for file in flux/install.yaml cert-manager/cert-manager.yaml envoy-gateway/install.yaml metrics-server/components.yaml; do
             awk '$1 == "image:" {gsub(/["\047]/,"",$2);print $2}' "$upstream/$file" >> "$out/image-refs"
           done
+          # Include dynamic controller images from the admitted lock and the explicit
+          # solver argument (not a Pod image field). These are review candidates only.
+          jq -r '.controller_images[]?, .unresolved_controller_images[]?' "$apps" >> "$out/image-refs"
+          sed -n 's/^[[:space:]]*-[[:space:]]*--acme-http01-solver-image=\([^[:space:]]*\).*$/\1/p' \
+            "$upstream/cert-manager/cert-manager.yaml" >> "$out/image-refs"
           # Preserve kubeadm defaults above; record standalone upstream candidates separately.
           if version=$(candidate etcd); then printf 'gcr.io/etcd-development/etcd:%s\n' "$version" >> "$out/image-refs"; fi
           if version=$(candidate coredns); then printf 'docker.io/coredns/coredns:%s\n' "${version#v}" >> "$out/image-refs"; fi
@@ -288,6 +293,9 @@ jobs:
           sha256sum "$locks" "$toolchain" "$apps" "$pins" > "$out/source-locks.sha256"
           (cd "$out"; sha256sum candidates.json source-locks.sha256 > CHECKSUMS)
           jq '{revision,releases:[.releases[]|{component,current,candidate,status}],artifact_count:(.artifacts|length),image_count:(.images|length),errors}' "$out/candidates.json"
+          # Print reviewed exact unresolved-tag results so a follow-up commit can pin
+          # their authenticated index digests; do not mutate the version authority.
+          jq -c --slurpfile lock "$apps" '.images[] | select(.reference as $r | ($lock[0].unresolved_controller_images // []) | index($r))' "$out/candidates.json"
           test ! -s "$out/errors.jsonl"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
