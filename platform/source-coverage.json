@@ -5007,7 +5007,7 @@
     },
     {
       "path": "tests/ci/runtime-image-factory.yaml",
-      "sha256": "fa1f8b45e018affe5af33ffba56a67e9d462c29207a788f6710e7304f3c98a0e",
+      "sha256": "40f5786f9cb9ea51c9eed50b2f7480ef9c2f36ffb754ddd2da9c481808620f7b",
       "classification": "public-ci-manufacturing"
     },
     {

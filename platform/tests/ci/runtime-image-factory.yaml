@@ -417,6 +417,11 @@
         argv: ["{{ guest_bin }}/ctr", --namespace, k8s.io, images, check, --quiet, --snapshotter, overlayfs]
       register: cache_baked_ready
       changed_when: false
+    - name: Complete the content store for any digest still absent from the native ready set
+      ansible.builtin.command:
+        argv: ["{{ guest_bin }}/ctr", --namespace, k8s.io, content, fetch, --platform, linux/amd64, "{{ item }}"]
+      loop: "{{ runtime_oci_refs | difference(cache_baked_ready.stdout_lines) | sort }}"
+      loop_control: {label: "{{ item }}"}
     - name: Prepare only locally cached snapshots that are not yet ready
       ansible.builtin.include_tasks: runtime-oci-unpack.yaml
       loop: "{{ runtime_oci_refs | difference(cache_baked_ready.stdout_lines) | sort }}"
