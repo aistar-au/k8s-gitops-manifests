@@ -11,17 +11,14 @@ Public, reusable Infrastructure-as-Code repository for a managed Kubernetes plat
 
 All addresses, domains, ASNs, and credentials in this repository are documentation-only examples. Consumers provide their own overlays, enrollment, secrets, and storage bindings.
 
-## Locked Upstream Versions
+## Version Intent and Byte Evidence
 
-Tracked in [PINNED_VERSIONS](k8s-yaml-manifest-init/manifests/upstream/PINNED_VERSIONS) and verified against [CHECKSUMS](k8s-yaml-manifest-init/manifests/upstream/CHECKSUMS):
-
-| Component | Version |
-| --- | --- |
-| Calico | `v3.33.0` |
-| Envoy Gateway (+ Gateway API CRDs) | `v1.10.0` |
-| Flux (source & kustomize controllers) | `v2.10.1` |
-| cert-manager | `v1.21.3` |
-| metrics-server | `v0.9.1` |
+Approved version intent is declared in [versions.lock.json](versions.lock.json),
+with compatibility constraints, rolling manual review and one-component PRs.
+See [the upgrade contract](VERSION_AUTHORITY.md). The separate
+[PINNED_VERSIONS](k8s-yaml-manifest-init/manifests/upstream/PINNED_VERSIONS),
+[CHECKSUMS](k8s-yaml-manifest-init/manifests/upstream/CHECKSUMS), and runtime/OCI
+lock files remain independently verified byte evidence, not competing authorities.
 
 ## Repository Layout
 
@@ -64,6 +61,8 @@ export PATH="$KIT_VALIDATION_TOOLS:$PATH"
 
 python -IB tests/validate_iac.py
 python -IB tests/test_release_gate.py
+python -IB tests/version_authority.py
+python -IB tests/test_version_authority.py
 actionlint -color
 gitleaks dir . --redact --no-banner --config .gitleaks.toml
 KIT_VALIDATION_EVIDENCE=/tmp/gitops-kit-evidence \
@@ -90,4 +89,4 @@ Public CI covers disposable containers and `kind` clusters only. Hardware provis
 
 ## Upgrading Upstream Components
 
-Follow [GITOPS_UPSTREAM_PINS.md](k8s-yaml-manifest-init/manifests/upstream/GITOPS_UPSTREAM_PINS.md): update [PINNED_VERSIONS](k8s-yaml-manifest-init/manifests/upstream/PINNED_VERSIONS) and the relevant lockfiles, regenerate [CHECKSUMS](k8s-yaml-manifest-init/manifests/upstream/CHECKSUMS), update the inventory files if paths change, and verify all seven CI lanes pass on the resulting commit before tagging a release.
+Review one component in [versions.lock.json](versions.lock.json) first. Follow [VERSION_AUTHORITY.md](VERSION_AUTHORITY.md) and the [vendor byte-evidence guide](k8s-yaml-manifest-init/manifests/upstream/GITOPS_UPSTREAM_PINS.md) to re-vendor, update materialized locks and checksums (including PINNED_VERSIONS itself), then require seven exact-commit CI lanes. The planner never approves or installs updates.

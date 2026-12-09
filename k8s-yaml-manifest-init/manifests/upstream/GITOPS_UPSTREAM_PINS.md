@@ -1,5 +1,13 @@
 # Pinned Upstream GitOps Manifests & Verified Digests
 
+> **Current upgrade policy:** [versions.lock.json](../../../versions.lock.json)
+> owns approved version intent, compatibility edges and one-component candidates.
+> The releases and digest examples below describe the 2026-12-01 *byte evidence*,
+> not a second version authority. On a bump, re-vendor official bytes, update
+> PINNED_VERSIONS and all derived locks and image references, and refresh
+> CHECKSUMS **including PINNED_VERSIONS' own hash**. See
+> [VERSION_AUTHORITY.md](../../../VERSION_AUTHORITY.md). No automatic bump.
+
 The following official upstream releases, digests, and CRD schemas were verified on 2026-12-01.
 All PR #41 custom resources (`BGPConfiguration`, `BGPPeer`, `BGPFilter`, `IPPool`, `GatewayClass`,
 `EnvoyProxy`, `Gateway`, `ReferenceGrant`, `HTTPRoute`) passed strict OpenAPI v3 validation
