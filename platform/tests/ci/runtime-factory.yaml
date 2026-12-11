@@ -103,7 +103,7 @@
                 if lookup('env', 'CI_IMAGE_ARCH') == 'arm64'
                 else ['-drive', 'file=' + work + '/seed.iso,media=cdrom,readonly=on'])
              + ['-netdev', 'user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22',
-                '-device', 'virtio-net-pci,netdev=net0'] }}
+                '-device', ('virtio-net-pci,netdev=net0,romfile=' if lookup('env', 'CI_IMAGE_ARCH') == 'arm64' else 'virtio-net-pci,netdev=net0')] }}
     - ansible.builtin.add_host:
         name: kit-runtime
         groups: [runtime_bake]
@@ -273,7 +273,7 @@
                 if lookup('env', 'CI_IMAGE_ARCH') == 'arm64'
                 else ['-drive', 'file=' + work + '/seed.iso,media=cdrom,readonly=on'])
              + ['-netdev', 'user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22',
-                '-device', 'virtio-net-pci,netdev=net0'] }}
+                '-device', ('virtio-net-pci,netdev=net0,romfile=' if lookup('env', 'CI_IMAGE_ARCH') == 'arm64' else 'virtio-net-pci,netdev=net0')] }}
     - ansible.builtin.add_host:
         name: kit-runtime-clone
         groups: [runtime_clone]

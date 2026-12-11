@@ -5007,7 +5007,7 @@
     },
     {
       "path": "tests/ci/runtime-factory.yaml",
-      "sha256": "bff3baed4ba683a6877bab2ea75fee70a197328fb63a00542ff5fc2a92bb5846",
+      "sha256": "63bcdb474482ea3c7e5caefc176d9a3b9142c6964c40dbf291bd1586aca98c1f",
       "classification": "public-ci-manufacturing"
     }
   ],
