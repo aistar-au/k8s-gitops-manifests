@@ -4957,7 +4957,7 @@
     },
     {
       "path": "ci/build-native.sh",
-      "sha256": "5f41ffc219918c876372447640fe8b738655ba0c422c0acbc0b9100e63090bbb",
+      "sha256": "24a6f21c324fa4561e302dace9183c3d942a171dec668400b5b6ac85b213944f",
       "classification": "public-ci-manufacturing"
     },
     {
@@ -5002,12 +5002,12 @@
     },
     {
       "path": "ci/package-bundles.sh",
-      "sha256": "28abd65d2ae069fca849c25933144a927648ef757985f9976142daa0db980d87",
+      "sha256": "a9a52122c24e9fa6b7c4e049541e36bf03675c36db2d418627603af6994b21be",
       "classification": "public-ci-manufacturing"
     },
     {
-      "path": "tests/ci/golden-factory.yaml",
-      "sha256": "2b58cfcda3d8b7a8ad87ab8b0789fbd6adea9d22f2777f3889d7d071b3b1e1c1",
+      "path": "tests/ci/runtime-factory.yaml",
+      "sha256": "bff3baed4ba683a6877bab2ea75fee70a197328fb63a00542ff5fc2a92bb5846",
       "classification": "public-ci-manufacturing"
     }
   ],

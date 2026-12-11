@@ -2,10 +2,13 @@
 # Manufacture public KIT sources only, inside the pinned disposable Debian container.
 set -euo pipefail
 umask 077
-[[ ${GITHUB_ACTIONS:-} == true && ${CI_ARCH:-} == amd64 && $(id -u) == 0 ]]
+[[ ${GITHUB_ACTIONS:-} == true && ${CI_ARCH:-} =~ ^(amd64|arm64)$ && $(id -u) == 0 ]]
 [[ -f /.dockerenv && ${CI_REVISION:-} =~ ^[a-f0-9]{40}$ ]]
 export CI_LIBVIRT_REVISION=${CI_LIBVIRT_REVISION:-}
-if [[ -n "$CI_LIBVIRT_REVISION" ]]; then
+if [[ "$CI_ARCH" == arm64 ]]; then
+    [[ -z "$CI_LIBVIRT_REVISION" && ${CI_KIT_VERSION:-} == v0.2.0 && -s /qualified-amd64/guest-packages.json ]]
+    export CI_GUEST_PACKAGES=/output/guest-packages.tar.gz
+elif [[ -n "$CI_LIBVIRT_REVISION" ]]; then
     [[ "$CI_LIBVIRT_REVISION" =~ ^[a-f0-9]{40}$ && -s /qualified-libvirt/guest-packages.tar.gz ]]
     export CI_GUEST_PACKAGES=/qualified-libvirt/guest-packages.tar.gz
 else
@@ -51,7 +54,10 @@ import json, os
 from pathlib import Path
 lock = json.loads(Path('kvm/toolchain.lock.json').read_text())
 host = lock['debian_kvm']['host']
-if os.environ['CI_LIBVIRT_REVISION']:
+if os.environ['CI_ARCH'] == 'arm64':
+    roots = {'qemu-system-arm': host['qemu-system-x86'], 'qemu-efi-aarch64': host['ovmf'],
+             'qemu-utils': host['qemu-utils'], 'genisoimage': host['genisoimage']}
+elif os.environ['CI_LIBVIRT_REVISION']:
     roots = {name: host[name] for name in ('qemu-system-x86', 'qemu-utils', 'genisoimage')}
 else:
     roots = dict(lock['build_packages'])
@@ -95,7 +101,26 @@ PY
     printf '%s\n' 'KIT_PHASE Sign the completed libvirt bundle'
     seal /output/libvirt
 }
-if [[ -z "$CI_LIBVIRT_REVISION" ]]; then
+if [[ "$CI_ARCH" == arm64 ]]; then
+    printf '%s\n' 'KIT_PHASE Resolve native ARM64 guest package closure'
+    bash ci/package-bundles.sh
+    jq -n --slurpfile a /qualified-amd64/guest-packages.json --slurpfile b /output/guest-packages.json '
+      $a[0] as $x | $b[0] as $y |
+      {amd64_snapshot:$x.snapshot,arm64_snapshot:$y.snapshot,
+       amd64_arch:$x.architecture,arm64_arch:$y.architecture,
+       common:[($x.packages|keys[]) as $k | select($y.packages[$k] != null) |
+         {package:$k,amd64:$x.packages[$k].version,arm64:$y.packages[$k].version}],
+       amd64_only:(($x.packages|keys) - ($y.packages|keys)),
+       arm64_only:(($y.packages|keys) - ($x.packages|keys))}
+    ' > /output/package-parity.json
+    jq -e '
+      .amd64_arch == "amd64" and .arm64_arch == "arm64" and
+      .amd64_snapshot == .arm64_snapshot and (.common|length > 0) and
+      (.common|all((.amd64|sub("\\+b[0-9]+$";"")) == (.arm64|sub("\\+b[0-9]+$";"")))) and
+      ((["python3","python3-apt","gpgv","conntrack","ethtool","iptables","nfs-common","socat"] -
+        [.common[].package]) | length == 0)
+    ' /output/package-parity.json >/dev/null
+elif [[ -z "$CI_LIBVIRT_REVISION" ]]; then
     build_libvirt
     CI_LIBVIRT_REVISION=$CI_REVISION
 fi
@@ -107,12 +132,25 @@ printf '%s\n' 'KIT_PHASE Exercise synthetic encrypted backup recovery'
 export CI_BACKUP_EVIDENCE="$RUNNER_TEMP/backup-evidence"
 mkdir -m 700 "$CI_BACKUP_EVIDENCE"
 /build/controller/bin/ansible-playbook -i localhost, tests/ci/backup-verify.yaml
-mkdir -m 0700 /output/golden
-cp "$CI_BACKUP_EVIDENCE/result.json" /output/golden/backup-restore.json
-export CI_IMAGE_WORK CI_IMAGE_DISTRO=debian CI_IMAGE_ARCH=amd64
+mkdir -m 0700 /output/runtime
+cp "$CI_BACKUP_EVIDENCE/result.json" /output/runtime/backup-restore.json
+export CI_IMAGE_WORK CI_IMAGE_DISTRO=debian CI_IMAGE_ARCH="$CI_ARCH"
+export CI_ARTIFACT_FILENAME="runtime-debian13-$CI_ARCH.qcow2"
+if [[ "$CI_ARCH" == arm64 ]]; then
+    CI_ARTIFACT_FILENAME="kit-$CI_KIT_VERSION-debian13-arm64.qcow2"
+fi
 CI_IMAGE_WORK=$(mktemp -d "$RUNNER_TEMP/homelab-image.XXXXXXXX")
-printf '%s\n' 'KIT_PHASE Bake and independently boot the golden image'
-/build/controller/bin/ansible-playbook -i localhost, tests/ci/golden-factory.yaml
-printf '%s\n' 'The sealed Debian image and its independent clone booted under TCG with a preconfigured common runtime. Native KVM and physical-site workload qualification were not tested.' > /output/golden/scope
-printf '%s\n' 'KIT_PHASE Sign the independently booted golden image'
-seal /output/golden
+printf '%s\n' 'KIT_PHASE Bake and independently boot the runtime image'
+/build/controller/bin/python -IB ci/check-export.py
+/build/controller/bin/ansible-playbook -i localhost, tests/ci/runtime-factory.yaml --syntax-check
+/build/controller/bin/ansible-playbook -i localhost, tests/ci/runtime-factory.yaml
+if [[ "$CI_ARCH" == arm64 ]]; then
+    mv /output/guest-packages.json /output/guest-packages.tar.gz /output/package-parity.json /output/runtime/
+    qemu-img convert -f qcow2 -O raw -S 4k "/output/runtime/$CI_ARTIFACT_FILENAME" "$CI_IMAGE_WORK/tart-disk.raw"
+    qemu-img compare -f qcow2 -F raw "/output/runtime/$CI_ARTIFACT_FILENAME" "$CI_IMAGE_WORK/tart-disk.raw"
+    rm -- "$CI_IMAGE_WORK/tart-disk.raw"
+    printf '%s\n' 'QCOW2 to sparse raw conversion and virtual disk comparison: PASS. Native Tart boot: NOT_TESTED.' > /output/runtime/tart-disk-conversion.txt
+fi
+printf '%s\n' "The sealed Debian $CI_ARCH image and independent clone booted under TCG with the common runtime. Native KVM, Tart, OCI preloading and physical-site workloads were not tested." > /output/runtime/scope
+printf '%s\n' 'KIT_PHASE Sign the independently booted runtime image'
+seal /output/runtime

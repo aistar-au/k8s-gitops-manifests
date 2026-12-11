@@ -2176,15 +2176,6 @@
       ]
     },
     {
-      "path": "platform/tests/ci/golden-factory.yaml",
-      "category": "ansible-source-or-fixture",
-      "checks": [
-        "publication-scan",
-        "yaml-parse",
-        "ansible-public-syntax"
-      ]
-    },
-    {
       "path": "platform/tests/ci/iac-plan.yaml",
       "category": "ansible-source-or-fixture",
       "checks": [
@@ -2204,6 +2195,15 @@
     },
     {
       "path": "platform/tests/ci/native-build.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/ci/runtime-factory.yaml",
       "category": "ansible-source-or-fixture",
       "checks": [
         "publication-scan",
@@ -2257,24 +2257,6 @@
       ]
     },
     {
-      "path": "platform/tests/fixtures/ci-flux/apps/configmaps.yaml",
-      "category": "ansible-source-or-fixture",
-      "checks": [
-        "publication-scan",
-        "yaml-parse",
-        "ansible-public-syntax"
-      ]
-    },
-    {
-      "path": "platform/tests/fixtures/ci-flux/apps/kustomization.yaml",
-      "category": "ansible-source-or-fixture",
-      "checks": [
-        "publication-scan",
-        "yaml-parse",
-        "ansible-public-syntax"
-      ]
-    },
-    {
       "path": "platform/tests/fixtures/ci-flux/apps-pruned/configmaps.yaml",
       "category": "ansible-source-or-fixture",
       "checks": [
@@ -2293,7 +2275,7 @@
       ]
     },
     {
-      "path": "platform/tests/fixtures/ci-flux/config/configmaps.yaml",
+      "path": "platform/tests/fixtures/ci-flux/apps/configmaps.yaml",
       "category": "ansible-source-or-fixture",
       "checks": [
         "publication-scan",
@@ -2302,7 +2284,7 @@
       ]
     },
     {
-      "path": "platform/tests/fixtures/ci-flux/config/kustomization.yaml",
+      "path": "platform/tests/fixtures/ci-flux/apps/kustomization.yaml",
       "category": "ansible-source-or-fixture",
       "checks": [
         "publication-scan",
@@ -2321,6 +2303,24 @@
     },
     {
       "path": "platform/tests/fixtures/ci-flux/config-missing/kustomization.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/ci-flux/config/configmaps.yaml",
+      "category": "ansible-source-or-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/ci-flux/config/kustomization.yaml",
       "category": "ansible-source-or-fixture",
       "checks": [
         "publication-scan",
@@ -2419,24 +2419,6 @@
       ]
     },
     {
-      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media/ingress.yaml",
-      "category": "retired-regression-data",
-      "checks": [
-        "publication-scan",
-        "yaml-parse",
-        "legacy-effect-refusal"
-      ]
-    },
-    {
-      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media/kustomization.yaml",
-      "category": "retired-regression-data",
-      "checks": [
-        "publication-scan",
-        "yaml-parse",
-        "legacy-effect-refusal"
-      ]
-    },
-    {
       "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media-static/configmap.yaml",
       "category": "retired-regression-data",
       "checks": [
@@ -2492,6 +2474,24 @@
     },
     {
       "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media-static/service.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media/ingress.yaml",
+      "category": "retired-regression-data",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "legacy-effect-refusal"
+      ]
+    },
+    {
+      "path": "platform/tests/fixtures/legacy-site/clusters/debian-a/apps/media/kustomization.yaml",
       "category": "retired-regression-data",
       "checks": [
         "publication-scan",
@@ -3247,22 +3247,6 @@
       ]
     },
     {
-      "path": "tests/fixtures/ci-flux/apps/configmaps.yaml",
-      "category": "test-fixture",
-      "checks": [
-        "publication-scan",
-        "yaml-parse"
-      ]
-    },
-    {
-      "path": "tests/fixtures/ci-flux/apps/kustomization.yaml",
-      "category": "test-fixture",
-      "checks": [
-        "publication-scan",
-        "yaml-parse"
-      ]
-    },
-    {
       "path": "tests/fixtures/ci-flux/apps-pruned/configmaps.yaml",
       "category": "test-fixture",
       "checks": [
@@ -3279,7 +3263,7 @@
       ]
     },
     {
-      "path": "tests/fixtures/ci-flux/config/configmaps.yaml",
+      "path": "tests/fixtures/ci-flux/apps/configmaps.yaml",
       "category": "test-fixture",
       "checks": [
         "publication-scan",
@@ -3287,7 +3271,7 @@
       ]
     },
     {
-      "path": "tests/fixtures/ci-flux/config/kustomization.yaml",
+      "path": "tests/fixtures/ci-flux/apps/kustomization.yaml",
       "category": "test-fixture",
       "checks": [
         "publication-scan",
@@ -3304,6 +3288,22 @@
     },
     {
       "path": "tests/fixtures/ci-flux/config-missing/kustomization.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/fixtures/ci-flux/config/configmaps.yaml",
+      "category": "test-fixture",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "tests/fixtures/ci-flux/config/kustomization.yaml",
       "category": "test-fixture",
       "checks": [
         "publication-scan",

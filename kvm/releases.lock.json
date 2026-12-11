@@ -134,9 +134,9 @@
       },
       "arm64": {
         "distro": "debian",
-        "filename": "debian-13-genericcloud-arm64.qcow2",
-        "url": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-arm64.qcow2",
-        "sha512": "ecbb14df864d2f8842539733c10d7251c58294f86b85a487b23b2c959a9b75f003df6b289deb20e1aee03ef65de2b1429818689e1fbc4b727d579c61b247fee9"
+        "filename": "debian-13-genericcloud-arm64-20261123-2671.qcow2",
+        "url": "https://cloud.debian.org/images/cloud/trixie/20261123-2671/debian-13-genericcloud-arm64-20261123-2671.qcow2",
+        "sha512": "3942cc527cb142f1cd8f5382b6411e9fe5e8f06b8f33cc2800faef9dff658fbdec4f0ac395a4eae02e8e1706f9dd71224ebbee8d5c5f763773d39e75a1321d81"
       }
     },
     "ubuntu": {

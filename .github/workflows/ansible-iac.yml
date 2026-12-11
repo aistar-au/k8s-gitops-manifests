@@ -11,14 +11,14 @@ on:
         description: Publish completed attested bundles as revision-addressed prereleases
         type: boolean
         default: false
-      golden_from_libvirt_revision:
-        description: Full SHA of a published libvirt bundle to reuse for a golden-only build
+      runtime_from_libvirt_revision:
+        description: Full SHA of a published libvirt bundle to reuse for a runtime-only build
         type: string
         default: ''
   pull_request:
     paths: ['platform/**', 'kvm/**', 'k8s-yaml-manifest-init/manifests/upstream/**', '.github/workflows/ansible-iac.yml']
   push:
-    branches: [main]
+    branches: [main, ci/kit-v0.2.0-debian13-arm64]
     paths: ['platform/**', 'kvm/**', 'k8s-yaml-manifest-init/manifests/upstream/**', '.github/workflows/ansible-iac.yml']
 permissions:
   contents: read
@@ -114,10 +114,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Verify and stage the previously published guest package closure
-        if: ${{ inputs.golden_from_libvirt_revision != '' }}
+        if: ${{ inputs.runtime_from_libvirt_revision != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          LIBVIRT_REVISION: ${{ inputs.golden_from_libvirt_revision }}
+          LIBVIRT_REVISION: ${{ inputs.runtime_from_libvirt_revision }}
         run: |
           set -euo pipefail
           [[ "$LIBVIRT_REVISION" =~ ^[0-9a-f]{40}$ ]]
@@ -142,7 +142,7 @@ jobs:
         id: manufacture
         env:
           BUILDER_IMAGE: debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
-          LIBVIRT_REVISION: ${{ inputs.golden_from_libvirt_revision }}
+          LIBVIRT_REVISION: ${{ inputs.runtime_from_libvirt_revision }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/native-libvirt"
@@ -180,9 +180,9 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           BUILD_OUTCOME: ${{ steps.manufacture.outcome }}
-          LIBVIRT_REVISION: ${{ inputs.golden_from_libvirt_revision }}
+          LIBVIRT_REVISION: ${{ inputs.runtime_from_libvirt_revision }}
         run: |
-          for bundle in libvirt golden; do
+          for bundle in libvirt runtime; do
             if [[ "$bundle" == libvirt && -n "$LIBVIRT_REVISION" ]]; then continue; fi
             scope="$RUNNER_TEMP/native-libvirt/$bundle"
             if [[ ! -x "$RUNNER_TEMP/native-libvirt" ]]; then
@@ -216,17 +216,17 @@ jobs:
           path: ${{ runner.temp }}/native-libvirt/libvirt
           if-no-files-found: error
           retention-days: 14
-      - name: Authenticate the independently booted golden image using the workflow identity
-        id: attest_golden
-        if: ${{ !cancelled() && steps.bundles.outputs.golden == 'true' }}
+      - name: Authenticate the independently booted runtime image using the workflow identity
+        id: attest_runtime
+        if: ${{ !cancelled() && steps.bundles.outputs.runtime == 'true' }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ runner.temp }}/native-libvirt/golden/*
+          subject-path: ${{ runner.temp }}/native-libvirt/runtime/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2; Node 24
-        if: ${{ !cancelled() && steps.attest_golden.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.attest_runtime.outcome == 'success' }}
         with:
-          name: golden-debian13-amd64-${{ github.sha }}
-          path: ${{ runner.temp }}/native-libvirt/golden
+          name: runtime-debian13-amd64-${{ github.sha }}
+          path: ${{ runner.temp }}/native-libvirt/runtime
           if-no-files-found: error
           retention-days: 14
       - name: Publish only successfully attested revision-addressed bundles
@@ -235,7 +235,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           LIBVIRT_ATTESTED: ${{ steps.attest_libvirt.outcome == 'success' }}
-          GOLDEN_ATTESTED: ${{ steps.attest_golden.outcome == 'success' }}
+          RUNTIME_ATTESTED: ${{ steps.attest_runtime.outcome == 'success' }}
         run: |
           publish() {
             local bundle=$1 tag="kit-$1-debian13-amd64-$GITHUB_SHA"
@@ -249,11 +249,110 @@ jobs:
               --notes "Attested by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. See the signed scope asset for qualification details."
           }
           if [[ "$LIBVIRT_ATTESTED" == true ]]; then publish libvirt; fi
-          if [[ "$GOLDEN_ATTESTED" == true ]]; then publish golden; fi
+          if [[ "$RUNTIME_ATTESTED" == true ]]; then publish runtime; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2; Node 24
         if: ${{ failure() }}
         with:
           name: native-build-diagnostics-${{ github.sha }}
           path: ${{ runner.temp }}/native-build.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  native-arm64:
+    if: github.repository == 'aistar-au/k8s-gitops-manifests' && github.event_name == 'push' && github.ref == 'refs/heads/ci/kit-v0.2.0-debian13-arm64'
+    name: Manufacture and attest Debian 13 ARM64 runtime KIT
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      KIT_VERSION: v0.2.0
+      AMD64_REFERENCE: e9ddbfddf943cf13239a59341677f618eab16ea3
+      LIBVIRT_REFERENCE: 46871151b4a30be4aecd146932a5190506a8eed5
+      BUILDER_IMAGE: debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact reference and signed AMD64 guest-package lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$AMD64_REFERENCE" "$GITHUB_SHA"
+          git diff --exit-code "$AMD64_REFERENCE" "$GITHUB_SHA" -- kvm/toolchain.lock.json platform/ansible/roles/guest_runtime
+          git show "$AMD64_REFERENCE:kvm/releases.lock.json" | jq -S 'del(.greenfield_images.debian.arm64)' > "$RUNNER_TEMP/reference-lock.json"
+          jq -S 'del(.greenfield_images.debian.arm64)' kvm/releases.lock.json | diff -u "$RUNNER_TEMP/reference-lock.json" -
+          input="$RUNNER_TEMP/qualified-amd64"
+          mkdir -m 700 "$input"
+          gh release download "kit-libvirt-debian13-amd64-$LIBVIRT_REFERENCE" --repo "$GITHUB_REPOSITORY" \
+            --dir "$input" --pattern CHECKSUMS --pattern CHECKSUMS.sig --pattern allowed_signers --pattern guest-packages.json
+          cd "$input"
+          printf '%s  allowed_signers\n' 576eca31a7e4c56aec23f9779eaacc0e2a864bde0a97577fb56a6987fc8ecd08 | sha256sum --strict -c -
+          gh attestation verify CHECKSUMS --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ansible-iac.yml" \
+            --source-digest "$LIBVIRT_REFERENCE" --deny-self-hosted-runners
+          ssh-keygen -Y verify -f allowed_signers -I release-ci -n kit-libvirt-artifact -s CHECKSUMS.sig < CHECKSUMS
+          grep -Ex '[a-f0-9]{64}  [.]\/guest-packages[.]json' CHECKSUMS > guest-checksum
+          test "$(wc -l < guest-checksum)" -eq 1
+          sha256sum --strict -c guest-checksum
+      - name: Build seal and independently boot the ARM64 runtime
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          out="$RUNNER_TEMP/native-arm64"
+          mkdir -m 700 "$out"
+          snapshot=$(jq -er '.debian_kvm.snapshot' kvm/toolchain.lock.json)
+          docker pull --platform linux/arm64 "$BUILDER_IMAGE"
+          docker run --rm --platform linux/arm64 \
+            --env CI_ARCH=arm64 --env CI_DEBIAN_SNAPSHOT="$snapshot" --env GITHUB_ACTIONS=true --env ANSIBLE_NOCOLOR=1 \
+            --env CI_REVISION="$GITHUB_SHA" --env CI_BUILDER_IMAGE="$BUILDER_IMAGE" --env CI_KIT_VERSION="$KIT_VERSION" \
+            --mount "type=bind,src=$RUNNER_TEMP/qualified-amd64,dst=/qualified-amd64,readonly" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/src,readonly" \
+            --mount "type=bind,src=$out,dst=/output" "$BUILDER_IMAGE" bash /src/platform/ci/build-native.sh \
+            2>&1 | tee "$RUNNER_TEMP/arm64-build.log"
+      - name: Verify all release bytes and independent ARM64 boot evidence
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/native-arm64/runtime"
+          ssh-keygen -Y verify -f allowed_signers -I release-ci -n kit-libvirt-artifact -s CHECKSUMS.sig < CHECKSUMS
+          sha256sum --strict -c CHECKSUMS
+          jq -e --arg rev "$GITHUB_SHA" --arg version "$KIT_VERSION" '
+            .source_revision == $rev and .kit_version == $version and
+            .architecture == "arm64" and .boot_ssh == "PASS" and
+            .guest_configuration == "PASS" and .fresh_clone_unique_identity == "PASS" and
+            .base_image.arch == "arm64" and .base_image.qcow2_check == "PASS" and
+            .oci_preloaded == false
+          ' runtime-build.json >/dev/null
+          test "$(sha256sum "kit-$KIT_VERSION-debian13-arm64.qcow2" | cut -d' ' -f1)" = "$(jq -er .image_sha256 runtime-build.json)"
+          for asset in *; do test "$(stat -c %s "$asset")" -lt 2147483648; done
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: ${{ runner.temp }}/native-arm64/runtime/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: kit-v0.2.0-debian13-arm64-${{ github.sha }}
+          path: ${{ runner.temp }}/native-arm64/runtime
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish immutable ARM64 companion without moving v0.2.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="kit-$KIT_VERSION-debian13-arm64-$GITHUB_SHA"
+          gh release create "$tag" "$RUNNER_TEMP/native-arm64/runtime/"* \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "KIT $KIT_VERSION Debian 13 ARM64 runtime" \
+            --notes "Companion to the enrolled AMD64 artifact at $AMD64_REFERENCE. Same common runtime versions and dated Debian snapshot. Signed and attested by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. QEMU boot and raw disk conversion only; native Tart qualification remains required."
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: arm64-manufacturing-diagnostics-${{ github.sha }}
+          path: ${{ runner.temp }}/arm64-build.log
           if-no-files-found: ignore
           retention-days: 14

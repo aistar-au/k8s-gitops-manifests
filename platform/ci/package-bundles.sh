@@ -5,6 +5,8 @@ set -euo pipefail
 umask 077
 [[ ${GITHUB_ACTIONS:-} == true && $(id -u) == 0 && -f /.dockerenv ]]
 [[ ${RUNNER_TEMP:-} == /build/temporary && -d /output ]]
+export BUNDLE_ARCH="$(dpkg --print-architecture)"
+[[ "$BUNDLE_ARCH" == amd64 || "$BUNDLE_ARCH" == arm64 ]]
 snapshot=$(jq -er '.debian_kvm.snapshot' kvm/toolchain.lock.json)
 bundle() {
     local kind=$1
@@ -32,14 +34,19 @@ for archive in sorted(work.glob('*.deb')):
     data = dict(line.split(': ', 1) for line in fields.splitlines())
     packages[data['Package']] = {'version': data['Version'], 'architecture': data['Architecture'],
         'sha256': hashlib.sha256(archive.read_bytes()).hexdigest()}
-assert packages and all(row['architecture'] in ('all', 'amd64') for row in packages.values())
-print(json.dumps({'schema': 1, 'kind': os.environ['BUNDLE_KIND'], 'architecture': 'amd64',
+arch = os.environ['BUNDLE_ARCH']
+assert packages and all(row['architecture'] in ('all', arch) for row in packages.values())
+print(json.dumps({'schema': 1, 'kind': os.environ['BUNDLE_KIND'], 'architecture': arch,
     'suite': 'trixie', 'snapshot': os.environ['BUNDLE_SNAPSHOT'], 'packages': packages}, sort_keys=True, indent=2))
 PY
     cp "$work/files/package-lock.json" "/output/$kind-packages.json"
     (cd "$work/files"; sha256sum -- *.deb package-lock.json > SHA256SUMS)
     (cd "$work/files"; tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf "/output/$kind-packages.tar.gz" -- ./*.deb package-lock.json SHA256SUMS)
 }
+if [[ "$BUNDLE_ARCH" == arm64 ]]; then
+    bundle guest python3 python3-apt gpgv conntrack ethtool iptables nfs-common socat
+    exit 0
+fi
 bundle python python3 python3-apt python3-venv python3-pip ca-certificates openssh-client
 # Resolve external ELF dependencies from the actual compiled payload; compiler
 # libraries and services are not inferred from the CI installed-state database.
