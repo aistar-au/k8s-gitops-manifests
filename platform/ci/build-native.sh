@@ -5,8 +5,15 @@ umask 077
 [[ ${GITHUB_ACTIONS:-} == true && ${CI_ARCH:-} =~ ^(amd64|arm64)$ && $(id -u) == 0 ]]
 [[ -f /.dockerenv && ${CI_REVISION:-} =~ ^[a-f0-9]{40}$ ]]
 export CI_LIBVIRT_REVISION=${CI_LIBVIRT_REVISION:-}
+export CI_IMAGE_DISTRO=${CI_IMAGE_DISTRO:-debian}
+[[ "$CI_IMAGE_DISTRO" == debian || ("$CI_IMAGE_DISTRO" == ubuntu && "$CI_ARCH" == arm64) ]]
 if [[ "$CI_ARCH" == arm64 ]]; then
-    [[ -z "$CI_LIBVIRT_REVISION" && ${CI_KIT_VERSION:-} == v0.2.0 && -s /qualified-amd64/guest-packages.json ]]
+    [[ -z "$CI_LIBVIRT_REVISION" && ${CI_KIT_VERSION:-} == v0.2.0 ]]
+    if [[ "$CI_IMAGE_DISTRO" == ubuntu ]]; then
+        [[ -s /qualified-amd64/runtime-evidence.json ]]
+    else
+        [[ -s /qualified-amd64/guest-packages.json ]]
+    fi
     export CI_GUEST_PACKAGES=/output/guest-packages.tar.gz
 elif [[ -n "$CI_LIBVIRT_REVISION" ]]; then
     [[ "$CI_LIBVIRT_REVISION" =~ ^[a-f0-9]{40}$ && -s /qualified-libvirt/guest-packages.tar.gz ]]
@@ -65,6 +72,8 @@ else:
                   if not name.startswith('libvirt') and name != 'ifupdown2'})
     roots['apparmor'] = lock['build_packages']['libapparmor-dev']
 roots['age'] = lock['packages']['age']
+if os.environ['CI_IMAGE_DISTRO'] == 'ubuntu':
+    roots['gpgv'] = lock['debian_kvm']['guest']['gpgv']
 for name, version in sorted(roots.items()):
     print(name + '=' + version)
 PY
@@ -101,7 +110,9 @@ PY
     printf '%s\n' 'KIT_PHASE Sign the completed libvirt bundle'
     seal /output/libvirt
 }
-if [[ "$CI_ARCH" == arm64 ]]; then
+if [[ "$CI_IMAGE_DISTRO" == ubuntu ]]; then
+    printf '%s\n' 'KIT_PHASE Ubuntu guest packages will be installed from the locked signed Ubuntu snapshot'
+elif [[ "$CI_ARCH" == arm64 ]]; then
     printf '%s\n' 'KIT_PHASE Resolve native ARM64 guest package closure'
     bash ci/package-bundles.sh
     jq -n --slurpfile a /qualified-amd64/guest-packages.json --slurpfile b /output/guest-packages.json '
@@ -134,10 +145,12 @@ mkdir -m 700 "$CI_BACKUP_EVIDENCE"
 /build/controller/bin/ansible-playbook -i localhost, tests/ci/backup-verify.yaml
 mkdir -m 0700 /output/runtime
 cp "$CI_BACKUP_EVIDENCE/result.json" /output/runtime/backup-restore.json
-export CI_IMAGE_WORK CI_IMAGE_DISTRO=debian CI_IMAGE_ARCH="$CI_ARCH"
+export CI_IMAGE_WORK CI_IMAGE_DISTRO CI_IMAGE_ARCH="$CI_ARCH"
 export CI_ARTIFACT_FILENAME="runtime-debian13-$CI_ARCH.qcow2"
 if [[ "$CI_ARCH" == arm64 ]]; then
-    CI_ARTIFACT_FILENAME="kit-$CI_KIT_VERSION-debian13-arm64.qcow2"
+    variant=debian13
+    if [[ "$CI_IMAGE_DISTRO" == ubuntu ]]; then variant=ubuntu2604; fi
+    CI_ARTIFACT_FILENAME="kit-$CI_KIT_VERSION-$variant-arm64.qcow2"
 fi
 CI_IMAGE_WORK=$(mktemp -d "$RUNNER_TEMP/homelab-image.XXXXXXXX")
 printf '%s\n' 'KIT_PHASE Bake and independently boot the runtime image'
@@ -145,12 +158,27 @@ printf '%s\n' 'KIT_PHASE Bake and independently boot the runtime image'
 /build/controller/bin/ansible-playbook -i localhost, tests/ci/runtime-factory.yaml --syntax-check
 /build/controller/bin/ansible-playbook -i localhost, tests/ci/runtime-factory.yaml
 if [[ "$CI_ARCH" == arm64 ]]; then
-    mv /output/guest-packages.json /output/guest-packages.tar.gz /output/package-parity.json /output/runtime/
+    if [[ "$CI_IMAGE_DISTRO" == ubuntu ]]; then
+        jq -n --slurpfile a /qualified-amd64/runtime-evidence.json --slurpfile b /output/runtime/runtime-evidence.json '
+          def byname: map({key:(.name|sub(":(amd64|arm64)$";"")),value:.}) | from_entries;
+          $a[0] as $x | $b[0] as $y |
+          ($x.packages|byname) as $xp | ($y.packages|byname) as $yp |
+          {amd64_revision:$x.source_revision,arm64_revision:$y.source_revision,
+           amd64_snapshot:$x.apt_snapshot,arm64_snapshot:$y.apt_snapshot,
+           amd64_roots:$x.locked_guest_package_roots,arm64_roots:$y.locked_guest_package_roots,
+           common:[($xp|keys[]) as $k | select($yp[$k] != null) |
+             {package:$k,amd64:$xp[$k].version,arm64:$yp[$k].version}],
+           amd64_only:(($xp|keys) - ($yp|keys)),arm64_only:(($yp|keys) - ($xp|keys))}
+        ' > /output/runtime/package-parity.json
+        jq -e '.amd64_snapshot == .arm64_snapshot and .amd64_roots == .arm64_roots and (.common|length > 0)' /output/runtime/package-parity.json >/dev/null
+    else
+        mv /output/guest-packages.json /output/guest-packages.tar.gz /output/package-parity.json /output/runtime/
+    fi
     qemu-img convert -f qcow2 -O raw -S 4k "/output/runtime/$CI_ARTIFACT_FILENAME" "$CI_IMAGE_WORK/tart-disk.raw"
     qemu-img compare -f qcow2 -F raw "/output/runtime/$CI_ARTIFACT_FILENAME" "$CI_IMAGE_WORK/tart-disk.raw"
     rm -- "$CI_IMAGE_WORK/tart-disk.raw"
     printf '%s\n' 'QCOW2 to sparse raw conversion and virtual disk comparison: PASS. Native Tart boot: NOT_TESTED.' > /output/runtime/tart-disk-conversion.txt
 fi
-printf '%s\n' "The sealed Debian $CI_ARCH image and independent clone booted under TCG with the common runtime. Native KVM, Tart, OCI preloading and physical-site workloads were not tested." > /output/runtime/scope
+printf '%s\n' "The sealed $CI_IMAGE_DISTRO $CI_ARCH image and independent clone booted under TCG with the common runtime. Native KVM, Tart, OCI preloading and physical-site workloads were not tested." > /output/runtime/scope
 printf '%s\n' 'KIT_PHASE Sign the independently booted runtime image'
 seal /output/runtime

@@ -1932,8 +1932,10 @@
       "source_blob_sha1": "e3f30ba20e3ecaa7fe676d953494582bee7eb255",
       "path": "ansible/roles/kvm_guest/tasks/define.yml",
       "classification": "reusable-source",
-      "transforms": [],
-      "sha256": "ca2559197750993ad4b54d31eec3b2469d6a11ac702d817d905950c7d7b2a5ec",
+      "transforms": [
+        "reuse explicit fail-closed GPG verification from qualified Ubuntu manufacturing revision d808f5b"
+      ],
+      "sha256": "32f5317c4126c7353b4e007e0738f9b35f9fc459c0428b8a92b33d44d2f0ed3a",
       "validation": [
         "yaml-parse",
         "ansible-syntax-if-playbook-or-task"
@@ -3960,9 +3962,10 @@
       "classification": "test-source",
       "transforms": [
         "allow exact pinned disposable Debian CI container root",
-        "isolate fixture inputs from the reused image task variables"
+        "isolate fixture inputs from the reused image task variables",
+        "reuse explicit fail-closed GPG verification from qualified Ubuntu manufacturing revision d808f5b"
       ],
-      "sha256": "7403035f3e4368b9a0adf09c423b2cc1be4802dbe6b801b5906bac1d26f0f3f7",
+      "sha256": "98a46e919e81e95361a8f4b2f6afbae7a5cc7cfb38e6926dc147dd9c9e21f8a1",
       "validation": [
         "yaml-parse",
         "ansible-syntax-if-playbook-or-task"
@@ -4957,7 +4960,7 @@
     },
     {
       "path": "ci/build-native.sh",
-      "sha256": "24a6f21c324fa4561e302dace9183c3d942a171dec668400b5b6ac85b213944f",
+      "sha256": "e2f6d710ec812bc3ed032fae16b4bd9de64417a2e1718c89dad5b3f15ea30e70",
       "classification": "public-ci-manufacturing"
     },
     {
@@ -5007,7 +5010,7 @@
     },
     {
       "path": "tests/ci/runtime-factory.yaml",
-      "sha256": "63bcdb474482ea3c7e5caefc176d9a3b9142c6964c40dbf291bd1586aca98c1f",
+      "sha256": "c7becb94318e5de68c65a015d5cfc3d0ac5d11ddcf60b0740dbe22dd6fcaf61e",
       "classification": "public-ci-manufacturing"
     }
   ],

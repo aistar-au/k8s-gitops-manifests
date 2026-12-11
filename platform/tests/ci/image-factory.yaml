@@ -70,6 +70,13 @@
           | rejectattr('key', 'in', ['owner', 'group']) | items2dict }}"
     - name: Acquire upstream image and verify the locked Ubuntu signature where applicable
       ansible.builtin.include_tasks: "{{ image_work }}/download.yaml"
+    - name: Require an actual successful GPG verification for the Ubuntu evidence
+      ansible.builtin.assert:
+        that:
+          - gpgv_verify is defined
+          - gpgv_verify.rc == 0
+          - gpgv_verify.stdout_lines | select('search', 'VALIDSIG ' + image_pin.signer_fingerprint + ' ') | list | length == 1
+      when: fixture_distro == 'ubuntu'
     - name: Re-read the pinned digest
       ansible.builtin.stat:
         path: "{{ base }}"
@@ -127,6 +134,8 @@
           'upstream': image_pin.url, 'digest_algorithm': algo, 'upstream_digest': digest,
           'qemu_img': qemu_version.stdout, 'ansible': ansible_version.full,
           'source_signature': 'VERIFIED' if fixture_distro == 'ubuntu' else 'NOT_TESTED',
+          'signer_fingerprint': image_pin.signer_fingerprint if fixture_distro == 'ubuntu' else none,
+          'gpg_status': gpgv_verify.stdout_lines if fixture_distro == 'ubuntu' else [],
           'qcow2_check': 'PASS', 'virtual_content_compare': 'PASS',
           'kvm_device_present': kvm_device.stat.exists, 'boot_ssh': 'NOT_TESTED',
           'guest_configuration': 'NOT_TESTED', 'release_promotion': 'NOT_TESTED'} | to_nice_json }}\n"
