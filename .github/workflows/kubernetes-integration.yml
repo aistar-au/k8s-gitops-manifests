@@ -9,6 +9,7 @@ on:
       - 'tests/fixtures/ci-flux/**'
       - 'kubernetes/**'
       - 'tests/kubernetes/roots.yaml'
+      - 'tests/kubernetes/retained-admission.sh'
       - 'k8s-yaml-manifest-init/manifests/upstream/**'
       - 'kvm/*.lock.json'
   pull_request:
@@ -18,6 +19,7 @@ on:
       - 'tests/fixtures/ci-flux/**'
       - 'kubernetes/**'
       - 'tests/kubernetes/roots.yaml'
+      - 'tests/kubernetes/retained-admission.sh'
       - 'k8s-yaml-manifest-init/manifests/upstream/**'
       - 'kvm/*.lock.json'
   workflow_dispatch:
@@ -217,7 +219,9 @@ jobs:
               -f "$RUNNER_TEMP/admission/$label.yaml" > "$CI_EVIDENCE/admission-$label.txt"
           done < "$CI_EVIDENCE/admitted-roots.txt"
       - name: Check retained volume admission through the same Flux source
-        run: bash tests/kubernetes/retained-admission.sh
+        run: |
+          set -euo pipefail
+          bash tests/kubernetes/retained-admission.sh | tee "$CI_EVIDENCE/retained-admission.txt"
       - name: Issue disposable example certificates without ACME or private credentials
         id: certificates
         run: |
