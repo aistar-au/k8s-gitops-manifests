@@ -85,7 +85,7 @@ probe_admission() {
 }
 require_denial() {
   local outcome
-  if outcome=$(probe_admission "$1" 2>&1); then echo "Unexpected acceptance $outcome"; return 1; fi
+  if outcome=$(probe_admission "$1" 2>&1); then echo "Expected $2, received $outcome"; return 1; fi
   if [[ $outcome != *"$2"* ]]; then echo "$outcome"; return 1; fi
   echo "Refusal verified $2"
 }
@@ -99,11 +99,23 @@ writer=$(jq -c --arg image "$writer_image" '.spec.volumes[0].persistentVolumeCla
   securityContext:{runAsUser:1000,allowPrivilegeEscalation:false},volumeMounts:[{name:"retained",mountPath:"/downloads/retained"},{name:"defaults",mountPath:"/defaults",readOnly:true}]}' <<< "$reader")
 deployment=$(jq -c '{apiVersion:"apps/v1",kind:"Deployment",metadata:{namespace:"kit-apps",name:"transmission"},
   spec:{selector:{matchLabels:{app:"transmission"}},template:{metadata:{labels:{app:"transmission"}},spec:.spec}}}' <<< "$writer")
+# Observed generation alone cannot establish admission cache propagation.
+for attempt in {1..30}; do
+  if response=$(probe_admission "$writer" 2>&1); then
+    echo "Waiting for writer denial ($attempt)"
+    sleep 1
+  elif [[ "$response" == *ACV_RETAINED_ACCESS_DENIED* ]]; then
+    break
+  else
+    echo "$response"
+    exit 1
+  fi
+done
+require_denial "$writer" ACV_RETAINED_ACCESS_DENIED
 probe_admission "$reader"
 require_denial "$(jq -c '.spec.containers[0].volumeMounts[0].readOnly=false' <<< "$reader")" RETAINED_MOUNT_DENIED
 require_denial "$(jq -c '.spec.template.spec.volumes[1].configMap.name="imitation"' <<< "$deployment")" RETAINED_TEMPLATE_DENIED
 probe_admission "$deployment"
-require_denial "$writer" ACV_RETAINED_ACCESS_DENIED
 require_denial "$(jq -c '.metadata.name="impostor"' <<< "$deployment")" ACV_RETAINED_ACCESS_DENIED
 require_denial "$(jq -c '.metadata.labels={"app":"transmission"} | .metadata.ownerReferences=[{apiVersion:"apps/v1",kind:"ReplicaSet",name:"transmission-copy",uid:"12345678-1234-1234-1234-123456789012",controller:true}]' <<< "$writer")" ACV_RETAINED_ACCESS_DENIED
 require_denial "$(jq -c '.spec.volumes[0].persistentVolumeClaim.readOnly=false' <<< "$reader")" RETAINED_READER_DENIED
@@ -125,7 +137,10 @@ apply_consumers() {
 }
 wait_consumers() {
   for app in transmission media-static; do
-    "${apps[@]}" rollout status deployment/"$app" --timeout=150s
+    if ! "${apps[@]}" rollout status deployment/"$app" --timeout=150s; then
+      "${apps[@]}" get events --sort-by=.metadata.creationTimestamp | tail -25
+      return 1
+    fi
   done
 }
 access_check() {
