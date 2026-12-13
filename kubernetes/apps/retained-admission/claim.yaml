@@ -1,0 +1,35 @@
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: acv-retained-claim
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: ["persistentvolumeclaims"]
+  matchConditions:
+  - name: retained
+    expression: >-
+      (request.namespace == 'kit-apps' && object.metadata.name in
+      ['retained-shared-downloads','retained-shared-published']) || (has(object.spec.volumeName) &&
+      object.spec.volumeName in ['${retained_writer_pv}','${retained_reader_pv}'])
+  validations:
+  - message: RETAINED_CLAIM_DENIED
+    expression: >-
+      request.namespace == 'kit-apps' && has(object.spec.volumeName) && object.spec.storageClassName ==
+      '' && ((object.metadata.name == 'retained-shared-downloads' && object.spec.volumeName ==
+      '${retained_writer_pv}' && object.spec.accessModes == ['ReadWriteMany']) || (object.metadata.name
+      == 'retained-shared-published' && object.spec.volumeName == '${retained_reader_pv}' &&
+      object.spec.accessModes == ['ReadOnlyMany']))
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: acv-retained-claim
+spec:
+  policyName: acv-retained-claim
+  validationActions: [Deny]

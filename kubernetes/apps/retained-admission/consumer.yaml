@@ -1,0 +1,70 @@
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: acv-retained-consumer
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: ["pods","pods/ephemeralcontainers"]
+    - apiGroups: ["apps"]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: ["replicasets","deployments"]
+  matchConditions:
+  - name: retained
+    expression: >-
+      has((request.resource.resource == 'pods' ? object.spec : object.spec.template.spec).volumes) &&
+      (request.resource.resource == 'pods' ? object.spec : object.spec.template.spec).volumes.exists(v,
+      (has(v.nfs) && (v.nfs.server in ['${retained_server}', '${retained_address}'] || v.nfs.path in
+      ['/library/shared', '/completed/shared'])) || (request.namespace == 'kit-apps' &&
+      has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName in
+      ['retained-shared-downloads','retained-shared-published']))
+  variables:
+  - name: work
+    expression: >-
+      (request.resource.resource == 'pods' ? object.spec : object.spec.template.spec)
+  - name: writer
+    expression: >-
+      variables.work.volumes.exists(v, has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName
+      == 'retained-shared-downloads')
+  validations:
+  - message: RETAINED_INLINE_DENIED
+    expression: >-
+      variables.work.volumes.all(v, !has(v.nfs))
+  - message: RETAINED_READER_DENIED
+    expression: >-
+      variables.work.volumes.all(v, !has(v.persistentVolumeClaim) || v.persistentVolumeClaim.claimName
+      != 'retained-shared-published' || (has(v.persistentVolumeClaim.readOnly) &&
+      v.persistentVolumeClaim.readOnly))
+  - message: ACV_RETAINED_ACCESS_DENIED
+    expression: >-
+      !variables.writer || (request.resource.resource == 'pods' ? request.userInfo.username ==
+      'system:serviceaccount:kube-system:replicaset-controller' &&
+      object.metadata.ownerReferences.exists(o, o.controller && o.kind == 'ReplicaSet' &&
+      o.name.startsWith('transmission-')) : request.resource.resource == 'replicasets' ?
+      request.userInfo.username == 'system:serviceaccount:kube-system:deployment-controller' &&
+      object.metadata.ownerReferences.exists(o, o.controller && o.kind == 'Deployment' && o.name ==
+      'transmission') : object.metadata.name == 'transmission' && request.userInfo.username ==
+      'kubernetes-admin')
+  - message: RETAINED_TEMPLATE_DENIED
+    expression: >-
+      !variables.writer || (size(variables.work.containers) == 1 && !has(variables.work.initContainers)
+      && !has(variables.work.ephemeralContainers) && variables.work.volumes.all(v,
+      !has(v.persistentVolumeClaim) || v.persistentVolumeClaim.claimName != 'retained-shared-downloads'
+      || v.name == 'retained') && variables.work.containers.all(c, c.name == 'transmission' && c.image
+      == '${transmission_image}' && c.command == ['/bin/sh','/defaults/start.sh'] && !has(c.args) &&
+      c.securityContext.runAsUser == 1000 && !c.securityContext.allowPrivilegeEscalation &&
+      c.volumeMounts.exists(m, m.name == 'retained' && m.mountPath == '/downloads/retained')))
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: acv-retained-consumer
+spec:
+  policyName: acv-retained-consumer
+  validationActions: [Deny]

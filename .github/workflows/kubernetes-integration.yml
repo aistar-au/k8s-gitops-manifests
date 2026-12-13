@@ -216,6 +216,8 @@ jobs:
             kubectl apply --server-side --dry-run=server --force-conflicts --field-manager=ci-crd \
               -f "$RUNNER_TEMP/admission/$label.yaml" > "$CI_EVIDENCE/admission-$label.txt"
           done < "$CI_EVIDENCE/admitted-roots.txt"
+      - name: Check retained volume admission through the same Flux source
+        run: bash tests/kubernetes/retained-admission.sh
       - name: Issue disposable example certificates without ACME or private credentials
         id: certificates
         run: |

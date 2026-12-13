@@ -7,6 +7,8 @@ roots:
   scope: reusable-root
 - path: kubernetes/apps/monitoring
   scope: reusable-root
+- path: kubernetes/apps/retained-admission
+  scope: reusable-root
 - path: kubernetes/apps/routes
   scope: reusable-root
 - path: kubernetes/apps/static-media

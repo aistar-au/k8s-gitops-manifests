@@ -196,6 +196,44 @@
       ]
     },
     {
+      "path": "kubernetes/apps/retained-admission/claim.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/apps/retained-admission/consumer.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/apps/retained-admission/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/apps/retained-admission/volume.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
       "path": "kubernetes/apps/routes/httproutes.yaml",
       "category": "kubernetes-resource",
       "checks": [
