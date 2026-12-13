@@ -18,24 +18,27 @@ spec:
   matchConditions:
   - name: retained
     expression: >-
-      has((request.resource.resource == 'pods' ? object.spec : object.spec.template.spec).volumes) &&
-      (request.resource.resource == 'pods' ? object.spec : object.spec.template.spec).volumes.exists(v,
-      (has(v.nfs) && (v.nfs.server in ['${retained_server}', '${retained_address}'] || v.nfs.path in
-      ['/library/shared', '/completed/shared'])) || (request.namespace == 'kit-apps' &&
-      has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName in
-      ['retained-shared-downloads','retained-shared-published']))
+      (request.namespace == 'kit-apps' && request.resource.resource == 'deployments' &&
+      object.metadata.name == 'transmission') || (has((request.resource.resource == 'pods' ? object.spec
+      : object.spec.template.spec).volumes) && (request.resource.resource == 'pods' ? object.spec :
+      object.spec.template.spec).volumes.exists(v, (has(v.csi) && v.csi.driver == 'nfs.csi.k8s.io' &&
+      has(v.csi.volumeAttributes) && 'server' in v.csi.volumeAttributes && v.csi.volumeAttributes.server
+      in ['${retained_server}', '${retained_address}']) || (has(v.nfs) && (v.nfs.server in
+      ['${retained_server}', '${retained_address}'] || v.nfs.path in ['/library/shared',
+      '/completed/shared'])) || (request.namespace == 'kit-apps' && has(v.persistentVolumeClaim) &&
+      v.persistentVolumeClaim.claimName in ['retained-shared-downloads','retained-shared-published'])))
   variables:
   - name: work
     expression: >-
       (request.resource.resource == 'pods' ? object.spec : object.spec.template.spec)
   - name: writer
     expression: >-
-      variables.work.volumes.exists(v, has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName
-      == 'retained-shared-downloads')
+      has(variables.work.volumes) && variables.work.volumes.exists(v, has(v.persistentVolumeClaim) &&
+      v.persistentVolumeClaim.claimName == 'retained-shared-downloads')
   validations:
   - message: RETAINED_INLINE_DENIED
     expression: >-
-      variables.work.volumes.all(v, !has(v.nfs))
+      variables.work.volumes.all(v, !has(v.nfs) && (!has(v.csi) || v.csi.driver != 'nfs.csi.k8s.io'))
   - message: RETAINED_READER_DENIED
     expression: >-
       variables.work.volumes.all(v, !has(v.persistentVolumeClaim) || v.persistentVolumeClaim.claimName
@@ -43,23 +46,37 @@ spec:
       v.persistentVolumeClaim.readOnly))
   - message: ACV_RETAINED_ACCESS_DENIED
     expression: >-
-      !variables.writer || (request.resource.resource == 'pods' ? request.userInfo.username ==
+      (!variables.writer && !(request.resource.resource == 'deployments' && object.metadata.name ==
+      'transmission')) || (request.resource.resource == 'pods' ? request.userInfo.username ==
       'system:serviceaccount:kube-system:replicaset-controller' &&
       object.metadata.ownerReferences.exists(o, o.controller && o.kind == 'ReplicaSet' &&
       o.name.startsWith('transmission-')) : request.resource.resource == 'replicasets' ?
       request.userInfo.username == 'system:serviceaccount:kube-system:deployment-controller' &&
       object.metadata.ownerReferences.exists(o, o.controller && o.kind == 'Deployment' && o.name ==
-      'transmission') : object.metadata.name == 'transmission' && request.userInfo.username ==
-      'kubernetes-admin')
+      'transmission') : object.metadata.name == 'transmission' &&
+      authorizer.group('admissionregistration.k8s.io').resource('validatingadmissionpolicies').name('acv-retained-consumer').check('update').allowed())
   - message: RETAINED_TEMPLATE_DENIED
     expression: >-
-      !variables.writer || (size(variables.work.containers) == 1 && !has(variables.work.initContainers)
-      && !has(variables.work.ephemeralContainers) && variables.work.volumes.all(v,
+      !variables.writer || (has(variables.work.automountServiceAccountToken) &&
+      !variables.work.automountServiceAccountToken && size(variables.work.containers) == 1 &&
+      variables.work.volumes.exists(v, v.name == 'defaults' && has(v.configMap) && v.configMap.name ==
+      'transmission-defaults') && !has(variables.work.initContainers) &&
+      !has(variables.work.ephemeralContainers) && variables.work.volumes.all(v,
       !has(v.persistentVolumeClaim) || v.persistentVolumeClaim.claimName != 'retained-shared-downloads'
       || v.name == 'retained') && variables.work.containers.all(c, c.name == 'transmission' && c.image
       == '${transmission_image}' && c.command == ['/bin/sh','/defaults/start.sh'] && !has(c.args) &&
       c.securityContext.runAsUser == 1000 && !c.securityContext.allowPrivilegeEscalation &&
-      c.volumeMounts.exists(m, m.name == 'retained' && m.mountPath == '/downloads/retained')))
+      c.volumeMounts.exists(m, m.name == 'defaults' && m.mountPath == '/defaults' && m.readOnly &&
+      !has(m.subPath) && !has(m.subPathExpr)) && c.volumeMounts.exists(m, m.name == 'retained' &&
+      m.mountPath == '/downloads/retained')))
+  - message: RETAINED_MOUNT_DENIED
+    expression: >-
+      variables.writer || variables.work.volumes.all(v, !has(v.persistentVolumeClaim) ||
+      v.persistentVolumeClaim.claimName != 'retained-shared-published' || (variables.work.containers +
+      (has(variables.work.initContainers) ? variables.work.initContainers : []) +
+      (has(variables.work.ephemeralContainers) ? variables.work.ephemeralContainers : [])).all(c,
+      !has(c.volumeMounts) || c.volumeMounts.all(m, m.name != v.name || (has(m.readOnly) &&
+      m.readOnly))))
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

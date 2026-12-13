@@ -3,6 +3,25 @@
 set -euo pipefail
 test "$(kubectl config current-context)" = kind-homelab-ci
 test "$CI_CLUSTER" = homelab-ci
+# Check effective authorization and the running identities without adding grants.
+kubectl auth whoami -o json | jq -r '.status.userInfo.username'
+kubectl auth can-i update validatingadmissionpolicies.admissionregistration.k8s.io/acv-retained-consumer
+kubectl -n kube-system get pods -l component=kube-controller-manager -o json |
+  jq -e '.items | length > 0 and all(.[]; .spec.containers[0].command | index("--use-service-account-credentials=true") != null)'
+for controller in deployment-controller replicaset-controller; do
+  kubectl get clusterrolebinding "system:controller:$controller" -o json |
+    jq -er --arg name "$controller" '.subjects[] | select(.kind=="ServiceAccount" and .namespace=="kube-system" and .name==$name) | .name'
+done
+for controller in source-controller kustomize-controller; do
+  kubectl -n flux-system get deployment "$controller" -o json |
+    jq -er --arg name "$controller" '.spec.template.spec.serviceAccountName | select(.==$name)'
+done
+kubectl auth can-i update validatingadmissionpolicies.admissionregistration.k8s.io/acv-retained-consumer \
+  --as=system:serviceaccount:flux-system:kustomize-controller
+for resource in deployments.apps/transmission configmaps/transmission-defaults persistentvolumeclaims/retained-shared-downloads; do
+  if answer=$(kubectl -n kit-apps auth can-i update "$resource" --as=system:serviceaccount:kit-apps:default); then exit 1; fi
+  test "$answer" = no
+done
 # Two disposable, prebound claims share a directory on the existing kind node.
 # No NFS daemon or additional runtime is needed to exercise volume permissions.
 writer_image=$(jq -er '.applications[] | select(.name=="transmission") | .image' kubernetes/images.lock.json)
@@ -75,11 +94,14 @@ reader=$(jq -nc '{apiVersion:"v1",kind:"Pod",metadata:{namespace:"kit-apps",name
   volumeMounts:[{name:"retained",mountPath:"/media",readOnly:true}]}],
   volumes:[{name:"retained",persistentVolumeClaim:{claimName:"retained-shared-published",readOnly:true}}]}}')
 writer=$(jq -c --arg image "$writer_image" '.spec.volumes[0].persistentVolumeClaim={claimName:"retained-shared-downloads"} |
+  .spec.volumes += [{name:"defaults",configMap:{name:"transmission-defaults"}}] |
   .spec.containers[0]={name:"transmission",image:$image,command:["/bin/sh","/defaults/start.sh"],
-  securityContext:{runAsUser:1000,allowPrivilegeEscalation:false},volumeMounts:[{name:"retained",mountPath:"/downloads/retained"}]}' <<< "$reader")
+  securityContext:{runAsUser:1000,allowPrivilegeEscalation:false},volumeMounts:[{name:"retained",mountPath:"/downloads/retained"},{name:"defaults",mountPath:"/defaults",readOnly:true}]}' <<< "$reader")
 deployment=$(jq -c '{apiVersion:"apps/v1",kind:"Deployment",metadata:{namespace:"kit-apps",name:"transmission"},
   spec:{selector:{matchLabels:{app:"transmission"}},template:{metadata:{labels:{app:"transmission"}},spec:.spec}}}' <<< "$writer")
 probe_admission "$reader"
+require_denial "$(jq -c '.spec.containers[0].volumeMounts[0].readOnly=false' <<< "$reader")" RETAINED_MOUNT_DENIED
+require_denial "$(jq -c '.spec.template.spec.volumes[1].configMap.name="imitation"' <<< "$deployment")" RETAINED_TEMPLATE_DENIED
 probe_admission "$deployment"
 require_denial "$writer" ACV_RETAINED_ACCESS_DENIED
 require_denial "$(jq -c '.metadata.name="impostor"' <<< "$deployment")" ACV_RETAINED_ACCESS_DENIED
@@ -91,9 +113,7 @@ require_denial '{"apiVersion":"v1","kind":"PersistentVolume","metadata":{"name":
 require_denial '{"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{"namespace":"kit-apps","name":"alternate"},"spec":{"volumeName":"ci-writer","accessModes":["ReadWriteMany"],"resources":{"requests":{"storage":"1Gi"}}}}' RETAINED_CLAIM_DENIED
 # Reuse the pinned application images. Only the two authorized Deployments persist.
 "${apps[@]}" create configmap transmission-defaults --from-literal=start.sh='exec transmission-daemon -f -g /tmp/config -w /downloads/retained'
-writer_workload=$(jq -c '
-  .spec.template.spec.volumes += [{name:"defaults",configMap:{name:"transmission-defaults"}}] |
-  .spec.template.spec.containers[0].volumeMounts += [{name:"defaults",mountPath:"/defaults",readOnly:true}]' <<< "$deployment")
+writer_workload=$deployment
 reader_workload=$(jq -c --arg image "$reader_image" '
   .spec.containers[0].image=$image | .spec.containers[0].name="media-static" |
   {apiVersion:"apps/v1",kind:"Deployment",metadata:{namespace:"kit-apps",name:"media-static"},
