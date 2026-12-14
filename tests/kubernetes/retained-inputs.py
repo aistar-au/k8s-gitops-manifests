@@ -6,7 +6,6 @@ values = {
     'APPLICATION_WORKER': 'debian-lab-w1.debian.internal',
     'LAN_CIDR': '10.20.0.0/20',
     'retained_server': 'nfs.example.invalid',
-    'retained_address': '192.0.2.20',
     'retained_writer_pv': 'ci-writer',
     'retained_reader_pv': 'ci-reader',
     'transmission_image': 'example.invalid/transmission:fixture',

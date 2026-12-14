@@ -15,24 +15,27 @@ spec:
   - name: retained
     expression: >-
       object.metadata.name in ['${retained_writer_pv}','${retained_reader_pv}'] || (has(object.spec.nfs)
-      && (object.spec.nfs.server in ['${retained_server}', '${retained_address}'] ||
+      && (object.spec.nfs.server == '${retained_server}' ||
       object.spec.nfs.path in ['/library/shared', '/completed/shared'])) || (has(object.spec.csi) &&
       object.spec.csi.driver == 'nfs.csi.k8s.io' && has(object.spec.csi.volumeAttributes) && ('server'
-      in object.spec.csi.volumeAttributes && object.spec.csi.volumeAttributes.server in
-      ['${retained_server}', '${retained_address}'] || 'share' in object.spec.csi.volumeAttributes &&
+      in object.spec.csi.volumeAttributes && object.spec.csi.volumeAttributes.server ==
+      '${retained_server}' || 'share' in object.spec.csi.volumeAttributes &&
       object.spec.csi.volumeAttributes.share in ['/library/shared', '/completed/shared']))
   validations:
   - message: RETAINED_VOLUME_DENIED
     expression: >-
       has(object.spec.nfs) && has(object.spec.claimRef) && object.spec.claimRef.namespace == 'kit-apps'
-      && object.spec.nfs.server == '${retained_server}' && 'nfsvers=4.2' in object.spec.mountOptions &&
-      'addr=${retained_address}' in object.spec.mountOptions && ((object.metadata.name ==
+      && object.spec.nfs.server == '${retained_server}' &&
+      object.spec.persistentVolumeReclaimPolicy == 'Retain' && (!has(object.spec.storageClassName) || object.spec.storageClassName == '') &&
+      ((object.metadata.name ==
       '${retained_writer_pv}' && object.spec.claimRef.name == 'retained-shared-downloads' &&
-      object.spec.nfs.path == '/library/shared' && 'rw' in object.spec.mountOptions) ||
+      object.spec.nfs.path == '/library/shared' && (!has(object.spec.nfs.readOnly) ||
+      !object.spec.nfs.readOnly) && object.spec.accessModes == ['ReadWriteMany'] &&
+      object.spec.mountOptions == ['rw','nfsvers=4.2','hard','timeo=600','retrans=2']) ||
       (object.metadata.name == '${retained_reader_pv}' && object.spec.claimRef.name ==
       'retained-shared-published' && object.spec.nfs.path == '/completed/shared' &&
-      object.spec.nfs.readOnly && 'ro' in object.spec.mountOptions && !('rw' in
-      object.spec.mountOptions)))
+      object.spec.nfs.readOnly && object.spec.accessModes == ['ReadOnlyMany'] &&
+      object.spec.mountOptions == ['ro','nfsvers=4.2','hard','timeo=600','retrans=2']))
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

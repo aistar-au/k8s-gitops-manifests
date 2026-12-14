@@ -25,9 +25,10 @@ spec:
       object.metadata.name == 'transmission') || (has((request.resource.resource == 'pods' ? object.spec
       : object.spec.template.spec).volumes) && (request.resource.resource == 'pods' ? object.spec :
       object.spec.template.spec).volumes.exists(v, (has(v.csi) && v.csi.driver == 'nfs.csi.k8s.io' &&
-      has(v.csi.volumeAttributes) && 'server' in v.csi.volumeAttributes && v.csi.volumeAttributes.server
-      in ['${retained_server}', '${retained_address}']) || (has(v.nfs) && (v.nfs.server in
-      ['${retained_server}', '${retained_address}'] || v.nfs.path in ['/library/shared',
+      has(v.csi.volumeAttributes) && (('server' in v.csi.volumeAttributes &&
+      v.csi.volumeAttributes.server == '${retained_server}') || ('share' in v.csi.volumeAttributes &&
+      v.csi.volumeAttributes.share in ['/library/shared','/completed/shared']))) ||
+      (has(v.nfs) && (v.nfs.server == '${retained_server}' || v.nfs.path in ['/library/shared',
       '/completed/shared'])) || (request.namespace == 'kit-apps' && has(v.persistentVolumeClaim) &&
       v.persistentVolumeClaim.claimName in ['retained-shared-downloads','retained-shared-published'])))
   variables:
