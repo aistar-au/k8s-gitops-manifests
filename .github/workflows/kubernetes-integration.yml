@@ -68,7 +68,44 @@ jobs:
       - name: Create isolated kind cluster using the upstream digest pin
         run: |
           set -euo pipefail
-          kind create cluster --name "$CI_CLUSTER" --kubeconfig "$KUBECONFIG" \
+          cat > "$RUNNER_TEMP/gc-audit.yaml" <<'AUDIT'
+          apiVersion: audit.k8s.io/v1
+          kind: Policy
+          omitStages: [RequestReceived]
+          rules:
+          - level: Request
+            namespaces: [kit-apps]
+            verbs: [patch]
+            users: ["system:serviceaccount:kube-system:generic-garbage-collector"]
+            resources: [{group: apps, resources: [replicasets, deployments]}]
+          - level: None
+          AUDIT
+          cat > "$RUNNER_TEMP/gc-kind.yaml" <<KIND
+          apiVersion: kind.x-k8s.io/v1alpha4
+          kind: Cluster
+          nodes:
+          - role: control-plane
+            extraMounts:
+            - hostPath: "$RUNNER_TEMP/gc-audit.yaml"
+              containerPath: /etc/gc-audit.yaml
+              readOnly: true
+            kubeadmConfigPatches:
+            - |
+              kind: ClusterConfiguration
+              apiServer:
+                extraArgs:
+                - name: audit-policy-file
+                  value: /etc/gc-audit.yaml
+                - name: audit-log-path
+                  value: "-"
+                extraVolumes:
+                - name: gc-audit
+                  hostPath: /etc/gc-audit.yaml
+                  mountPath: /etc/gc-audit.yaml
+                  readOnly: true
+                  pathType: File
+          KIND
+          kind create cluster --config "$RUNNER_TEMP/gc-kind.yaml" --name "$CI_CLUSTER" --kubeconfig "$KUBECONFIG" \
             --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5 --wait 180s
           kubectl version -o json > "$CI_EVIDENCE/kubernetes-version.json"
           git rev-parse HEAD > "$CI_EVIDENCE/revision"
