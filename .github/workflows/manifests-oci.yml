@@ -22,6 +22,7 @@ jobs:
           for root in gateway apps/routes apps/transmission domains config/tls/acme-dns01; do
             kubectl kustomize "kubernetes/$root" >/dev/null
           done
+          kubectl kustomize kubernetes/examples/retained | python -IB tests/kubernetes/retained-inputs.py >/dev/null
           for component in kubernetes/components/*; do
             dir=$(mktemp -d kubernetes/render.XXXXXXXX)
             printf 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\ncomponents:\n- ../components/%s\n' "${component##*/}" > "$dir/kustomization.yaml"

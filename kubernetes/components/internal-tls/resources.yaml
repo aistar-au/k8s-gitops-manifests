@@ -6,9 +6,11 @@ spec:
   secretName: acv-internal
   duration: 2160h
   renewBefore: 360h
-  issuerRef: {group: cert-manager.io, kind: ClusterIssuer, name: cluster-ca-issuer}
+  renewal: {policy: RenewBefore}
+  usages: [digital signature, server auth]
+  issuerRef: {group: cert-manager.io, kind: ClusterIssuer, name: application-ca-issuer}
   privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
-  dnsNames: ['media.${CLUSTER_SUFFIX}', 'transmission.${CLUSTER_SUFFIX}']
+  dnsNames: ['media.${CLUSTER_SUFFIX}', 'transmission.${CLUSTER_SUFFIX}', 'dash.${CLUSTER_SUFFIX}', 'dashboard.${CLUSTER_SUFFIX}']
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute

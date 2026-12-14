@@ -9,6 +9,7 @@ on:
       - 'tests/fixtures/ci-flux/**'
       - 'kubernetes/**'
       - 'tests/kubernetes/roots.yaml'
+      - 'tests/kubernetes/retained-admission.sh'
       - 'k8s-yaml-manifest-init/manifests/upstream/**'
       - 'kvm/*.lock.json'
   pull_request:
@@ -18,6 +19,7 @@ on:
       - 'tests/fixtures/ci-flux/**'
       - 'kubernetes/**'
       - 'tests/kubernetes/roots.yaml'
+      - 'tests/kubernetes/retained-admission.sh'
       - 'k8s-yaml-manifest-init/manifests/upstream/**'
       - 'kvm/*.lock.json'
   workflow_dispatch:
@@ -206,16 +208,26 @@ jobs:
           test "$metrics_ready" = true
           yq -r '.roots[].path' tests/kubernetes/roots.yaml | sort > "$CI_EVIDENCE/admitted-roots.txt"
           git ls-files 'kubernetes/**/kustomization.yaml' | sed 's@/kustomization.yaml$@@' | sort > "$RUNNER_TEMP/actual-roots.txt"
-          cmp "$CI_EVIDENCE/admitted-roots.txt" "$RUNNER_TEMP/actual-roots.txt"
+          yq -r '.roots[].path, .components[]' tests/kubernetes/roots.yaml | sort > "$RUNNER_TEMP/declared-roots.txt"
+          cmp "$RUNNER_TEMP/declared-roots.txt" "$RUNNER_TEMP/actual-roots.txt"
+          kubectl create namespace acv-inspection
           mkdir -p "$RUNNER_TEMP/admission"
           while IFS= read -r root; do
             label="${root//\//__}"
-            kustomize build "$root" --load-restrictor LoadRestrictionsNone > "$RUNNER_TEMP/admission/$label.yaml"
+            if [[ "$root" == kubernetes/examples/retained ]]; then
+              kustomize build "$root" | python -IB tests/kubernetes/retained-inputs.py > "$RUNNER_TEMP/admission/$label.yaml"
+            else
+              kustomize build "$root" --load-restrictor LoadRestrictionsNone > "$RUNNER_TEMP/admission/$label.yaml"
+            fi
             # Admission only: tolerate ownership of fixture-only controller flags.
             # This never changes the live object or force-applies a manifest.
             kubectl apply --server-side --dry-run=server --force-conflicts --field-manager=ci-crd \
               -f "$RUNNER_TEMP/admission/$label.yaml" > "$CI_EVIDENCE/admission-$label.txt"
           done < "$CI_EVIDENCE/admitted-roots.txt"
+      - name: Check retained volume admission through the same Flux source
+        run: |
+          set -euo pipefail
+          bash tests/kubernetes/retained-admission.sh | tee "$CI_EVIDENCE/retained-admission.txt"
       - name: Issue disposable example certificates without ACME or private credentials
         id: certificates
         run: |
@@ -238,7 +250,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$CI_EVIDENCE"
-          if command -v kind >/dev/null && kind get clusters | grep -Fxq "$CI_CLUSTER"; then
+          if command -v kind >/dev/null && grep -Fxq "$CI_CLUSTER" <<< "$(kind get clusters)"; then
             kind delete cluster --name "$CI_CLUSTER"
           fi
           rm -f -- "$KUBECONFIG"

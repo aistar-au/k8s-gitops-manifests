@@ -33,7 +33,12 @@ def main():
     matrix = read_docs(ROOT / "tests/kubernetes/roots.yaml")[0]
     paths = [r["path"] for r in matrix["roots"]]
     actual = sorted(str(p.parent.relative_to(ROOT)) for p in (ROOT / "kubernetes").rglob("kustomization.yaml"))
-    require(sorted(paths) == actual, "root inventory must cover every Kubernetes Kustomization exactly once")
+    components = matrix['components']
+    combined = ROOT / 'kubernetes/examples/retained'
+    included = read_docs(combined / 'kustomization.yaml')[0]['components']
+    require(sorted(components) == sorted(str((combined / name).resolve().relative_to(ROOT)) for name in included),
+            'the combined fixture must consume every named component')
+    require(sorted(paths + components) == actual, "root inventory must cover every Kubernetes Kustomization exactly once")
     if sys.argv[1:] == ["--list-roots"]:
         print("\n".join(paths))
         return
@@ -51,6 +56,18 @@ def main():
         if "/controllers" not in path and path != "kubernetes/examples/all":
             require(not any(d["kind"] == "Secret" for d in roots[path]), f"committed Secret in {path}")
             require(not re.search(r"\$\{[A-Z_]|@[A-Z_]+@", rendered.read_text()), f"unresolved example input in {path}")
+
+    retained = roots['kubernetes/examples/retained']
+    names = {(doc['kind'], doc['metadata']['name']) for doc in retained}
+    require(len(names) == len(retained) == 13, 'ambiguous combined manifest ownership')
+    for suffix in ('claim', 'consumer', 'volume'):
+        for kind in ('ValidatingAdmissionPolicy', 'ValidatingAdmissionPolicyBinding'):
+            require((kind, 'acv-retained-' + suffix) in names, 'retained admission layer missing')
+    cert = next(doc['spec'] for doc in retained if doc['kind'] == 'Certificate')
+    require(cert['issuerRef']['name'] == 'application-ca-issuer' and cert['privateKey']['rotationPolicy'] == 'Always',
+            'unexpected internal issuer or key rotation')
+    for route in (doc['spec'] for doc in retained if doc['kind'] == 'HTTPRoute'):
+        require(set(route['hostnames']) <= set(cert['dnsNames']), 'route lacks a certificate SAN')
 
     lock = json.loads((ROOT / "kvm/releases.lock.json").read_text())
     calico_pin, = lock["calico"].values()
