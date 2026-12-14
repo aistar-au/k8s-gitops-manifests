@@ -18,6 +18,9 @@ spec:
   matchConditions:
   - name: retained
     expression: >-
+      (request.operation == 'UPDATE' && request.namespace == 'kit-apps' &&
+      request.userInfo.username == 'system:serviceaccount:kube-system:generic-garbage-collector' &&
+      request.resource.resource == 'replicasets' && oldObject.metadata.name.startsWith('transmission-')) ||
       (request.namespace == 'kit-apps' && request.resource.resource == 'deployments' &&
       object.metadata.name == 'transmission') || (has((request.resource.resource == 'pods' ? object.spec
       : object.spec.template.spec).volumes) && (request.resource.resource == 'pods' ? object.spec :
@@ -35,6 +38,33 @@ spec:
     expression: >-
       has(variables.work.volumes) && variables.work.volumes.exists(v, has(v.persistentVolumeClaim) &&
       v.persistentVolumeClaim.claimName == 'retained-shared-downloads')
+  - name: collecting
+    expression: >-
+      request.userInfo.username == 'system:serviceaccount:kube-system:generic-garbage-collector'
+  - name: foregroundCleanup
+    expression: >-
+      variables.collecting && request.operation == 'UPDATE' && (!has(request.subResource) || request.subResource == '') &&
+      request.namespace == 'kit-apps' && request.resource.group == 'apps' &&
+      request.resource.version == 'v1' && variables.writer &&
+      oldObject != null && has(oldObject.metadata.deletionTimestamp) &&
+      object.metadata.deletionTimestamp == oldObject.metadata.deletionTimestamp &&
+      object.metadata.uid != '' && object.metadata.uid == oldObject.metadata.uid &&
+      object.metadata.resourceVersion == oldObject.metadata.resourceVersion &&
+      object.metadata.name == oldObject.metadata.name && object.spec == oldObject.spec &&
+      has(object.metadata.labels) == has(oldObject.metadata.labels) &&
+      (!has(oldObject.metadata.labels) || object.metadata.labels == oldObject.metadata.labels) &&
+      has(object.metadata.annotations) == has(oldObject.metadata.annotations) &&
+      (!has(oldObject.metadata.annotations) || object.metadata.annotations == oldObject.metadata.annotations) &&
+      oldObject.metadata.finalizers == ['foregroundDeletion'] &&
+      (!has(object.metadata.finalizers) || size(object.metadata.finalizers) == 0) &&
+      (request.resource.resource == 'replicasets' ?
+        object.metadata.name.startsWith('transmission-') &&
+        size(oldObject.metadata.ownerReferences) == 1 &&
+        object.metadata.ownerReferences == oldObject.metadata.ownerReferences &&
+        oldObject.metadata.ownerReferences.all(o, o.apiVersion == 'apps/v1' && o.kind == 'Deployment' &&
+          o.name == 'transmission' && o.uid != '' && o.controller && o.blockOwnerDeletion)
+      : request.resource.resource == 'deployments' && object.metadata.name == 'transmission' &&
+        !has(oldObject.metadata.ownerReferences) && !has(object.metadata.ownerReferences))
   validations:
   - message: RETAINED_INLINE_DENIED
     expression: >-
@@ -46,6 +76,10 @@ spec:
       v.persistentVolumeClaim.readOnly))
   - message: ACV_RETAINED_ACCESS_DENIED
     expression: >-
+      variables.collecting && (variables.writer || (request.namespace == 'kit-apps' &&
+      (request.resource.resource == 'deployments' && object.metadata.name == 'transmission' ||
+      request.resource.resource == 'replicasets' && object.metadata.name.startsWith('transmission-'))))
+      ? variables.foregroundCleanup :
       (!variables.writer && !(request.resource.resource == 'deployments' && object.metadata.name ==
       'transmission')) || (request.resource.resource == 'pods' ? request.userInfo.username ==
       'system:serviceaccount:kube-system:replicaset-controller' &&

@@ -8,7 +8,7 @@ kubectl auth whoami -o json | jq -r '.status.userInfo.username'
 kubectl auth can-i update validatingadmissionpolicies.admissionregistration.k8s.io/acv-retained-consumer
 kubectl -n kube-system get pods -l component=kube-controller-manager -o json |
   jq -e '.items | length > 0 and all(.[]; .spec.containers[0].command | index("--use-service-account-credentials=true") != null)'
-for controller in deployment-controller replicaset-controller; do
+for controller in deployment-controller replicaset-controller generic-garbage-collector; do
   kubectl get clusterrolebinding "system:controller:$controller" -o json |
     jq -er --arg name "$controller" '.subjects[] | select(.kind=="ServiceAccount" and .namespace=="kube-system" and .name==$name) | .name'
 done
@@ -177,3 +177,41 @@ wait_consumers
 test "$before" = "$(identities)"
 "${apps[@]}" exec deployment/transmission -- /bin/sh -ec 'rm /downloads/retained/probe && test ! -e /downloads/retained/probe'
 echo "Recreation, unchanged repeat and cleanup passed"
+# Bind the whole foreground chain before the API server accepts deletion.
+gc=system:serviceaccount:kube-system:generic-garbage-collector
+deploy_uid=$("${apps[@]}" get deployment transmission -o json | jq -er '.metadata.uid')
+replica=$("${apps[@]}" get rs -l app=transmission -o json | jq -ec --arg uid "$deploy_uid" '
+  .items | select(length==1) | .[0] |
+  select(.metadata.ownerReferences | length==1 and .[0].uid==$uid and .[0].controller and .[0].blockOwnerDeletion)')
+rs_name=$(jq -er '.metadata.name' <<< "$replica")
+rs_uid=$(jq -er '.metadata.uid' <<< "$replica")
+pod=$("${apps[@]}" get pods -l app=transmission -o json | jq -er --arg uid "$rs_uid" '
+  .items | select(length==1) | .[0] |
+  select(.metadata.ownerReferences | length==1 and .[0].uid==$uid and .[0].controller) | .metadata.name')
+deny_update() {
+  local response
+  if response=$("${apps[@]}" patch "rs/$rs_name" --type=merge --dry-run=server -p "$1" "${@:2}" 2>&1); then
+    echo "Unexpected ReplicaSet mutation admission"
+    return 1
+  fi
+  [[ "$response" == *ACV_RETAINED_ACCESS_DENIED* ]] || { echo "$response"; return 1; }
+  echo "ReplicaSet mutation denied"
+}
+deny_update '{"metadata":{"labels":{"unrelated":"true"}}}'
+deny_update '{"metadata":{"annotations":{"unrelated":"true"}}}' --as="$gc"
+deny_update '{"spec":{"replicas":2}}' --as="$gc"
+deny_update '{"metadata":{"ownerReferences":[]}}' --as="$gc"
+"${apps[@]}" delete deployment transmission --cascade=foreground --wait=true --timeout=150s
+test -z "$("${apps[@]}" get deployment/transmission "rs/$rs_name" "pod/$pod" --ignore-not-found -o name)"
+test -z "$("${apps[@]}" get rs,pods -l app=transmission -o name)"
+kubectl -n kube-system logs "kube-apiserver-$node" | jq -Rscer --arg gc "$gc" --arg rs "$rs_name" '
+  [split("\n")[] | fromjson? | select(.stage=="ResponseComplete" and .verb=="patch"
+    and .user.username==$gc and .impersonatedUser==null and .objectRef.namespace=="kit-apps"
+    and .responseStatus.code==200 and .requestObject.metadata.resourceVersion!=null
+    and (.requestObject|keys)==["metadata"]
+    and (.requestObject.metadata|keys)==["finalizers","resourceVersion"]
+    and (.requestObject.metadata.finalizers // [])==[])
+    | [.objectRef.resource,.objectRef.name]] | unique |
+  select(.==[["deployments","transmission"],["replicasets",$rs]])'
+require_denial "$writer" ACV_RETAINED_ACCESS_DENIED
+echo "Foreground deletion, GC metadata patch and dependent absence verified"
