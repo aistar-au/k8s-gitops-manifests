@@ -8,7 +8,11 @@ python -IB tests/validate_iac.py --list-roots > "$evidence/kustomize-roots.txt"
 test -s "$evidence/kustomize-roots.txt"
 while IFS= read -r path; do
   label="${path//\//__}"
-  kustomize build "$path" --load-restrictor LoadRestrictionsNone > "$rendered/$label.yaml"
+  if [[ "$path" == kubernetes/examples/retained ]]; then
+    kustomize build "$path" | python -IB tests/kubernetes/retained-inputs.py > "$rendered/$label.yaml"
+  else
+    kustomize build "$path" --load-restrictor LoadRestrictionsNone > "$rendered/$label.yaml"
+  fi
   test -s "$rendered/$label.yaml"
 done < "$evidence/kustomize-roots.txt"
 gzip -dc k8s-yaml-manifest-init/manifests/upstream/calico/calico.yaml.gz > "$rendered/bootstrap-calico.yaml"

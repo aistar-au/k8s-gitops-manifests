@@ -7,6 +7,8 @@ roots:
   scope: reusable-root
 - path: kubernetes/apps/monitoring
   scope: reusable-root
+- path: kubernetes/apps/retained-admission
+  scope: reusable-root
 - path: kubernetes/apps/routes
   scope: reusable-root
 - path: kubernetes/apps/static-media
@@ -45,6 +47,13 @@ roots:
   scope: reusable-root
 - path: kubernetes/namespaces
   scope: reusable-root
+- path: kubernetes/examples/retained
+  scope: fixture-example
+components:
+- kubernetes/components/dashboard
+- kubernetes/components/gateway-policy
+- kubernetes/components/internal-tls
+- kubernetes/components/transmission-defaults
 bootstrap_inputs:
 - path: k8s-yaml-manifest-init/manifests/upstream/calico/calico.yaml.gz
   format: gzip-native-kubernetes

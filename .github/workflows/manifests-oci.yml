@@ -1,0 +1,66 @@
+name: Signed Kubernetes manifests
+on:
+  push:
+    tags: ['kit-manifests-v*']
+  pull_request:
+    paths:
+      - 'kubernetes/**'
+      - 'k8s-yaml-manifest-init/manifests/upstream/**'
+      - '.github/workflows/manifests-oci.yml'
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check all component overlays and declared controller inputs
+        run: |
+          set -euo pipefail
+          for root in gateway apps/routes apps/transmission domains config/tls/acme-dns01; do
+            kubectl kustomize "kubernetes/$root" >/dev/null
+          done
+          kubectl kustomize kubernetes/examples/retained | python -IB tests/kubernetes/retained-inputs.py >/dev/null
+          for component in kubernetes/components/*; do
+            dir=$(mktemp -d kubernetes/render.XXXXXXXX)
+            printf 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\ncomponents:\n- ../components/%s\n' "${component##*/}" > "$dir/kustomization.yaml"
+            kubectl kustomize "$dir" >/dev/null
+          done
+  publish:
+    needs: render
+    if: github.event_name == 'push' && github.repository == 'aistar-au/k8s-gitops-manifests'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: fluxcd/flux2/action@23dcfe98fe672acdf44ecd9c60cbac41b57f5de8
+        with:
+          version: 2.10.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+        with:
+          cosign-release: v3.1.6
+      - name: Sign and verify the exact manifest digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/aistar-au/k8s-gitops-manifests
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          dest=$(mktemp -d)
+          git archive "$GITHUB_SHA" kubernetes k8s-yaml-manifest-init/manifests/upstream | tar -x -C "$dest"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          result=$(flux push artifact "oci://$IMAGE:$GITHUB_REF_NAME" --path="$dest" \
+            --source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --revision="$GITHUB_REF_NAME@$GITHUB_SHA" --output json)
+          digest=$(jq -er '.digest | select(startswith("sha256:") and length == 71)' <<< "$result")
+          cosign sign --yes "$IMAGE@$digest"
+          cosign verify --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com "$IMAGE@$digest"
+          printf '%s %s@%s\n' "$GITHUB_SHA" "$IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"

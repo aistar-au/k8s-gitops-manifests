@@ -56,6 +56,15 @@
       ]
     },
     {
+      "path": ".github/workflows/manifests-oci.yml",
+      "category": "github-workflow",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "actionlint"
+      ]
+    },
+    {
       "path": ".github/workflows/release-candidate.yml",
       "category": "github-workflow",
       "checks": [
@@ -196,6 +205,44 @@
       ]
     },
     {
+      "path": "kubernetes/apps/retained-admission/claim.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/apps/retained-admission/consumer.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/apps/retained-admission/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/apps/retained-admission/volume.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
       "path": "kubernetes/apps/routes/httproutes.yaml",
       "category": "kubernetes-resource",
       "checks": [
@@ -281,6 +328,86 @@
       "checks": [
         "publication-scan",
         "yaml-parse"
+      ]
+    },
+    {
+      "path": "kubernetes/components/dashboard/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/components/dashboard/resources.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/components/gateway-policy/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/components/gateway-policy/resources.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/components/internal-tls/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/components/internal-tls/resources.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/components/transmission-defaults/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/components/transmission-defaults/resources.yaml",
+      "category": "kubernetes-resource",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "kubernetes-schema"
       ]
     },
     {
@@ -451,6 +578,17 @@
     },
     {
       "path": "kubernetes/examples/all/kustomization.yaml",
+      "category": "kustomization",
+      "checks": [
+        "publication-scan",
+        "yaml-parse",
+        "local-dependencies",
+        "kustomize-render",
+        "kubernetes-schema"
+      ]
+    },
+    {
+      "path": "kubernetes/examples/retained/kustomization.yaml",
       "category": "kustomization",
       "checks": [
         "publication-scan",

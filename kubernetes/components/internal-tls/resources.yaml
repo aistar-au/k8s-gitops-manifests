@@ -1,0 +1,29 @@
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: acv-internal, namespace: envoy-gateway-system}
+spec:
+  secretName: acv-internal
+  duration: 2160h
+  renewBefore: 360h
+  renewal: {policy: RenewBefore}
+  usages: [digital signature, server auth]
+  issuerRef: {group: cert-manager.io, kind: ClusterIssuer, name: application-ca-issuer}
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  dnsNames: ['media.${CLUSTER_SUFFIX}', 'transmission.${CLUSTER_SUFFIX}', 'dash.${CLUSTER_SUFFIX}', 'dashboard.${CLUSTER_SUFFIX}']
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: acv-internal-transmission, namespace: kit-apps}
+spec:
+  hostnames: ['transmission.${CLUSTER_SUFFIX}']
+  parentRefs:
+    - {name: kit-public, namespace: envoy-gateway-system, sectionName: acv-internal}
+  rules:
+    - matches:
+        - {path: {type: PathPrefix, value: /transmission/web}}
+        - {path: {type: Exact, value: /transmission/rpc}}
+      filters:
+        - type: URLRewrite
+          urlRewrite: {hostname: '${APPLICATION_WORKER}'}
+      backendRefs: [{name: transmission, port: 9091}]

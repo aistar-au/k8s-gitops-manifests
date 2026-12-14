@@ -147,7 +147,7 @@ def resource_errors(doc):
 
 def check_local_dependencies(root, path, doc):
     errors = []
-    if not isinstance(doc, dict) or doc.get('kind') != 'Kustomization':
+    if not isinstance(doc, dict) or doc.get('kind') not in ('Kustomization', 'Component'):
         return errors
     if not doc.get('apiVersion', '').startswith('kustomize.config.k8s.io/'):
         return errors
@@ -305,7 +305,8 @@ def main():
         for path in paths(root):
             relative = path.relative_to(root).as_posix()
             if path.name == 'kustomization.yaml' and relative.startswith(('kubernetes/', 'tests/kubernetes/', 'k8s-yaml-manifest-init/manifests/upstream/')):
-                print(path.parent.relative_to(root).as_posix())
+                if yaml.safe_load(path.read_bytes()).get('kind') != 'Component':
+                    print(path.parent.relative_to(root).as_posix())
         return 0
     result = validate(root)
     print(json.dumps(result, indent=2))

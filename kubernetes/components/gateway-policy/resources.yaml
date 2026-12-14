@@ -1,0 +1,11 @@
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata: {name: kit-public-paths, namespace: envoy-gateway-system}
+spec:
+  targetRefs:
+    - {group: gateway.networking.k8s.io, kind: Gateway, name: kit-public}
+  path: {escapedSlashesAction: RejectRequest}
+  tls:
+    minVersion: '1.2'
+    maxVersion: '1.3'
