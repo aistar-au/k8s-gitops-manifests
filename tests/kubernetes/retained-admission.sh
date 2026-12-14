@@ -71,9 +71,8 @@ spec:
   postBuild:
     substitute:
       retained_server: nfs.example.invalid
-      retained_address: 192.0.2.20
-      retained_writer_pv: ci-writer
-      retained_reader_pv: ci-reader
+      retained_writer_pv: ci-nfs-writer
+      retained_reader_pv: ci-nfs-reader
       transmission_image: "$writer_image"
 YAML
 kubectl -n flux-system wait --for=condition=Ready --timeout=180s kustomization/ci-retained
@@ -112,6 +111,30 @@ for attempt in {1..30}; do
   fi
 done
 require_denial "$writer" ACV_RETAINED_ACCESS_DENIED
+# Test the real NFS projection without mounting anything on the disposable node.
+for kind in writer reader; do
+  volume=$(jq -nc --arg kind "$kind" '
+    ($kind == "reader") as $ro |
+    {apiVersion:"v1",kind:"PersistentVolume",metadata:{name:("ci-nfs-"+$kind)},
+     spec:{persistentVolumeReclaimPolicy:"Retain",storageClassName:"",capacity:{storage:"1Gi"},
+       accessModes:[if $ro then "ReadOnlyMany" else "ReadWriteMany" end],
+       claimRef:{namespace:"kit-apps",name:(if $ro then "retained-shared-published" else "retained-shared-downloads" end)},
+       mountOptions:[(if $ro then "ro" else "rw" end),"nfsvers=4.2","hard","timeo=600","retrans=2"],
+       nfs:{server:"nfs.example.invalid",readOnly:$ro,path:(if $ro then "/completed/shared" else "/library/shared" end)}}}')
+  probe_admission "$volume"
+  for change in '.spec.nfs.server="192.0.2.20"' '.spec.nfs.server="foreign.invalid"' \
+      '.spec.mountOptions+=["addr=192.0.2.20"]' '.spec.nfs.path="/foreign"' \
+      '.spec.mountOptions[0]="soft"' '.spec.nfs.readOnly |= not' '.spec.claimRef.name="foreign"'; do
+    require_denial "$(jq -c "$change" <<< "$volume")" RETAINED_VOLUME_DENIED
+  done
+done
+# Rebind the fixture to the prebound hostPath pair before running consumers.
+kubectl -n flux-system patch kustomization ci-retained --type=merge -p \
+  '{"spec":{"postBuild":{"substitute":{"retained_writer_pv":"ci-writer","retained_reader_pv":"ci-reader"}}}}'
+for policy in volume claim; do
+  kubectl wait --for=jsonpath='{.status.observedGeneration}'=2 --timeout=90s validatingadmissionpolicy/acv-retained-"$policy"
+done
+require_denial "$(jq -c '.spec.volumes[0]={name:"retained",csi:{driver:"nfs.csi.k8s.io",volumeAttributes:{server:"foreign.invalid",share:"/library/shared"}}}' <<< "$reader")" RETAINED_INLINE_DENIED
 probe_admission "$reader"
 require_denial "$(jq -c '.spec.containers[0].volumeMounts[0].readOnly=false' <<< "$reader")" RETAINED_MOUNT_DENIED
 require_denial "$(jq -c '.spec.template.spec.volumes[1].configMap.name="imitation"' <<< "$deployment")" RETAINED_TEMPLATE_DENIED
