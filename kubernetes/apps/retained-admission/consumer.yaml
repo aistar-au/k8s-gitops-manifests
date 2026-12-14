@@ -43,7 +43,7 @@ spec:
       request.userInfo.username == 'system:serviceaccount:kube-system:generic-garbage-collector'
   - name: foregroundCleanup
     expression: >-
-      variables.collecting && request.operation == 'UPDATE' && request.subResource == '' &&
+      variables.collecting && request.operation == 'UPDATE' && (!has(request.subResource) || request.subResource == '') &&
       request.namespace == 'kit-apps' && request.resource.group == 'apps' &&
       request.resource.version == 'v1' && variables.writer &&
       oldObject != null && has(oldObject.metadata.deletionTimestamp) &&
