@@ -1,0 +1,140 @@
+{
+  "schema_version": 1,
+  "policy": {
+    "max_components_per_candidate": 1,
+    "auto_upgrade": false,
+    "rolling": true
+  },
+  "components": {
+    "kubernetes": {
+      "version": "v1.37.2",
+      "materializations": [
+        "kvm/releases.lock.json#/kubernetes",
+        "kvm/releases.lock.json#/controller_clients",
+        "kvm/releases.lock.json#/deployment_images"
+      ],
+      "role": "hub",
+      "companions": [
+        "crictl",
+        "coredns",
+        "etcd",
+        "pause"
+      ],
+      "constrains": [
+        "calico",
+        "flux",
+        "cert-manager",
+        "envoy-gateway",
+        "metrics-server"
+      ]
+    },
+    "crictl": {
+      "version": "v1.37.0",
+      "materializations": [
+        "kvm/releases.lock.json#/crictl"
+      ]
+    },
+    "coredns": {
+      "version": "v1.14.6",
+      "materializations": [
+        "kvm/releases.lock.json#/deployment_images"
+      ]
+    },
+    "etcd": {
+      "version": "3.7.0-0",
+      "materializations": [
+        "kvm/releases.lock.json#/deployment_images"
+      ]
+    },
+    "pause": {
+      "version": "3.10.2",
+      "materializations": [
+        "kvm/releases.lock.json#/deployment_images"
+      ]
+    },
+    "calico": {
+      "version": "v3.33.0",
+      "materializations": [
+        "k8s-yaml-manifest-init/manifests/upstream/PINNED_VERSIONS:CALICO_VERSION",
+        "kvm/releases.lock.json#/calico",
+        "k8s-yaml-manifest-init/manifests/upstream/calico/calico.yaml.gz"
+      ]
+    },
+    "cert-manager": {
+      "version": "v1.21.3",
+      "materializations": [
+        "k8s-yaml-manifest-init/manifests/upstream/PINNED_VERSIONS:CERT_MANAGER_VERSION",
+        "k8s-yaml-manifest-init/manifests/upstream/cert-manager/cert-manager.yaml"
+      ]
+    },
+    "metrics-server": {
+      "version": "v0.9.1",
+      "materializations": [
+        "k8s-yaml-manifest-init/manifests/upstream/PINNED_VERSIONS:METRICS_SERVER_VERSION",
+        "k8s-yaml-manifest-init/manifests/upstream/metrics-server/components.yaml"
+      ]
+    },
+    "flux": {
+      "version": "v2.10.1",
+      "materializations": [
+        "k8s-yaml-manifest-init/manifests/upstream/PINNED_VERSIONS:FLUX_VERSION",
+        "k8s-yaml-manifest-init/manifests/upstream/flux/install.yaml"
+      ],
+      "export_recipe": {
+        "components": [
+          "source-controller",
+          "kustomize-controller"
+        ]
+      }
+    },
+    "envoy-gateway": {
+      "version": "v1.10.0",
+      "materializations": [
+        "k8s-yaml-manifest-init/manifests/upstream/PINNED_VERSIONS:ENVOY_GATEWAY_VERSION",
+        "k8s-yaml-manifest-init/manifests/upstream/envoy-gateway/install.yaml"
+      ],
+      "bundles": [
+        "gateway-api-crds"
+      ],
+      "gateway_api_crds_version": "v1.6.1"
+    },
+    "jellyfin": {
+      "version": "12.4",
+      "materializations": [
+        "kubernetes/images.lock.json#/applications/jellyfin",
+        "kubernetes/apps/jellyfin/resources.yaml"
+      ]
+    },
+    "prometheus": {
+      "version": "v3.16.0",
+      "materializations": [
+        "kubernetes/images.lock.json#/applications/prometheus",
+        "kubernetes/apps/monitoring/resources.yaml"
+      ]
+    },
+    "blackbox": {
+      "version": "v0.29.1",
+      "materializations": [
+        "kubernetes/images.lock.json#/applications/blackbox",
+        "kubernetes/apps/monitoring/resources.yaml"
+      ]
+    },
+    "transmission": {
+      "version": "4.1.4-r0-ls371",
+      "materializations": [
+        "kubernetes/images.lock.json#/applications/transmission",
+        "kubernetes/apps/transmission/resources.yaml"
+      ]
+    },
+    "ansible-core": {
+      "version": "2.22.0",
+      "materializations": [
+        "kvm/toolchain.lock.json#/ansible_core",
+        "platform/ansible/requirements.lock"
+      ]
+    }
+  },
+  "workflow_defaults": {
+    "libvirt_reuse_revision": "46871151b4a30be4aecd146932a5190506a8eed5"
+  }
+}

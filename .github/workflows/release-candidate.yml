@@ -40,9 +40,10 @@ jobs:
         run: |
           set -euo pipefail
           version=$(jq -er '.version' release/version.json)
-          test "$version" = v0.2.0
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$GITHUB_REF" = "refs/heads/release/${version}-iac"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/release/v0.2.0-iac" --jq .object.sha)
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/release/${version}-iac" --jq .object.sha)
           test "$head" = "$GITHUB_SHA"
           if existing=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$version" 2>/dev/null); then
             test "$(jq -r .object.type <<< "$existing")" = tag

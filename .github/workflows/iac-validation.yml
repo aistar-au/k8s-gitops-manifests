@@ -15,6 +15,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.13'
@@ -30,6 +31,8 @@ jobs:
           git rev-parse HEAD > "$RUNNER_TEMP/iac-evidence/revision"
           python -IB tests/validate_iac.py | tee "$RUNNER_TEMP/iac-evidence/yaml-inventory.json"
           python -IB tests/test_release_gate.py
+          python -IB tests/version_authority.py --base-sha "${{ github.event.pull_request.base.sha || '' }}"
+          python -IB tests/test_version_authority.py
           gitleaks dir . --redact --no-banner --config .gitleaks.toml
       - name: Validate all workflow expressions and shell entrypoints
         run: |
