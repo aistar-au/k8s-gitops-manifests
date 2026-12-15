@@ -4952,12 +4952,12 @@
     },
     {
       "path": "README.md",
-      "sha256": "81fb684945680f84f464bf4707e1156c48e6e87ed33ee49c3eeb02b9cfb6eb25",
+      "sha256": "868b61aac0070a00b7326899aa7acff682c5e91e9f7eff7e8900acde1775cee1",
       "classification": "public-export-gate-or-documentation"
     },
     {
       "path": "ci/build-native.sh",
-      "sha256": "7b26599d5571f3e17ceb26c3e540c6ec2b72c5d6924c4ff9233aa01a4da58615",
+      "sha256": "1e69fb63992c48ac767f01a327d9b8707384ec02e5d0464a83edc72f98551f47",
       "classification": "public-ci-manufacturing"
     },
     {
@@ -5002,12 +5002,27 @@
     },
     {
       "path": "ci/package-bundles.sh",
-      "sha256": "28abd65d2ae069fca849c25933144a927648ef757985f9976142daa0db980d87",
+      "sha256": "0a068e040b77830f692508c96c052c3697029cd5ddd2c83511cccad045f17a58",
       "classification": "public-ci-manufacturing"
     },
     {
       "path": "tests/ci/runtime-image-factory.yaml",
-      "sha256": "cc55f43f303a0363a8541b2f7cce778ea5fffe69bb1c54df18f926d859092aea",
+      "sha256": "ee86d0e77562b5668745ca6c93080b709521d177347359b6c2a6cc806059f9e2",
+      "classification": "public-ci-manufacturing"
+    },
+    {
+      "path": "tests/ci/runtime-oci-verify.yaml",
+      "sha256": "6efed05dc9e15523fd1d80085c63f3419942bc479745d7dc363cdae1b6552ce0",
+      "classification": "public-ci-manufacturing"
+    },
+    {
+      "path": "tests/ci/runtime-oci-unpack.yaml",
+      "sha256": "a14b3268fb87888dbea011589d2e8e40650b90f6689283cdc40c9d560f6494c3",
+      "classification": "public-ci-manufacturing"
+    },
+    {
+      "path": "tests/ci/runtime-offline-bootstrap.yaml",
+      "sha256": "82aae92a1870bcdc5ea40252eb9f86cf55719ec05d4355ff6db435aaa0302f5a",
       "classification": "public-ci-manufacturing"
     }
   ],

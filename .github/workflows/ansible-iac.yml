@@ -21,10 +21,10 @@ on:
         type: string
         default: ''
   pull_request:
-    paths: ['platform/**', 'kvm/**', 'k8s-yaml-manifest-init/manifests/upstream/**', '.github/workflows/ansible-iac.yml']
+    paths: ['platform/**', 'kvm/**', 'kubernetes/images.lock.json', 'k8s-yaml-manifest-init/manifests/upstream/**', '.github/workflows/ansible-iac.yml']
   push:
-    branches: [main, 'ci/native-artifact-manufacturing']
-    paths: ['platform/**', 'kvm/**', 'k8s-yaml-manifest-init/manifests/upstream/**', '.github/workflows/ansible-iac.yml']
+    branches: [main, 'ci/native-artifact-manufacturing', 'ci/oci-preloaded-runtime-images']
+    paths: ['platform/**', 'kvm/**', 'kubernetes/images.lock.json', 'k8s-yaml-manifest-init/manifests/upstream/**', '.github/workflows/ansible-iac.yml']
 permissions:
   contents: read
 concurrency:
@@ -109,7 +109,8 @@ jobs:
     if: >-
       github.repository == 'aistar-au/k8s-gitops-manifests' &&
       ((github.event_name == 'workflow_dispatch' && inputs.manufacture) ||
-       (github.event_name == 'push' && github.ref == 'refs/heads/ci/native-artifact-manufacturing'))
+       (github.event_name == 'push' && (github.ref == 'refs/heads/ci/native-artifact-manufacturing' ||
+        github.ref == 'refs/heads/ci/oci-preloaded-runtime-images')))
     name: Manufacture locked runtime image (${{ matrix.distro }})
     strategy:
       fail-fast: false
@@ -139,7 +140,7 @@ jobs:
           [[ "$LIBVIRT_REVISION" =~ ^[0-9a-f]{40}$ ]]
           git merge-base --is-ancestor "$LIBVIRT_REVISION" "$GITHUB_SHA"
           git diff --exit-code "$LIBVIRT_REVISION" "$GITHUB_SHA" -- \
-            kvm/toolchain.lock.json platform/kvm/toolchain.lock.json platform/ci/package-bundles.sh
+            kvm/toolchain.lock.json platform/kvm/toolchain.lock.json
           input="$RUNNER_TEMP/qualified-libvirt"
           mkdir -m 700 "$input"
           gh release download "kit-libvirt-debian13-amd64-$LIBVIRT_REVISION" --repo "$GITHUB_REPOSITORY" \
@@ -256,6 +257,15 @@ jobs:
           publish() {
             local bundle=$1 tag="kit-$1-debian13-amd64-$GITHUB_SHA" title="$1 for Debian 13 amd64"
             if [[ "$bundle" == runtime ]]; then
+              # Never present an incomplete cache as an admitted release.
+              jq -e '.oci_cache_offline_clone == "PASS" and .kubeadm_offline_clone == "PASS" and (.oci_cache_unresolved | length == 0)' \
+                "$RUNNER_TEMP/native-libvirt/runtime/runtime-image.json" >/dev/null
+              for asset in "$RUNNER_TEMP/native-libvirt/runtime/"*; do
+                if (( $(stat -c %s "$asset") >= 2147483648 )); then
+                  echo "::error::Release asset exceeds the GitHub 2 GiB limit; require authenticated chunk transport and verified reassembly."
+                  return 1
+                fi
+              done
               if [[ "$IMAGE_DISTRO" == ubuntu ]]; then
                 tag="kit-runtime-ubuntu2604-minimal-amd64v3-$GITHUB_SHA"
                 title="runtime image for Ubuntu 26.04 Minimal amd64v3"
@@ -286,7 +296,7 @@ jobs:
   compare-runtime-packages:
     name: Compare independently booted Debian and Ubuntu runtime inventories
     needs: native-libvirt
-    if: github.event_name == 'push' && github.ref == 'refs/heads/ci/native-artifact-manufacturing'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/ci/native-artifact-manufacturing' || github.ref == 'refs/heads/ci/oci-preloaded-runtime-images')
     runs-on: ubuntu-latest
     permissions:
       contents: read

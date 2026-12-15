@@ -124,3 +124,35 @@ After both push manufacturing lanes succeed, the comparison job verifies
 same-revision build attestations and exports a package-by-package TSV, kernel
 config diff and runtime observations. TCG memory observations are not native
 KVM or workload performance qualification.
+
+## Registry-independent OCI cache candidate
+
+The isolated `ci/oci-preloaded-runtime-images` branch uses the existing
+Ansible guest-runtime image tasks to pull the exact digest references from
+`kvm/releases.lock.json` and `kubernetes/images.lock.json`. It adds the
+reviewed public controller digest pins, preserves the kubeadm and manifest tag
+aliases, and checks containerd content, unpacked overlayfs snapshots and CRI
+image identities on both the bake and independent clone. The clone's QEMU
+user network uses `restrict=on`; its loopback SSH forward remains available.
+A cached witness runs without an image pull. No cluster identity or registry
+credentials enter the sealed image.
+
+The candidate includes the locked public applications (including optional
+examples), the generated Envoy data-plane, configured shutdown manager and
+HTTP-01 cert-manager solver digest. Fresh `kubeadm init` and a digest-pinned
+workload must complete on the registry-isolated clone. The fixture checks API
+readiness, waits up to 180 seconds for the controller-created default
+ServiceAccount, then requires workload completion and no network image-pull attempts.
+Failures retain bounded controller and workload diagnostics and block
+qualification.
+
+The branch publishes attested, revision-addressed bundles only after the
+offline cache and Kubernetes checks pass. Publication refuses unresolved
+image pins and individual assets at or above 2 GiB. The factory splits oversized
+images into 1 GiB parts, verifies the reassembled image digest, and signs the
+bundle containing the part digests. Consumers must verify the signed parts and
+whole-image digest before admission. The installed package snapshot and Kubernetes
+component versions are unchanged. This qualifies the isolated kubeadm and
+cached-workload path; native KVM and the full application stack remain
+separate acceptance gates. The private consumer and its current recovery
+artifacts are not changed.

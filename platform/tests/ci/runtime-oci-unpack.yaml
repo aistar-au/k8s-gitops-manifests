@@ -1,0 +1,20 @@
+---
+- name: Prepare the exact local Linux amd64 rootfs without a registry request
+  block:
+    - ansible.builtin.tempfile:
+        state: directory
+        prefix: kit-preload-rootfs.
+      register: preload_rootfs
+    - ansible.builtin.command:
+        argv: ["{{ guest_bin }}/ctr", --namespace, k8s.io, images, mount, --platform, linux/amd64,
+               --snapshotter, overlayfs, "{{ cached_ref }}", "{{ preload_rootfs.path }}"]
+      register: preload_mount
+  always:
+    - ansible.builtin.command:
+        argv: ["{{ guest_bin }}/ctr", --namespace, k8s.io, images, unmount, --rm,
+               --snapshotter, overlayfs, "{{ preload_rootfs.path }}"]
+      when: preload_mount is defined and preload_mount is succeeded
+    - ansible.builtin.file:
+        path: "{{ preload_rootfs.path }}"
+        state: absent
+      when: preload_rootfs.path is defined

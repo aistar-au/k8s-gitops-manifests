@@ -1,0 +1,115 @@
+---
+- name: Discover the fresh isolated clone address for local kubeadm
+  ansible.builtin.command:
+    argv: [/usr/sbin/ip, -j, -4, address, show, scope, global]
+  register: offline_addresses
+  changed_when: false
+- name: Bind the fixture to exactly one clone-local IPv4 address
+  ansible.builtin.set_fact:
+    offline_ipv4: "{{ (offline_addresses.stdout | from_json | map(attribute='addr_info') | flatten | map(attribute='local') | unique | list) }}"
+- ansible.builtin.assert:
+    that: offline_ipv4 | length == 1
+- name: Render the existing native kubeadm configuration for the isolated clone
+  ansible.builtin.template:
+    src: ../../ansible/templates/kubeadm.yaml.j2
+    dest: /root/kit-offline-kubeadm.yaml
+    mode: '0600'
+  vars:
+    cp: "{{ inventory_hostname }}"
+    guests: "{{ {inventory_hostname: {'ansible_host': offline_ipv4[0]}} }}"
+    node_domain: offline.internal
+    node_suffix: .offline.internal
+    cluster: kit-offline
+    kubernetes_api: "{{ offline_ipv4[0] }}"
+    api_certificate_names: ["{{ offline_ipv4[0] }}"]
+    kube_version: "{{ hostvars['kit-runtime'].kubernetes_version }}"
+    kubeadm_directory: /etc/kubernetes
+    cidrs: {pods: 172.29.0.0/16, services: 10.96.0.0/12}
+- name: Complete a fresh native kubeadm bootstrap with registry egress blocked
+  ansible.builtin.command:
+    argv: [/usr/bin/timeout, '420', /opt/homelab/guest-runtime/bin/kubeadm, init,
+           --config=/root/kit-offline-kubeadm.yaml, --skip-token-print]
+    creates: /etc/kubernetes/admin.conf
+  environment: {PATH: '/opt/homelab/guest-runtime/bin:/usr/sbin:/usr/bin:/sbin:/bin'}
+  no_log: true
+
+- name: Validate the newly bootstrapped local API and cached control-plane workloads
+  vars:
+    offline_kubectl: [/opt/homelab/guest-runtime/bin/kubectl, --kubeconfig=/etc/kubernetes/admin.conf, --request-timeout=10s]
+    offline_witness:
+      apiVersion: v1
+      kind: Pod
+      metadata: {name: kit-offline-workload, namespace: default}
+      spec:
+        serviceAccountName: default
+        nodeName: "{{ inventory_hostname }}.offline.internal"
+        hostNetwork: true
+        restartPolicy: Never
+        tolerations: [{operator: Exists}]
+        containers:
+          - name: witness
+            image: "{{ hostvars['kit-runtime'].runtime_oci_witness }}"
+            imagePullPolicy: IfNotPresent
+            command: [/bin/true]
+  block:
+    - name: Require live Kubernetes API readiness
+      ansible.builtin.command:
+        argv: "{{ offline_kubectl + ['get', '--raw', '/readyz'] }}"
+      register: offline_api
+      changed_when: false
+      failed_when: offline_api.rc != 0 or offline_api.stdout != 'ok'
+    - name: Wait for the controller-created default ServiceAccount
+      ansible.builtin.command:
+        argv: "{{ offline_kubectl + ['wait', '--for=create', '--timeout=180s',
+                 '--namespace=default', 'serviceaccount/default'] }}"
+      changed_when: false
+    - name: Submit a host-network witness using the digest-pinned local image
+      ansible.builtin.command:
+        argv: "{{ offline_kubectl + ['apply', '-f', '-'] }}"
+        stdin: "{{ offline_witness | to_json }}"
+    - name: Require the offline workload to complete
+      ansible.builtin.command:
+        argv: "{{ offline_kubectl + ['wait', '--for=jsonpath={.status.phase}=Succeeded', '--timeout=120s',
+                 'pod/kit-offline-workload'] }}"
+      changed_when: false
+    - name: Inspect native Kubernetes image acquisition events
+      ansible.builtin.command:
+        argv: "{{ offline_kubectl + ['get', 'events', '--all-namespaces', '-o', 'json'] }}"
+      register: offline_events
+      changed_when: false
+    - name: Require the witness to use the local image and every Pod to avoid network pulls
+      ansible.builtin.assert:
+        that:
+          - offline_event_items | selectattr('reason', 'in', ['Pulling', 'ErrImagePull', 'ImagePullBackOff']) | list | length == 0
+          - offline_event_items | selectattr('involvedObject.name', 'equalto', 'kit-offline-workload')
+            | selectattr('reason', 'equalto', 'Pulled') | map(attribute='message')
+            | select('contains', 'already present') | list | length >= 1
+      vars:
+        offline_event_items: "{{ (offline_events.stdout | from_json)['items'] }}"
+    - ansible.builtin.set_fact: {runtime_offline_kubeadm_verified: true}
+  rescue:
+    - name: Collect bounded offline control-plane and workload diagnostics
+      ansible.builtin.command:
+        argv: "{{ offline_kubectl + item }}"
+      loop:
+        - [get, pods, --namespace=kube-system, --selector=component=kube-controller-manager, --output=wide]
+        - [logs, --namespace=kube-system, --selector=component=kube-controller-manager, --all-containers=true, --tail=100, --timestamps=true]
+        - [get, serviceaccounts, --namespace=default, --output=wide]
+        - [describe, pod/kit-offline-workload, --namespace=default]
+        - [get, events, --all-namespaces, --sort-by=.lastTimestamp]
+      register: offline_diagnostics
+      changed_when: false
+      failed_when: false
+    - name: Report the isolated clone diagnostics
+      ansible.builtin.debug:
+        msg:
+          command: "{{ item.cmd }}"
+          rc: "{{ item.rc }}"
+          stdout: "{{ item.stdout_lines }}"
+          stderr: "{{ item.stderr_lines }}"
+      loop: "{{ offline_diagnostics.results }}"
+      loop_control:
+        label: "{{ item.cmd | join(' ') }}"
+    - name: Keep offline qualification failed after collecting diagnostics
+      ansible.builtin.fail:
+        msg: "Offline Kubernetes qualification failed at '{{ ansible_failed_task.name }}'; see the isolated clone diagnostics above."
