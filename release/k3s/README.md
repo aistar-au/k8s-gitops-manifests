@@ -11,3 +11,7 @@ A signed, fenced consumer validates ownership and allocation before importing st
 The stage tasks install an inactive kit-k3s.service. They refuse partial installations and drift. Review conflicts rather than deleting existing state. The consumer handles service activation, access policy, log rotation, resource reserves and rollback. After activation import verify.yml and separately qualify DNS, workload traffic, routing, storage, service recovery and unchanged repeat. Never clean the parent mount. Keep tokens and admin.yaml private.
 
 CI runs an offline ARM64 version probe and archive and template tests. It does not start a privileged server or certify hardware.
+
+## Signature policy
+
+K3s v1.37.2+k3s1 offers no OpenPGP release signatures. This specific release is pinned by ID, tag target and all three SHA-256 digests. CI compares every object to upstream asset metadata and checks both payloads against the pinned checksum list before execution. A different release or an unexpected signature requires policy review. A signed release must use a separately authenticated, repository-pinned gpgv keyring. No key is obtained from the download site. verification.json distinguishes upstream signature availability from KIT GitHub provenance. Build-only controller dependencies use the existing hash-locked installation.

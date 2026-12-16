@@ -17,6 +17,7 @@ k3s=$(awk '/^r4_k3s_version:/ {print $2}' "$work/bundle/assets.yml")
 tag="kit-$version-k3s-${k3s/+/-}-arm64-$GITHUB_SHA"
 printf '%s\n' "$tag" > "$root/tag"
 ansible-playbook -i localhost, release/k3s/test.yml
+source_dir="$PWD/release/k3s"
 cd "$work/bundle"
 # The existing Ansible prefetch stores each authenticated object by SHA-256.
 awk '/^  [^ ]+:$/ {key=$1; sub(/:$/, "", key)} /^    sha256:/ {print $2, key}' assets.yml > "$work/pins"
@@ -31,6 +32,7 @@ for name in k3s-arm64 k3s-airgap-images-arm64.tar.zst; do
   hash=$(sha256sum "$name" | cut -d' ' -f1)
   awk -v h="$hash" -v n="$name" '$1==h && $2==n {ok=1} END {exit !ok}' sha256sum-arm64.txt
 done
+bash "$source_dir/verify-upstream.sh" "$k3s" "$work"
 chmod 0700 k3s-arm64
 ./k3s-arm64 --version > "$work/version"
 grep -F "k3s version $k3s " "$work/version"
@@ -44,6 +46,6 @@ tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -cf "$root/out/$t
 mkdir "$work/verify"
 tar -xf "$root/out/$tag.tar" -C "$work/verify"
 (cd "$work/verify" && sha256sum -c --strict SHA256SUMS)
-cp runtime.json "$root/out/"
+cp verification.json runtime.json "$root/out/"
 cd "$root/out"
-sha256sum "$tag.tar" runtime.json > CHECKSUMS
+sha256sum "$tag.tar" runtime.json verification.json > CHECKSUMS
