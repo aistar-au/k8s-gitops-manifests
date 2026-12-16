@@ -1,7 +1,7 @@
 name: Complete IaC release candidate
 on:
   push:
-    branches: ['release/v0.2.0-iac']
+    branches: ['release/v0.2.0-iac', 'release/k3s-arm64-v0.2.0']
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,6 +12,11 @@ jobs:
   inventory:
     uses: ./.github/workflows/iac-validation.yml
   ansible:
+    # The reusable workflow declares these for its separately gated manufacturing jobs.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/ansible-iac.yml
   crds-and-flux:
     uses: ./.github/workflows/kubernetes-integration.yml
@@ -59,3 +64,34 @@ jobs:
               -f ref="refs/tags/$version" -f sha="$tag_object" > /dev/null
             printf 'Tagged %s at %s after all required checks.\n' "$version" "$GITHUB_SHA"
           fi
+  package-k3s:
+    if: github.event_name == 'push' && github.repository == 'aistar-au/k8s-gitops-manifests' && github.ref == 'refs/heads/release/k3s-arm64-v0.2.0'
+    needs: [inventory, ansible, crds-and-flux, frr, calico-and-envoy, applications, upstream]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - name: Install the locked controller
+        working-directory: platform
+        env:
+          KIT_CONTROLLER_PYTHON: python
+        run: bash ci/install-controller.sh
+      - name: Verify upstream assets and exercise the portable package offline
+        run: bash release/k3s/package.sh
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: '${{ runner.temp }}/kit-k3s/out/*'
+      - name: Publish the tested revision and verify downloaded bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash release/k3s/publish.sh

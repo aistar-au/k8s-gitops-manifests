@@ -1,0 +1,49 @@
+---
+- name: Offline render checks on a disposable controller
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  vars:
+    kit_root: /mnt/test/owned
+    kit_mount: /mnt/test
+    kit_mount_unit: mnt-test.mount
+    kit_uuid: aaaa-bbbb
+    kit_node_ip: 192.0.2.10
+    kit_api_fqdn: cluster.example
+    kit_pod_cidr: 198.18.0.0/24
+    kit_service_cidr: 198.19.0.0/24
+    kit_dns_ip: 198.19.0.10
+    kit_interface: test0
+    kit_network: host-gw
+  tasks:
+    - name: Parse native task includes without touching a host
+      ansible.builtin.import_tasks: stage.yml
+      tags: [never]
+    - name: Parse live checks without running them
+      ansible.builtin.import_tasks: verify.yml
+      tags: [never]
+    - name: Assert portable storage and network profiles
+      ansible.builtin.assert:
+        that:
+          - cfg['data-dir'] == kit_root + '/data'
+          - cfg['node-ip'] == kit_node_ip
+          - cfg['tls-san'] == [kit_api_fqdn]
+          - cfg['write-kubeconfig'] == kit_root + '/admin.yaml'
+          - cfg['write-kubeconfig-mode'] == '0600'
+          - cfg['cluster-cidr'] == kit_pod_cidr
+          - cfg['service-cidr'] == kit_service_cidr
+          - cfg['flannel-backend'] == item
+          - "('flannel-iface' in cfg) == (item != 'none')"
+          - "(cfg['disable-network-policy'] | default(false)) == (item == 'none')"
+          - "'datastore-endpoint' not in cfg"
+          - cfg.disable | sort == ['local-storage', 'servicelb', 'traefik']
+          - cfg['disable-helm-controller'] is sameas true
+          - logs.podLogsDir == kit_root + '/pods'
+          - "('BindsTo=' + kit_mount_unit) in unit"
+          - "('UUID=' + kit_uuid) in unit"
+      vars:
+        kit_network: "{{ item }}"
+        cfg: "{{ lookup('template', 'config.yaml.j2') | from_yaml }}"
+        logs: "{{ lookup('template', 'logs.yaml.j2') | from_yaml }}"
+        unit: "{{ lookup('template', 'kit-k3s.service.j2') }}"
+      loop: [host-gw, vxlan, none]

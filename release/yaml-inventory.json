@@ -3385,6 +3385,48 @@
       ]
     },
     {
+      "path": "release/k3s/config.yaml.j2",
+      "category": "ansible-template",
+      "checks": [
+        "publication-scan",
+        "template-syntax",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "release/k3s/logs.yaml.j2",
+      "category": "ansible-template",
+      "checks": [
+        "publication-scan",
+        "template-syntax",
+        "ansible-public-syntax"
+      ]
+    },
+    {
+      "path": "release/k3s/stage.yml",
+      "category": "release-policy",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "release/k3s/test.yml",
+      "category": "release-policy",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
+      "path": "release/k3s/verify.yml",
+      "category": "release-policy",
+      "checks": [
+        "publication-scan",
+        "yaml-parse"
+      ]
+    },
+    {
       "path": "tests/fixtures/ci-flux/apps/configmaps.yaml",
       "category": "test-fixture",
       "checks": [
