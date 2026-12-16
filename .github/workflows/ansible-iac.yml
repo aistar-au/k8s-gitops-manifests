@@ -21,10 +21,10 @@ on:
         type: string
         default: ''
   pull_request:
-    paths: ['platform/**', 'kvm/**', 'k8s-yaml-manifest-init/manifests/upstream/**', '.github/workflows/ansible-iac.yml']
+    paths: ['platform/**', 'kvm/**', 'k8s-yaml-manifest-init/manifests/upstream/**', 'release/k3s/**', '.github/workflows/ansible-iac.yml', '.github/workflows/release-candidate.yml']
   push:
     branches: [main, 'ci/native-artifact-manufacturing']
-    paths: ['platform/**', 'kvm/**', 'k8s-yaml-manifest-init/manifests/upstream/**', '.github/workflows/ansible-iac.yml']
+    paths: ['platform/**', 'kvm/**', 'k8s-yaml-manifest-init/manifests/upstream/**', 'release/k3s/**', '.github/workflows/ansible-iac.yml']
 permissions:
   contents: read
 concurrency:
@@ -69,6 +69,20 @@ jobs:
           ansible --version > "$RUNNER_TEMP/ansible-evidence/runtime"
       - name: Parse every Ansible playbook, role task and hardware fixture
         run: ansible-playbook -i localhost, tests/public-syntax.yaml
+      - name: Check the packaged K3s Ansible tasks and templates
+        run: ansible-playbook -i localhost, ../release/k3s/test.yml
+      - name: Exercise changes to the native ARM64 K3s package
+        if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-24.04-arm'
+        working-directory: .
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          changed=$(git diff --name-only "$PR_BASE"...HEAD -- release/k3s release/version.json \
+            platform/tests/r4-k3s.yaml platform/tests/fixtures/r4-k3s-assets.yml \
+            .github/workflows/ansible-iac.yml .github/workflows/release-candidate.yml)
+          if [[ -n "$changed" ]]; then
+            GITHUB_SHA="$(git rev-parse HEAD)" bash release/k3s/package.sh
+          fi
       - name: Execute inherited offline behavior and native contract fixtures
         if: ${{ !cancelled() && steps.controller.outcome == 'success' }}
         run: |

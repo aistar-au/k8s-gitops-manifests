@@ -10,7 +10,15 @@ A signed, fenced consumer validates ownership and allocation before importing st
 
 The stage tasks install an inactive kit-k3s.service. They refuse partial installations and drift. Review conflicts rather than deleting existing state. The consumer handles service activation, access policy, log rotation, resource reserves and rollback. After activation import verify.yml and separately qualify DNS, workload traffic, routing, storage, service recovery and unchanged repeat. Never clean the parent mount. Keep tokens and admin.yaml private.
 
-CI runs an offline ARM64 version probe and archive and template tests. It does not start a privileged server or certify hardware.
+The configuration disables the embedded Helm controller, Traefik, ServiceLB and local-path provisioning for the Flux-managed platform. CoreDNS remains available for cluster DNS. The archive contains the upstream K3s image set. The consumer supplies the separately pinned platform and workload images.
+
+After readiness and single-node checks, `verify.yml` provides `kit_k3s_connection` with the enrolled `server` URL and base64 `certificate-authority-data`. Use these in shared Flux and Headlamp onboarding after verifying reachability and TLS from the consuming clients. The admin kubeconfig stays on the server. The dashboard hub supplies its digest-pinned Headlamp plugins and per-cluster identities.
+
+CI runs an offline ARM64 version probe, verifies each image's Linux ARM64 manifest, config and layers, and renders the templates extracted from the finished bundle. The `arm64_images` field in `runtime.json` lists image references and their verified platform manifest digests. Live hardware acceptance is separate.
+
+## BPI-R4 hardware
+
+The host kernel and drivers provide wired Ethernet checksum, scatter-gather and segmentation offloads where supported, and NVMe DMA for the admitted data mount. PPE and WED apply to eligible forwarded flows. Local NFSD and same-node pod traffic follow the host or CNI path. Measure wired NFS and IRQ deltas first and preserve CAKE and firewall policy. Inspect `kit-k3s.service` and `kit_root/data` when collecting host evidence.
 
 ## Signature policy
 

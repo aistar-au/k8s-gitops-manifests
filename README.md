@@ -84,6 +84,8 @@ For portable automation checks, see [platform/README.md](platform/README.md#run-
 
 Reference an immutable commit SHA resolved from a verified release tag (for example `v0.2.0` or [v0.1.0](https://github.com/aistar-au/k8s-gitops-manifests/tree/v0.1.0)) in your Git submodule or Flux `GitRepository` source. The example Flux graph ships suspended until you bind your own approved commit and enable each stage.
 
+For native ARM64 single-node K3s, use the attested offline runtime and Ansible tasks. The runtime comes with the upstream K3s images and a connection readback for shared Flux and Headlamp onboarding. [K3s companion release](release/k3s/README.md)
+
 ### Scope Boundaries
 
 Public CI covers disposable containers and `kind` clusters only. Hardware provisioning, physical routing, live FRR/R4/K3s estates, NFS persistence, external DNS/ACME, and live recovery are **out of scope** for these public lanes—see [release/COVERAGE.md](release/COVERAGE.md) for exact boundaries.

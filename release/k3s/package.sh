@@ -17,7 +17,6 @@ k3s=$(awk '/^r4_k3s_version:/ {print $2}' "$work/bundle/assets.yml")
 [[ "$k3s" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\+k3s[0-9]+$ ]]
 tag="kit-$version-k3s-${k3s/+/-}-arm64-$GITHUB_SHA"
 printf '%s\n' "$tag" > "$root/tag"
-ansible-playbook -i localhost, release/k3s/test.yml
 source_dir="$PWD/release/k3s"
 cd "$work/bundle"
 # The existing Ansible prefetch stores each authenticated object by SHA-256.
@@ -38,16 +37,20 @@ chmod 0700 k3s-arm64
 ln k3s-arm64 "$work/k3s"
 "$work/k3s" --version 2>&1 | tee "$work/version"
 awk -v expected="$k3s" '$1=="k3s" && $2=="version" && $3==expected {ok=1} END {exit !ok}' "$work/version"
-tar --zstd -tf k3s-airgap-images-arm64.tar.zst > "$work/images"
-grep -E '^(\./)?(index|manifest)\.json$' "$work/images"
+zstd --decompress --stdout k3s-airgap-images-arm64.tar.zst > "$work/images.tar"
+pause_image=$(awk '/^r4_k3s_test_image:/ {print $2}' assets.yml)
+python -IB "$source_dir/verify-images.py" "$work/images.tar" "$pause_image" > "$work/images.json"
 jq -n --arg tag "$tag" --arg version "$k3s" --arg revision "$GITHUB_SHA" \
-  '{tag:$tag,k3s:$version,revision:$revision,platform:"linux/arm64",live_qualified:false}' > runtime.json
+  --slurpfile images "$work/images.json" \
+  '{tag:$tag,k3s:$version,revision:$revision,platform:"linux/arm64",live_qualified:false,arm64_images:$images[0]}' > runtime.json
 sha256sum ./* > "$work/manifest"
 mv "$work/manifest" SHA256SUMS
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -cf "$root/out/$tag.tar" .
 mkdir "$work/verify"
 tar -xf "$root/out/$tag.tar" -C "$work/verify"
 (cd "$work/verify" && sha256sum -c --strict SHA256SUMS)
+cp "$source_dir/test.yml" "$work/verify/"
+ansible-playbook -i localhost, "$work/verify/test.yml"
 cp verification.json runtime.json "$root/out/"
 cd "$root/out"
 sha256sum "$tag.tar" runtime.json verification.json > CHECKSUMS

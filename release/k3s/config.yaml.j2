@@ -8,6 +8,7 @@ write-kubeconfig: {{ (kit_root ~ '/admin.yaml') | to_json }}
 write-kubeconfig-mode: "0600"
 secrets-encryption: true
 disable: [traefik, servicelb, local-storage]
+disable-helm-controller: true
 flannel-backend: {{ kit_network | to_json }}
 {% if kit_network == 'none' %}
 disable-network-policy: true

@@ -1,5 +1,5 @@
 ---
-- name: Read API readiness and single-node readiness without changing workloads
+- name: Read API readiness, node readiness and cluster DNS rollout
   ansible.builtin.command:
     argv: "{{ [kit_root ~ '/k3s', 'kubectl', '--kubeconfig', kit_root ~ '/admin.yaml', '--request-timeout=10s'] + item }}"
   changed_when: false
@@ -7,3 +7,20 @@
     - [get, --raw=/readyz]
     - [wait, --for=condition=Ready, nodes, --all, --timeout=60s]
     - [rollout, status, deployment/coredns, -n, kube-system, --timeout=90s]
+- name: List registered nodes
+  ansible.builtin.command:
+    argv: ["{{ kit_root }}/k3s", kubectl, --kubeconfig, "{{ kit_root }}/admin.yaml", --request-timeout=10s, get, nodes, -o, json]
+  register: kit_k3s_nodes
+  changed_when: false
+- name: Require one registered node
+  ansible.builtin.assert:
+    that: (kit_k3s_nodes.stdout | from_json)['items'] | length == 1
+- name: Read the public Kubernetes API CA
+  ansible.builtin.slurp:
+    src: "{{ kit_root }}/data/server/tls/server-ca.crt"
+  register: kit_k3s_ca
+- name: Provide the API endpoint and public trust for shared onboarding
+  ansible.builtin.set_fact:
+    kit_k3s_connection:
+      server: "https://{{ kit_api_fqdn }}:6443"
+      certificate-authority-data: "{{ kit_k3s_ca.content }}"

@@ -26,13 +26,18 @@
       ansible.builtin.assert:
         that:
           - cfg['data-dir'] == kit_root + '/data'
+          - cfg['node-ip'] == kit_node_ip
+          - cfg['tls-san'] == [kit_api_fqdn]
+          - cfg['write-kubeconfig'] == kit_root + '/admin.yaml'
+          - cfg['write-kubeconfig-mode'] == '0600'
           - cfg['cluster-cidr'] == kit_pod_cidr
           - cfg['service-cidr'] == kit_service_cidr
           - cfg['flannel-backend'] == item
           - "('flannel-iface' in cfg) == (item != 'none')"
           - "(cfg['disable-network-policy'] | default(false)) == (item == 'none')"
           - "'datastore-endpoint' not in cfg"
-          - "'traefik' in cfg.disable and 'servicelb' in cfg.disable"
+          - cfg.disable | sort == ['local-storage', 'servicelb', 'traefik']
+          - cfg['disable-helm-controller'] is sameas true
           - logs.podLogsDir == kit_root + '/pods'
           - "('BindsTo=' + kit_mount_unit) in unit"
           - "('UUID=' + kit_uuid) in unit"

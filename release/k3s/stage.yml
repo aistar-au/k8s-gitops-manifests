@@ -40,6 +40,11 @@
       - kit_existing.results[0].stat.exists == kit_existing.results[1].stat.exists
       - not kit_existing.results[0].stat.exists or (kit_existing.results[0].stat.isdir and kit_existing.results[0].stat.uid == 0 and kit_existing.results[0].stat.mode == '0700')
       - not kit_existing.results[1].stat.exists or (kit_existing.results[1].stat.isreg and kit_existing.results[1].stat.uid == 0)
+- name: Define the staged offline assets
+  ansible.builtin.set_fact:
+    kit_offline_assets:
+      - {src: k3s-arm64, dest: k3s, mode: '0700'}
+      - {src: k3s-airgap-images-arm64.tar.zst, dest: data/agent/images/k3s-airgap-images-arm64.tar.zst, mode: '0600'}
 - name: Stage only on initial installation
   when: not kit_existing.results[0].stat.exists
   block:
@@ -55,17 +60,35 @@
       ansible.builtin.copy:
         src: "{{ kit_bundle }}/{{ item.src }}"
         dest: "{{ kit_root }}/{{ item.dest }}"
+        owner: root
+        group: root
         mode: "{{ item.mode }}"
-      loop:
-        - {src: k3s-arm64, dest: k3s, mode: '0700'}
-        - {src: k3s-airgap-images-arm64.tar.zst, dest: data/agent/images/k3s-airgap-images-arm64.tar.zst, mode: '0600'}
+      loop: "{{ kit_offline_assets }}"
+- name: Inspect each staged asset without following links
+  ansible.builtin.stat:
+    path: "{{ kit_root }}/{{ item.dest }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  loop: "{{ kit_offline_assets }}"
+  register: kit_asset_stats
+- name: Require regular root-owned assets with their installed modes
+  ansible.builtin.assert:
+    that:
+      - item.stat.isreg | default(false)
+      - item.stat.uid == 0 and item.stat.gid == 0
+      - item.stat.mode == item.item.mode
+  loop: "{{ kit_asset_stats.results }}"
+  loop_control:
+    label: "{{ item.item.dest }}"
 - name: Check staged bytes against the bundle lock
   ansible.builtin.command:
     argv: [sha256sum, --check, --strict, '-']
     chdir: "{{ kit_root }}"
     stdin: |
-      {{ kit_lock.asset_pins['k3s-arm64'].sha256 }}  k3s
-      {{ kit_lock.asset_pins['k3s-airgap-images-arm64.tar.zst'].sha256 }}  data/agent/images/k3s-airgap-images-arm64.tar.zst
+      {% for asset in kit_offline_assets %}
+      {{ kit_lock.asset_pins[asset.src].sha256 }}  {{ asset.dest }}
+      {% endfor %}
   changed_when: false
 - name: Install once and refuse any drift on repeat
   block:
@@ -73,6 +96,8 @@
       ansible.builtin.template:
         src: "{{ kit_bundle }}/{{ item.src }}"
         dest: "{{ item.dest }}"
+        owner: root
+        group: root
         mode: "{{ item.mode }}"
       check_mode: "{{ kit_existing.results[0].stat.exists }}"
       register: kit_render
