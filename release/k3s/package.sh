@@ -39,19 +39,7 @@ ln k3s-arm64 "$work/k3s"
 "$work/k3s" --version 2>&1 | tee "$work/version"
 awk -v expected="$k3s" '$1=="k3s" && $2=="version" && $3==expected {ok=1} END {exit !ok}' "$work/version"
 tar --zstd -tf k3s-airgap-images-arm64.tar.zst > "$work/images"
-grep -E '^(\./)?(index|manifest)\.json
-jq -n --arg tag "$tag" --arg version "$k3s" --arg revision "$GITHUB_SHA" \
-  '{tag:$tag,k3s:$version,revision:$revision,platform:"linux/arm64",live_qualified:false}' > runtime.json
-sha256sum ./* > "$work/manifest"
-mv "$work/manifest" SHA256SUMS
-tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -cf "$root/out/$tag.tar" .
-mkdir "$work/verify"
-tar -xf "$root/out/$tag.tar" -C "$work/verify"
-(cd "$work/verify" && sha256sum -c --strict SHA256SUMS)
-cp verification.json runtime.json "$root/out/"
-cd "$root/out"
-sha256sum "$tag.tar" runtime.json verification.json > CHECKSUMS
- "$work/images"
+grep -E '^(\./)?(index|manifest)\.json$' "$work/images"
 jq -n --arg tag "$tag" --arg version "$k3s" --arg revision "$GITHUB_SHA" \
   '{tag:$tag,k3s:$version,revision:$revision,platform:"linux/arm64",live_qualified:false}' > runtime.json
 sha256sum ./* > "$work/manifest"
