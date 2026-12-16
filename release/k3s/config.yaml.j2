@@ -1,0 +1,18 @@
+data-dir: {{ (kit_root ~ '/data') | to_json }}
+node-ip: {{ kit_node_ip | to_json }}
+cluster-cidr: {{ kit_pod_cidr | to_json }}
+service-cidr: {{ kit_service_cidr | to_json }}
+cluster-dns: {{ kit_dns_ip | to_json }}
+tls-san: {{ [kit_api_fqdn] | to_json }}
+write-kubeconfig: {{ (kit_root ~ '/admin.yaml') | to_json }}
+write-kubeconfig-mode: "0600"
+secrets-encryption: true
+disable: [traefik, servicelb, local-storage]
+flannel-backend: {{ kit_network | to_json }}
+{% if kit_network == 'none' %}
+disable-network-policy: true
+{% else %}
+flannel-iface: {{ kit_interface | to_json }}
+{% endif %}
+kubelet-arg:
+  - root-dir={{ kit_root }}/kubelet

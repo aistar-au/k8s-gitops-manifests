@@ -1,0 +1,87 @@
+---
+- name: Read the verified bundle lock
+  ansible.builtin.include_vars:
+    file: "{{ kit_bundle }}/assets.yml"
+    name: kit_lock
+- name: Require an admitted ARM64 host and validated allocation
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.architecture == 'aarch64'
+      - kit_mount is match('^/([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+$')
+      - kit_root | dirname == kit_mount
+      - kit_root | basename is match('^[a-zA-Z0-9_-]+$')
+      - kit_uuid is match('^[0-9a-fA-F-]{8,36}$')
+      - kit_network in ['host-gw', 'vxlan', 'none']
+      - kit_network == 'none' or kit_interface is match('^[A-Za-z0-9_.-]+$')
+      - kit_pod_cidr != kit_service_cidr
+      - kit_node_ip | length > 0
+      - kit_api_fqdn | length > 0
+      - kit_dns_ip | length > 0
+- name: Require the approved writable filesystem
+  ansible.builtin.command:
+    argv: [findmnt, -rn, -M, "{{ kit_mount }}", -S, "UUID={{ kit_uuid }}", -t, "ext4,xfs", -O, rw]
+  changed_when: false
+- name: Resolve the mount unit
+  ansible.builtin.command:
+    argv: [systemd-escape, --path, --suffix=mount, "{{ kit_mount }}"]
+  register: kit_escaped
+  changed_when: false
+- name: Inspect the reserved child and service
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - "{{ kit_root }}"
+    - /etc/systemd/system/kit-k3s.service
+  register: kit_existing
+- name: Require either a fresh pair or an exact existing installation
+  ansible.builtin.assert:
+    that:
+      - kit_existing.results[0].stat.exists == kit_existing.results[1].stat.exists
+      - not kit_existing.results[0].stat.exists or (kit_existing.results[0].stat.isdir and kit_existing.results[0].stat.uid == 0 and kit_existing.results[0].stat.mode == '0700')
+      - not kit_existing.results[1].stat.exists or (kit_existing.results[1].stat.isreg and kit_existing.results[1].stat.uid == 0)
+- name: Stage only on initial installation
+  when: not kit_existing.results[0].stat.exists
+  block:
+    - name: Create private staging paths
+      ansible.builtin.file:
+        path: "{{ kit_root }}/{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      loop: ['.', tmp, data, data/agent, data/agent/etc, data/agent/etc/kubelet.conf.d, data/agent/images, kubelet, pods]
+    - name: Stage exact offline assets
+      ansible.builtin.copy:
+        src: "{{ kit_bundle }}/{{ item.src }}"
+        dest: "{{ kit_root }}/{{ item.dest }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {src: k3s-arm64, dest: k3s, mode: '0700'}
+        - {src: k3s-airgap-images-arm64.tar.zst, dest: data/agent/images/k3s-airgap-images-arm64.tar.zst, mode: '0600'}
+- name: Check staged bytes against the bundle lock
+  ansible.builtin.command:
+    argv: [sha256sum, --check, --strict, '-']
+    chdir: "{{ kit_root }}"
+    stdin: |
+      {{ kit_lock.asset_pins['k3s-arm64'].sha256 }}  k3s
+      {{ kit_lock.asset_pins['k3s-airgap-images-arm64.tar.zst'].sha256 }}  data/agent/images/k3s-airgap-images-arm64.tar.zst
+  changed_when: false
+- name: Install once and refuse any drift on repeat
+  block:
+    - name: Render the configuration and inactive native unit
+      ansible.builtin.template:
+        src: "{{ kit_bundle }}/{{ item.src }}"
+        dest: "{{ item.dest }}"
+        mode: "{{ item.mode }}"
+      check_mode: "{{ kit_existing.results[0].stat.exists }}"
+      register: kit_render
+      vars:
+        kit_mount_unit: "{{ kit_escaped.stdout }}"
+      loop:
+        - {src: logs.yaml.j2, dest: "{{ kit_root }}/data/agent/etc/kubelet.conf.d/50-kit.conf", mode: '0600'}
+        - {src: config.yaml.j2, dest: "{{ kit_root }}/config.yaml", mode: '0600'}
+        - {src: kit-k3s.service.j2, dest: /etc/systemd/system/kit-k3s.service, mode: '0644'}
+    - name: Require exact existing configuration
+      ansible.builtin.assert:
+        that: not kit_existing.results[0].stat.exists or not kit_render.changed

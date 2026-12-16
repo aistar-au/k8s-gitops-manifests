@@ -1,0 +1,9 @@
+---
+- name: Read API readiness and single-node readiness without changing workloads
+  ansible.builtin.command:
+    argv: "{{ [kit_root ~ '/k3s', 'kubectl', '--kubeconfig', kit_root ~ '/admin.yaml', '--request-timeout=10s'] + item }}"
+  changed_when: false
+  loop:
+    - [get, --raw=/readyz]
+    - [wait, --for=condition=Ready, nodes, --all, --timeout=60s]
+    - [rollout, status, deployment/coredns, -n, kube-system, --timeout=90s]

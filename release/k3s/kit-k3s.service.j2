@@ -1,0 +1,26 @@
+[Unit]
+Description=KIT native single-server K3s
+Wants=network-online.target
+After=network-online.target {{ kit_mount_unit }}
+BindsTo={{ kit_mount_unit }}
+RequiresMountsFor={{ kit_mount }}
+AssertPathIsMountPoint={{ kit_mount }}
+
+[Service]
+Type=notify
+Delegate=yes
+KillMode=process
+LimitNOFILE=1048576
+TasksMax=infinity
+TimeoutStartSec=300
+Restart=on-failure
+RestartSec=10
+WorkingDirectory={{ kit_root }}
+Environment=TMPDIR={{ kit_root }}/tmp
+ExecStartPre=/usr/bin/findmnt -rn -M {{ kit_mount }} -S UUID={{ kit_uuid }} -t ext4,xfs -O rw
+ExecStart={{ kit_root }}/k3s server --config {{ kit_root }}/config.yaml
+StandardOutput=append:{{ kit_root }}/server.log
+StandardError=inherit
+
+[Install]
+WantedBy=multi-user.target
