@@ -12,6 +12,11 @@ jobs:
   inventory:
     uses: ./.github/workflows/iac-validation.yml
   ansible:
+    # The reusable workflow declares these for its separately gated manufacturing jobs.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/ansible-iac.yml
   crds-and-flux:
     uses: ./.github/workflows/kubernetes-integration.yml
