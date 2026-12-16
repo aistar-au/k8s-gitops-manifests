@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+trap 'echo "Packaging failed at line $LINENO" >&2' ERR
 umask 077
 test "$(uname -m)" = aarch64
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -34,10 +35,23 @@ for name in k3s-arm64 k3s-airgap-images-arm64.tar.zst; do
 done
 bash "$source_dir/verify-upstream.sh" "$k3s" "$work"
 chmod 0700 k3s-arm64
-./k3s-arm64 --version > "$work/version"
-grep -F "k3s version $k3s " "$work/version"
+ln k3s-arm64 "$work/k3s"
+"$work/k3s" --version 2>&1 | tee "$work/version"
+awk -v expected="$k3s" '$1=="k3s" && $2=="version" && $3==expected {ok=1} END {exit !ok}' "$work/version"
 tar --zstd -tf k3s-airgap-images-arm64.tar.zst > "$work/images"
-grep -Eq '^(\./)?(index|manifest)\.json$' "$work/images"
+grep -E '^(\./)?(index|manifest)\.json
+jq -n --arg tag "$tag" --arg version "$k3s" --arg revision "$GITHUB_SHA" \
+  '{tag:$tag,k3s:$version,revision:$revision,platform:"linux/arm64",live_qualified:false}' > runtime.json
+sha256sum ./* > "$work/manifest"
+mv "$work/manifest" SHA256SUMS
+tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -cf "$root/out/$tag.tar" .
+mkdir "$work/verify"
+tar -xf "$root/out/$tag.tar" -C "$work/verify"
+(cd "$work/verify" && sha256sum -c --strict SHA256SUMS)
+cp verification.json runtime.json "$root/out/"
+cd "$root/out"
+sha256sum "$tag.tar" runtime.json verification.json > CHECKSUMS
+ "$work/images"
 jq -n --arg tag "$tag" --arg version "$k3s" --arg revision "$GITHUB_SHA" \
   '{tag:$tag,k3s:$version,revision:$revision,platform:"linux/arm64",live_qualified:false}' > runtime.json
 sha256sum ./* > "$work/manifest"
