@@ -48308,7 +48308,7 @@ spec:
                             items:
                               format: cidr
                               type: string
-                            maxItems: 64
+                            maxItems: 512
                             type: array
                           name:
                             description: |-
@@ -66569,7 +66569,7 @@ data:
       kubernetes:
         rateLimitDeployment:
           container:
-            image: docker.io/envoyproxy/ratelimit:5ae0682e
+            image: docker.io/envoyproxy/ratelimit:a7a61514
           patch:
             type: StrategicMerge
             value:
@@ -66580,7 +66580,7 @@ data:
                     - imagePullPolicy: IfNotPresent
                       name: envoy-ratelimit
         shutdownManager:
-          image: envoyproxy/gateway:v1.10.0
+          image: envoyproxy/gateway:v1.10.1
       type: Kubernetes
 ---
 # Source: gateway-helm/templates/envoy-gateway-rbac.yaml
@@ -66997,7 +66997,7 @@ spec:
           value: eg-gateway-helm
         - name: KUBERNETES_CLUSTER_DOMAIN
           value: cluster.local
-        image: envoyproxy/gateway:v1.10.0
+        image: envoyproxy/gateway:v1.10.1
         imagePullPolicy: IfNotPresent
         startupProbe:
           failureThreshold: 30
@@ -67244,7 +67244,7 @@ spec:
               fieldPath: metadata.namespace
         - name: KUBERNETES_CLUSTER_DOMAIN
           value: cluster.local
-        image: envoyproxy/gateway:v1.10.0
+        image: envoyproxy/gateway:v1.10.1
         imagePullPolicy: IfNotPresent
         name: envoy-gateway-certgen
         securityContext:
