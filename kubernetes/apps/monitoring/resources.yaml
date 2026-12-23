@@ -33,7 +33,7 @@ spec:
       automountServiceAccountToken: false
       containers:
       - name: blackbox-exporter
-        image: prom/blackbox-exporter@sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13
+        image: prom/blackbox-exporter@sha256:a4b19cef2800d1ab47dd77f7feb9cd9295d45419b0354339f45c912358b5286e
         ports:
         - name: http
           containerPort: 9115
@@ -154,7 +154,7 @@ spec:
       automountServiceAccountToken: false
       containers:
       - name: prometheus
-        image: prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+        image: prom/prometheus@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
         ports:
         - name: http
           containerPort: 9090

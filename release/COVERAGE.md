@@ -1,6 +1,6 @@
-# v0.2.0 coverage and release contract
+# v0.3.0 coverage and release contract
 
-This document defines the evidence required for the public v0.2.0 candidate. It
+This document defines the evidence required for the public v0.3.0 candidate. It
 does not assert that the candidate has passed CI. Successful acceptance is bound
 to the exact commit recorded by the required workflow runs and annotated tag.
 
@@ -60,7 +60,7 @@ before API admission.
 
 ### 2. Portable Ansible on Linux amd64 and ARM64
 
-[ansible-iac.yml](../.github/workflows/ansible-iac.yml) uses **Core 2.22.0** with
+[ansible-iac.yml](../.github/workflows/ansible-iac.yml) uses **Core 2.22.1** with
 hash-locked dependencies and verifies installed bytes against the pinned source
 archive and wheels. Both architecture jobs must pass. The source gate parses all
 playbooks and imports every task file through a syntax-only wrapper, including
@@ -178,10 +178,10 @@ runtime acceptance.
 [release-candidate.yml](../.github/workflows/release-candidate.yml) joins all seven
 required lanes. The Ansible lane succeeds only after **both amd64 and ARM64** jobs
 succeed. On an eligible push, the tag job checks that its checkout and the live
-`release/v0.2.0-iac` branch head both equal the tested event SHA, then creates an
-annotated `v0.2.0` tag at that commit. It never force-moves a tag; an existing
+`release/v0.3.0-iac` branch head both equal the tested event SHA, then creates an
+annotated `v0.3.0` tag at that commit. It never force-moves a tag; an existing
 annotated tag is acceptable only if it already peels to that same SHA. Manual
-dispatch does not enable this push-only tag job. Existing `v0.1.0` remains intact.
+dispatch does not enable this push-only tag job. Existing `v0.2.0` remains intact.
 
 The reusable-workflow calls belong to this public repository's test orchestration.
 No private caller or private checkout is introduced. Consumers bind an accepted

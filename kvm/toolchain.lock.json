@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "yq": {
-    "version": "v4.54.3",
-    "linux_amd64": "129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973",
-    "linux_arm64": "89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67",
-    "darwin_arm64": "a2aebb93b5bdcb61bb76f630e42a0ef6a3ee10842a6516cd7b9e4080786ec593"
+    "version": "v4.55.1",
+    "linux_amd64": "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9",
+    "linux_arm64": "69d0349df0e6b6bcedc7261d4672c09169505fbbbce277e4a20dcec8ee7580e9",
+    "darwin_arm64": "62907c8dd0e5b1679716271c7f9b1e21f09678f0a2d3b02cbad27d86b3189c13"
   },
   "packages": {
     "jq": "1.7.1-6+deb13u4",
@@ -79,20 +79,20 @@
     "gnupg": "2.4.7-21+deb13u1"
   },
   "ansible_core": {
-    "version": "2.22.0",
+    "version": "2.22.1",
     "controller_python": "3.13-3.15",
     "requirements_sha256": "57a87f2f2222ae46f5c8035be8e0193f7e1c9aa9abdcf7789b428439640307e2",
     "index": "https://pypi.org/simple",
     "target_python": "3.9-3.15",
     "source": {
-      "filename": "ansible_core-2.22.0.tar.gz",
-      "url": "https://files.pythonhosted.org/packages/9d/9c/320090b2f1542122259cd759d5148678fd98945913837ee05718920f73ea/ansible_core-2.22.0.tar.gz",
-      "sha256": "bf50b4a0cfa985e30585c7ba301897ea7050d224ca49d2816cab10e33a160e1c"
+      "filename": "ansible_core-2.22.1.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/a0/ab/738458619153c2bd32a8d1c6da68530c1092151a3016f0879ea34998644a/ansible_core-2.22.1.tar.gz",
+      "sha256": "6e6d1a811f23e811b3279ffc18d856a885647402f60d342276885ba9d5e70475"
     },
     "wheel": {
-      "filename": "ansible_core-2.22.0-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/87/98/3dc2d37181dc6a4b39d7badffaa0ef6e95be638d618372a11c316a2f8983/ansible_core-2.22.0-py3-none-any.whl",
-      "sha256": "8285d4cc81c3e3eb2d954e75531724fe0ae154d228475638123451f034a74657"
+      "filename": "ansible_core-2.22.1-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/75/51/ec2ef298431b275eb26f206f71a2b8cb1bb43e83649cdbc1f6ef7ad3f459/ansible_core-2.22.1-py3-none-any.whl",
+      "sha256": "12faa3d9d61e4334bc8b38be6bb896196feafd240778c119f31e901329a79b59"
     }
   },
   "debian_kvm": {
