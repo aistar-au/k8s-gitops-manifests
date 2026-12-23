@@ -24,7 +24,7 @@ while IFS=$'\t' read -r relative schema; do
   mkdir -p "$schemas/$(dirname "$relative")"
   printf '%s\n' "$schema" > "$schemas/$relative"
 done < "$evidence/schema-records.tsv"
-kubeconform -strict -skip CustomResourceDefinition -summary -kubernetes-version 1.37.2 \
+kubeconform -strict -skip CustomResourceDefinition -summary -kubernetes-version 1.38.0 \
   -schema-location "$schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" \
   -schema-location 'https://raw.githubusercontent.com/yannh/kubernetes-json-schema/e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json' \
   "$rendered" | tee "$evidence/kubernetes-schema-results.txt"

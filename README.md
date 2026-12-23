@@ -17,11 +17,11 @@ Tracked in [PINNED_VERSIONS](k8s-yaml-manifest-init/manifests/upstream/PINNED_VE
 
 | Component | Version |
 | --- | --- |
-| Calico | `v3.33.0` |
-| Envoy Gateway (+ Gateway API CRDs) | `v1.10.0` |
-| Flux (source & kustomize controllers) | `v2.10.1` |
-| cert-manager | `v1.21.3` |
-| metrics-server | `v0.9.1` |
+| Calico | `v3.33.1` |
+| Envoy Gateway (+ Gateway API CRDs) | `v1.10.1` |
+| Flux (source & kustomize controllers) | `v2.10.2` |
+| cert-manager | `v1.22.0` |
+| metrics-server | `v0.9.2` |
 
 ## Repository Layout
 
@@ -36,12 +36,12 @@ Tracked in [PINNED_VERSIONS](k8s-yaml-manifest-init/manifests/upstream/PINNED_VE
 
 ## CI & Verification Lanes
 
-The [release workflow](.github/workflows/release-candidate.yml) gates the `v0.2.0` tag on seven test lanes:
+The [release workflow](.github/workflows/release-candidate.yml) gates the `v0.3.0` tag on seven test lanes:
 
 | Workflow | What it verifies |
 | --- | --- |
 | [iac-validation.yml](.github/workflows/iac-validation.yml) | Source/YAML inventories, Jinja/YAML parsing, `actionlint`, `gitleaks`, Kustomize builds, and strict native + vendored-CRD schema checks. |
-| [ansible-iac.yml](.github/workflows/ansible-iac.yml) | Hash-locked automation Core `2.22.0`, playbook/task syntax, offline and native contract fixtures on Linux `amd64` and `arm64`, retired-path refusals, and source-archive digest preservation. |
+| [ansible-iac.yml](.github/workflows/ansible-iac.yml) | Hash-locked automation Core `2.22.1`, playbook/task syntax, offline and native contract fixtures on Linux `amd64` and `arm64`, retired-path refusals, and source-archive digest preservation. |
 | [kubernetes-integration.yml](.github/workflows/kubernetes-integration.yml) | Vendored CRD admission, server dry-run of all 22 Kustomize roots, cert-manager/Envoy/metrics readiness, disposable CA certificates, and Flux reconciliation/drift/pruning/refusal behavior. |
 | [bgp-integration.yml](.github/workflows/bgp-integration.yml) | Three-peer FRR lab verifying `/32` advertisement, Linux ECMP, withdrawal, and re-advertisement. |
 | [gateway-integration.yml](.github/workflows/gateway-integration.yml) | Three-node `kind` cluster with native Calico (no IPIP/VXLAN) and Envoy Gateway: cross-node static media traffic, host refusal, backend failover/recovery, and Prometheus/Blackbox probes. |
@@ -82,7 +82,7 @@ For portable automation checks, see [platform/README.md](platform/README.md#run-
 
 ## Consuming a Release
 
-Reference an immutable commit SHA resolved from a verified release tag (for example `v0.2.0` or [v0.1.0](https://github.com/aistar-au/k8s-gitops-manifests/tree/v0.1.0)) in your Git submodule or Flux `GitRepository` source. The example Flux graph ships suspended until you bind your own approved commit and enable each stage.
+Reference an immutable commit SHA resolved from a verified release tag (for example `v0.3.0` or [v0.2.0](https://github.com/aistar-au/k8s-gitops-manifests/tree/v0.2.0)) in your Git submodule or Flux `GitRepository` source. The example Flux graph ships suspended until you bind your own approved commit and enable each stage.
 
 For native ARM64 single-node K3s, use the attested offline runtime and Ansible tasks. The runtime comes with the upstream K3s images and a connection readback for shared Flux and Headlamp onboarding. [K3s companion release](release/k3s/README.md)
 
